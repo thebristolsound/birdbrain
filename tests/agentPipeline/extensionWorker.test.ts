@@ -171,7 +171,7 @@ describe('extension screenshot run', () => {
 
   it.each([
     ['a state that is gone once the shot is taken', 'options', 'options was gone before its shot'],
-    ['a greyed-out bar', 'selection-bar', 'the selection bar is greyed out']
+    ['a bar that did not show', 'selection-bar', 'the selection bar did not show']
   ])('writes no image of %s', async (_, scenario, message) => {
     const { args, output, scratch } = fakeTree(fakeBrowser({ seen: false }))
     vi.stubEnv('TMPDIR', scratch)
@@ -240,14 +240,14 @@ describe.skipIf(process.env.BIRDBRAIN_PIPELINE_PROBES !== '1')('extension scenar
     expect(readdirSync(dir)).toEqual([])
   }, 60_000)
 
-  it('writes no image of a bar greyed out by a stand-in the extension does not accept', async () => {
+  it('writes no image when the extension does not accept the stand-in, and so shows no bar', async () => {
     // Without the shared module the stand-in names no version, as an app from before pairing.
     const tree = temp()
     cpSync(join(repo, 'extension/dist'), join(tree, 'extension/dist'), { recursive: true })
     symlinkSync(join(repo, 'node_modules'), join(tree, 'node_modules'))
     writeFileSync(join(tree, 'package.json'), '{}')
     const dir = temp()
-    await expect(run(tree, dir, 'selection-bar')).rejects.toThrow('greyed out')
+    await expect(run(tree, dir, 'selection-bar')).rejects.toThrow('did not show')
     expect(readdirSync(dir)).toEqual([])
   }, 60_000)
 })

@@ -180,8 +180,8 @@ describe('pairing by the app', () => {
     expect(storePairing).toHaveBeenCalledWith(PAIRING)
     installed()
     // A Persona's profile keeps the items of its last launch.
+    await vi.waitFor(() => expect(items.get('birdbrain-create-selector')).toBe(true))
     expect(menu[0]).toBe('removeAll')
-    expect(items.get('birdbrain-create-selector')).toBe(true)
     expect(items.get('birdbrain-parent')).toBe(true)
   })
 

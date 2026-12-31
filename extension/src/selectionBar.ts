@@ -1,8 +1,10 @@
 // The in-page selection bar (#393): selecting text raises Selector / Tag /
 // Quote, styled after the standalone mock's extension bar (template
-// 12306-12321). Selector first opens a confirm step that shows what will be
-// stored (#824). Actions are disabled unless the app is connected with an
-// active Case; Tag and Quote ride the auto-capture-then-attach endpoints
+// 12306-12321). By default a small icon comes first and a click on it opens
+// the bar; the options page can skip the icon or turn both off (#2954).
+// Selector first opens a confirm step that shows what will be stored (#824).
+// Nothing shows unless the app is connected with an active Case, or for text
+// in an editor; Tag and Quote ride the auto-capture-then-attach endpoints
 // (#392) via the background relay — the content script never fetches.
 //
 // The bar is injected in-page UI raised by a page gesture, so it participates
@@ -25,6 +27,7 @@ import {
   selectionQuoteText,
   type SelectionKind
 } from '@shared/selectionKind'
+import { DEFAULT_SELECTION_BAR_MODE } from './utils/selectionBarMode'
 import type {
   SelectionActionKind,
   SelectionActionRequest,
@@ -60,17 +63,20 @@ const CONFIRM_WIDTH = 296
 // second release.
 const DOUBLE_CLICK_MS = 600
 
+// The logo's bird in one color, traced from resources/icon_nobg.png.
+const BIRD_PATH =
+  'M838 212 L930 252 L834 304 C824 340 818 352 822 385 C832 450 830 520 812 570 C780 660 700 725 575 765 L648 862 L700 862 Q720 864 720 879 Q720 895 700 895 L458 895 Q438 895 438 879 Q438 864 458 862 L508 862 L443 773 C405 770 370 764 342 754 L205 880 C180 905 135 900 108 875 C85 852 88 828 108 808 L216 704 L130 703 Q122 700 130 690 L440 345 C470 310 480 285 492 245 C515 160 580 103 680 103 C765 103 822 150 838 212 Z M543 767 L608 862 L545 862 L480 774 Z'
+
 type BarState =
   | { phase: 'hidden' }
   | {
-      phase: 'ready'
+      /** `icon` is the closed form of `ready`: a click on it opens the three buttons. */
+      phase: 'icon' | 'ready'
       text: string
       rawText: string
       x: number
       y: number
       belowY: number
-      enabled: boolean
-      reason: string
     }
   | {
       phase: 'confirm'
@@ -94,15 +100,19 @@ type BarState =
     }
   | { phase: 'done'; x: number; y: number; belowY: number; ok: boolean; message: string }
 
-/** The two phases that offer an action on the selection, and are dropped once it has gone. */
-type Offer = Extract<BarState, { phase: 'ready' | 'confirm' }>
+/** The phases that offer an action on the selection, and are dropped once it has gone. */
+type Offer = Exclude<BarState, { phase: 'hidden' | 'busy' | 'done' }>
+
+function isOffer(current: BarState): current is Offer {
+  return current.phase === 'icon' || current.phase === 'ready' || current.phase === 'confirm'
+}
 
 /** What a button does: its `data-action`. */
-type BarButton = SelectionActionKind | 'create' | 'cancel'
+type BarButton = SelectionActionKind | 'open' | 'create' | 'cancel'
 
 let state: BarState = { phase: 'hidden' }
 let hideTimeout: ReturnType<typeof setTimeout> | null = null
-/** Where the box was in the window when Selector or Create was pressed: see holdPressedBox. */
+/** Where the box was in the window when a button that opens another was pressed: see holdPressedBox. */
 let pressedBox: DOMRect | null = null
 let pressedTimeout: ReturnType<typeof setTimeout> | undefined
 // The bar this script raised, held because a lookup by the marker finds a page's forged host when
@@ -150,16 +160,28 @@ const BAR_STYLES = `
   button + button {
     border-left: 1px solid #27272a;
   }
-  button:hover:enabled {
+  button:hover {
     background: rgba(255,255,255,0.06);
   }
-  button:disabled {
-    opacity: 0.45;
-    cursor: default;
+  button:focus-visible {
+    outline: 2px solid #818cf8;
+    outline-offset: -2px;
   }
   button.primary {
     font-weight: 600;
     color: #818cf8;
+  }
+  /* The lighter edge keeps the black box visible on a dark page. */
+  .bar.closed {
+    width: ${BAR_HEIGHT}px;
+    border-color: #71717a;
+    background: #000;
+    box-shadow: 0 3px 10px rgba(0,0,0,0.35);
+  }
+  .closed button {
+    width: 100%;
+    justify-content: center;
+    padding: 0;
   }
   .status {
     display: flex;
@@ -275,13 +297,19 @@ function removeHost(): void {
 }
 
 function barMarkup(current: BarState): string {
+  if (current.phase === 'icon') {
+    return `
+      <div class="bar closed">
+        <button data-action="open" aria-label="Birdbrain: actions for the selected text" aria-expanded="false"><svg width="19" height="19" viewBox="84 72 850 850" fill="#fff" aria-hidden="true"><path fill-rule="evenodd" d="${BIRD_PATH}"/></svg></button>
+      </div>
+    `
+  }
   if (current.phase === 'ready') {
-    const disabled = current.enabled ? '' : 'disabled'
     return `
       <div class="bar">
-        <button class="primary" data-action="selector" ${disabled}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg><span>Selector</span></button>
-        <button data-action="tag" ${disabled}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><path d="M7 7h.01"/></svg><span>Tag</span></button>
-        <button data-action="quote" ${disabled}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></svg><span>Quote</span></button>
+        <button class="primary" data-action="selector"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg><span>Selector</span></button>
+        <button data-action="tag"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><path d="M7 7h.01"/></svg><span>Tag</span></button>
+        <button data-action="quote"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></svg><span>Quote</span></button>
       </div>
     `
   }
@@ -354,10 +382,10 @@ function placeBox(host: HTMLElement, width: string, x: number, y: number, belowY
 }
 
 /**
- * Selector and Create put another box in place of the one pressed, and it can leave the pointer
- * over the page. The second click of a double-click would then follow a link there, or bring the
- * three buttons back. So the bar keeps the old place, unseen and under the new box, until a
- * double-click is over.
+ * The icon, Selector and Create put another box in place of the one pressed, and it can leave the
+ * pointer over the page. The second click of a double-click would then follow a link there, or
+ * bring the three buttons back. So the bar keeps the old place, unseen and under the new box, until
+ * a double-click is over.
  */
 function holdPressedBox(): void {
   clearTimeout(pressedTimeout)
@@ -419,14 +447,19 @@ function render(): void {
   }
   if (pressedBox) coverPressedBox(host, shadow, pressedBox)
 
-  if (state.phase === 'ready' || state.phase === 'confirm') {
+  if (isOffer(state)) {
     // Keep the page's selection and focus: a mousedown on the bar must take neither.
     shadow.querySelector('.bar')!.addEventListener('mousedown', (e) => e.preventDefault())
     shadow.querySelectorAll('button').forEach((button) => {
-      if (state.phase === 'ready' && !state.enabled) button.title = state.reason
       // Only browser-generated clicks may run an action; a page script's click() arrives untrusted.
       button.addEventListener('click', (event) => {
-        if (event.isTrusted) press(button.dataset.action as BarButton)
+        if (!event.isTrusted) return
+        // The second click of a double-click on the icon, which Selector has taken the place of.
+        if (state.phase === 'ready' && pressedBox && event.detail > 1) return
+        // Only the keyboard gives a button the focus, and the press replaces the button.
+        const hadFocus = shadow.activeElement === button
+        press(button.dataset.action as BarButton)
+        if (hadFocus) shadow.querySelector('button')?.focus({ preventScroll: true })
       })
     })
   }
@@ -435,9 +468,13 @@ function render(): void {
 async function queryBarState(): Promise<SelectionBarState | null> {
   try {
     const response = (await chrome.runtime.sendMessage({ type: 'GET_STATE' })) as
-      { connected?: boolean; activeCaseId?: string | null } | undefined
+      Partial<SelectionBarState> | undefined
     if (!response || typeof response !== 'object') return null
-    return { connected: response.connected === true, activeCaseId: response.activeCaseId ?? null }
+    return {
+      connected: response.connected === true,
+      activeCaseId: response.activeCaseId ?? null,
+      selectionBar: response.selectionBar ?? DEFAULT_SELECTION_BAR_MODE
+    }
   } catch {
     // No receiving end: this content script is orphaned (extension reloaded)
     // and can never be told a capture bracket opened, so it must not inject.
@@ -463,6 +500,11 @@ function isBusy(): boolean {
   return state.phase === 'busy'
 }
 
+/** Text in an editor is being written, not investigated (#2954). A text field reports no range. */
+function isInEditor({ startContainer, endContainer }: Range): boolean {
+  return editingHost(startContainer) !== null || editingHost(endContainer) !== null
+}
+
 async function showFromSelection(): Promise<void> {
   // A settled action stays visible until dismissed or timed out; a busy one
   // must never be replaced mid-flight.
@@ -474,20 +516,24 @@ async function showFromSelection(): Promise<void> {
     !selection ||
     selection.rangeCount === 0 ||
     selection.isCollapsed ||
+    isInEditor(selection.getRangeAt(0)) ||
     !isActionableSelection(raw)
   ) {
-    if (state.phase === 'ready' || state.phase === 'confirm') hide()
+    if (isOffer(state)) hide()
     return
   }
   if (isCaptureUiSuppressed()) return
 
   const text = normalizeSelection(raw)
   const barState = await queryBarState()
-  // Fail closed on an unreachable worker: no bar at all, not a disabled one.
-  if (barState === null) return
   // Re-check after the await: a capture bracket may have opened meanwhile.
   if (isCaptureUiSuppressed()) return
   if (isBusy()) return
+  // Nothing shows where no action could run: an unreachable worker, no app, or no active Case.
+  if (!barState?.connected || barState.activeCaseId === null || barState.selectionBar === 'off') {
+    if (isOffer(state)) hide()
+    return
+  }
 
   // Re-read the selection too. Waking the MV3 service worker can take long
   // enough for the operator to collapse or replace it, and this continuation
@@ -498,28 +544,22 @@ async function showFromSelection(): Promise<void> {
   // rather than adopted: the mouseup that produced it runs its own pass.
   const settled = window.getSelection()
   if (!settled || settled.rangeCount === 0 || settled.isCollapsed) return
+  if (isInEditor(settled.getRangeAt(0))) return
   const settledRaw = settled.toString()
   if (normalizeSelection(settledRaw) !== text) return
   // The same passage can come back laid out differently, and the stale check
   // above cannot see that, so a Quote's line breaks are read here (#1003).
   const rawText = selectionQuoteText(settledRaw)
 
-  const enabled = barState.connected && barState.activeCaseId !== null
   const { x, y, belowY } = barPosition(settled.getRangeAt(0).getBoundingClientRect())
   clearHideTimeout()
   state = {
-    phase: 'ready',
+    phase: barState.selectionBar === 'expanded' ? 'ready' : 'icon',
     text,
     rawText,
     x,
     y,
-    belowY,
-    enabled,
-    reason: barState.connected
-      ? enabled
-        ? ''
-        : 'Select an active case in Birdbrain first'
-      : "Can't reach the Birdbrain app"
+    belowY
   }
   render()
 }
@@ -531,7 +571,12 @@ function press(button: BarButton): void {
     if (state.phase !== 'confirm') return
     holdPressedBox()
     void runAction('selector', state, state.value)
-  } else if (state.phase === 'ready' && state.enabled) {
+  } else if (button === 'open') {
+    if (state.phase !== 'icon') return
+    holdPressedBox()
+    state = { ...state, phase: 'ready' }
+    render()
+  } else if (state.phase === 'ready') {
     if (button === 'selector') confirmSelector(state)
     else void runAction(button, state, state.text)
   }
@@ -986,13 +1031,13 @@ export function initSelectionBar(): void {
     // First, and for a hidden bar too: the offer check below compares against the restored text.
     restoreSelections()
     if (state.phase === 'hidden') return
-    // A ready bar, and the confirm step after it, offer one specific selection. The capture may
+    // The icon, the bar and the confirm step offer one specific selection. The capture may
     // have outlived it — the operator can collapse or replace the selection
     // while the latch is up — and restoring the retained bar then invites a
     // click that creates a selector, tag or quote from text no longer on
     // screen. Progress and results ('busy'/'done') restore unconditionally:
     // they describe an action already taken, not one on offer.
-    if (state.phase === 'ready' || state.phase === 'confirm') {
+    if (isOffer(state)) {
       const selection = window.getSelection()
       const raw = selection ? selection.toString() : ''
       if (

@@ -123,7 +123,8 @@ describe('extension options page', () => {
     serve(status({ captureScreenshots: false }), PAIRING)
     await renderPage()
 
-    expect(await screen.findByText('Off')).toBeTruthy()
+    const row = (await screen.findByText('Screenshots')).parentElement!
+    await waitFor(() => expect(row.textContent).toContain('Off'))
     expect(screen.queryByText('On')).toBeNull()
   })
 

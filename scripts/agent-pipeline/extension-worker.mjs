@@ -236,15 +236,20 @@ async function menuResult(h, menuItemId, route, info) {
   return { page, shown: () => page.evaluate(toastSettled, held) }
 }
 
-// A bar the extension greys out is what an unpaired or closed app looks like, so only a changed
-// status may show one.
-async function openSelectionBar(h, buttons = 'button:enabled') {
+// `mode` is the choice on the options page. A tree from before that choice ignores it and shows the
+// bar. An unpaired or closed app shows no bar, or a greyed-out one in such a tree.
+async function openSelectionBar(h, mode = 'expanded', buttons = '[data-action="tag"]:enabled') {
+  await h.worker.evaluate((mode) => chrome.storage.local.set({ birdbrainSelectionBar: mode }), mode)
   const page = await openSite(h)
   await page.locator('#name').dblclick()
-  await page.locator('#birdbrain-selection-bar').waitFor({ state: 'attached' })
   const shown = () => barShows(h, buttons)
+  try {
+    await page.locator('#birdbrain-selection-bar').waitFor({ state: 'attached', timeout: 10_000 })
+  } catch {
+    // Reported below, with the likely reason.
+  }
   if (!(await shown())) {
-    throw new Error('the selection bar is greyed out: the extension did not accept the stand-in')
+    throw new Error('the selection bar did not show: the extension did not accept the stand-in')
   }
   await settleBar(h)
   return { page, shown }
@@ -319,8 +324,11 @@ const SCENARIOS = {
     open: (h) =>
       menuResult(h, 'birdbrain-create-selector', '/api/selectors', { selectionText: 'Marisol' })
   },
+  'selection-icon': {
+    open: (h) => openSelectionBar(h, 'icon', '[data-action="open"]')
+  },
   'selection-bar': {
-    open: (h) => openSelectionBar(h, h.statusOverridden ? 'button' : 'button:enabled')
+    open: (h) => openSelectionBar(h)
   },
   'selection-tag': {
     // The bar is raised on a working connection, so an override shows as the button's result.

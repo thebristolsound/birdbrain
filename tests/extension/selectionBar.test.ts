@@ -31,7 +31,9 @@ const listeners: Listener[] = []
 const sendMessageMock = vi.fn()
 
 // Per-test control over the background the bar talks to
-let stateResponse: unknown = { connected: true, activeCaseId: 'case-1' }
+// Always expanded: most of this file is about the bar. The icon before it has its own tests below.
+const EXPANDED = { connected: true, activeCaseId: 'case-1', selectionBar: 'expanded' }
+let stateResponse: unknown = EXPANDED
 let stateRejects = false
 let actionResponse: unknown = { ok: true, detail: 'Selector created', captured: false }
 const actionRequests: Array<{ action: string; text: string; rawText: string }> = []
@@ -188,7 +190,7 @@ beforeEach(async () => {
   clearSelection()
   await flushTimers()
   setPageHtml(PAGE_HTML)
-  stateResponse = { connected: true, activeCaseId: 'case-1' }
+  stateResponse = EXPANDED
   stateRejects = false
   actionResponse = { ok: true, detail: 'Selector created', captured: false }
   actionRequests.length = 0
@@ -223,25 +225,18 @@ describe('raising the bar', () => {
     expect(bar()).toBeNull()
   })
 
-  it('renders disabled actions when the app is not connected', async () => {
-    stateResponse = { connected: false, activeCaseId: null }
+  it.each([
+    ['the app is not connected', { ...EXPANDED, connected: false }],
+    ['no Case is active', { ...EXPANDED, activeCaseId: null }],
+    ['the bar is turned off', { ...EXPANDED, selectionBar: 'off' }]
+  ])('shows nothing when %s, and takes a shown bar away', async (_, answer) => {
     selectParagraph()
     await mouseUp()
+    expect(bar()).not.toBeNull()
 
-    const buttons = barButtons()
-    expect(buttons.length).toBe(3)
-    expect(buttons.every((b) => b.disabled)).toBe(true)
-    expect(buttons[0].title).toBe("Can't reach the Birdbrain app")
-  })
-
-  it('renders disabled actions when no case is active', async () => {
-    stateResponse = { connected: true, activeCaseId: null }
-    selectParagraph()
+    stateResponse = answer
     await mouseUp()
-
-    const buttons = barButtons()
-    expect(buttons.every((b) => b.disabled)).toBe(true)
-    expect(buttons[0].title).toBe('Select an active case in Birdbrain first')
+    expect(bar()).toBeNull()
   })
 
   it('fails closed when the service worker is unreachable: no bar at all', async () => {
@@ -251,14 +246,180 @@ describe('raising the bar', () => {
 
     expect(bar()).toBeNull()
   })
+})
 
-  it('a disabled bar sends nothing when clicked', async () => {
-    stateResponse = { connected: false, activeCaseId: null }
+describe('the icon before the bar (#2954)', () => {
+  const ICON = ['open']
+  const BUTTONS = ['selector', 'tag', 'quote']
+
+  const actions = (): (string | undefined)[] => barButtons().map((b) => b.dataset.action)
+
+  async function raiseIcon(): Promise<void> {
     selectParagraph()
     await mouseUp()
+    expect(actions()).toEqual(ICON)
+  }
 
-    await clickAction('tag')
+  // A press as Chromium sends it: `clicks` counts the clicks so far, and is 0 from the keyboard.
+  async function pressButton(action: string, clicks: number): Promise<void> {
+    const button = barRoot()!.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!
+    if (clicks === 0) button.focus()
+    operatorClick(button, { detail: clicks })
+    await flushTimers()
+  }
+
+  beforeEach(() => {
+    stateResponse = { ...EXPANDED, selectionBar: 'icon' }
+  })
+
+  it('shows first, where the bar would, and a click opens the bar there', async () => {
+    await raiseIcon()
+    expect(barButtons()[0].getAttribute('aria-label')).toBe(
+      'Birdbrain: actions for the selected text'
+    )
+    const place = [bar()!.style.left, bar()!.style.top]
+
+    await pressButton('open', 1)
+    expect(actions()).toEqual(BUTTONS)
+    expect([bar()!.style.left, bar()!.style.top]).toEqual(place)
+    expect(window.getSelection()!.toString()).toBe('Report abuse to evil@example.com immediately.')
     expect(actionRequests).toEqual([])
+  })
+
+  it('is what a worker that names no choice gets', async () => {
+    stateResponse = { connected: true, activeCaseId: 'case-1' }
+    await raiseIcon()
+  })
+
+  it('opens on a click only, not when the pointer is over it', async () => {
+    await raiseIcon()
+    for (const type of ['pointerover', 'mouseover', 'mouseenter', 'mousemove']) {
+      barButtons()[0].dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true }))
+    }
+    await flushTimers()
+    expect(actions()).toEqual(ICON)
+  })
+
+  it('cannot be opened by page script', async () => {
+    await raiseIcon()
+    barButtons()[0].click()
+    await flushTimers()
+    expect(actions()).toEqual(ICON)
+  })
+
+  it('keeps the second click of a double-click off Selector', async () => {
+    await raiseIcon()
+    await pressButton('open', 1)
+    await pressButton('selector', 2)
+    expect(actions()).toEqual(BUTTONS)
+
+    await pressButton('selector', 1)
+    expect(confirmStep()).not.toBeNull()
+  })
+
+  it('takes a quick second click on a bar that no icon came before', async () => {
+    // Longer than a double-click, so that no press in the test before this one counts.
+    await new Promise((resolve) => setTimeout(resolve, 650))
+    stateResponse = EXPANDED
+    selectParagraph()
+    await mouseUp()
+    await pressButton('selector', 2)
+    expect(confirmStep()).not.toBeNull()
+  })
+
+  it('moves the focus on for a key press, and leaves it alone for a click', async () => {
+    await raiseIcon()
+    await pressButton('open', 1)
+    expect(document.activeElement).toBe(document.body)
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await raiseIcon()
+    await pressButton('open', 0)
+    expect((barRoot()!.activeElement as HTMLElement).dataset.action).toBe('selector')
+    await pressButton('selector', 0)
+    expect((barRoot()!.activeElement as HTMLElement).dataset.action).toBe('cancel')
+  })
+
+  it('closes on Escape, and when a mouseup leaves no usable selection', async () => {
+    await raiseIcon()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(bar()).toBeNull()
+
+    await raiseIcon()
+    clearSelection()
+    await mouseUp()
+    expect(bar()).toBeNull()
+  })
+
+  it('is out of the page for a capture, and comes back closed', async () => {
+    await raiseIcon()
+    const page = document.querySelector('main')!.outerHTML
+
+    dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+    expect(document.body.innerHTML).toBe(page)
+
+    dispatch({ type: 'RELEASE_CAPTURE_UI' })
+    expect(actions()).toEqual(ICON)
+  })
+
+  it('does not come back after a capture once its selection has gone', async () => {
+    await raiseIcon()
+    dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+    clearSelection()
+    document.querySelector('p')!.textContent = 'Another passage.'
+    selectParagraph()
+    dispatch({ type: 'RELEASE_CAPTURE_UI' })
+    expect(bar()).toBeNull()
+  })
+})
+
+describe('text in an editor (#2954)', () => {
+  // jsdom has no isContentEditable: the editor and what it holds report true, as in Chromium.
+  function setEditor(): void {
+    setPageHtml('<main><p>Page text here.</p><div id="editor">Draft <b>reply</b> text</div></main>')
+    for (const element of document.querySelectorAll('#editor, #editor *')) {
+      Object.defineProperty(element, 'isContentEditable', { value: true })
+    }
+  }
+  const textOf = (selector: string): Node => document.querySelector(selector)!.firstChild!
+
+  it('shows nothing for it, and takes away a bar shown for page text', async () => {
+    setEditor()
+    selectParagraph()
+    await mouseUp()
+    expect(bar()).not.toBeNull()
+
+    window.getSelection()!.selectAllChildren(document.querySelector('b')!)
+    await mouseUp()
+    expect(bar()).toBeNull()
+  })
+
+  it.each([
+    ['starts', '#editor', 'p'],
+    ['ends', 'p', '#editor']
+  ])('shows nothing for a selection that only %s there', async (_, from, to) => {
+    setEditor()
+    const main = document.querySelector('main')!
+    if (from === '#editor') main.append(document.querySelector('p')!)
+    window.getSelection()!.setBaseAndExtent(textOf(from), 0, textOf(to), 4)
+    expect(window.getSelection()!.toString()).not.toBe('')
+    await mouseUp()
+    expect(bar()).toBeNull()
+  })
+
+  it('shows nothing when the same words are selected there while the worker answers', async () => {
+    setEditor()
+    document.querySelector('p')!.textContent = 'reply'
+    let answer: (value: unknown) => void = () => {}
+    stateResponse = new Promise((resolve) => {
+      answer = resolve
+    })
+    selectParagraph()
+    await mouseUp()
+    window.getSelection()!.selectAllChildren(document.querySelector('b')!)
+    answer(EXPANDED)
+    await flushTimers()
+    expect(bar()).toBeNull()
   })
 })
 
@@ -415,14 +576,6 @@ describe('the confirm step before a Selector (#824)', () => {
     await mouseUp()
 
     expect(bar()).toBeNull()
-  })
-
-  it('does not open from a disabled bar', async () => {
-    stateResponse = { connected: true, activeCaseId: null }
-    await openConfirmStep()
-
-    expect(confirmStep()).toBeNull()
-    expect(barButtons()).toHaveLength(3)
   })
 
   it('shows markup in the value as text', async () => {
@@ -1315,9 +1468,11 @@ describe("the operator's selection stays out of the frames (#993)", () => {
       setPageHtml(EDITOR_HTML)
       makeEditable(document.getElementById('editor')!)
       document.getElementById('outside')!.focus()
-      selectWord()
+      document.querySelector('p')!.textContent = 'reply'
+      selectParagraph()
       await mouseUp()
       expect(bar()).not.toBeNull()
+      selectWord()
 
       captureRoundTrip()
       expect(bar()).toBeNull()
@@ -3390,7 +3545,7 @@ describe('a slow service worker cannot strand the bar on stale text', () => {
     selection.removeAllRanges()
     selection.addRange(range)
 
-    resolveState!({ connected: true, activeCaseId: 'case-1' })
+    resolveState!({ ...EXPANDED })
     await flushTimers()
 
     // The stale check compares collapsed passages, so a layout difference

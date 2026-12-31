@@ -18,6 +18,11 @@ prove and what they do not.
 - Select text on a page to create a selector, add a tag, or save a quote. **Selector** first
   shows the kind and the exact value the case will store, and creates nothing until you confirm.
   Tagging or quoting a page the case does not hold yet captures it first.
+- Selected text shows a small Birdbrain icon while a case is active. Click it for **Selector**,
+  **Tag**, and **Quote**. It does not show for text you are editing. To show those buttons with no
+  click first, or nothing at all, open the extension's options and choose under **When you select
+  text on a page**. While nothing shows, all three are in the right-click menu. Each browser keeps
+  its own choice.
 - After a capture, a card on the page confirms the hash was recorded, and offers tagging,
   capturing the page again, and a link to the capture in the app.
 - Paste a list of URLs and the desktop app captures them in a hidden window. The app labels these
@@ -151,19 +156,20 @@ prove and what they do not.
   shortcut to Birdbrain; the **Capture** button works either way. The launched browser and its
   captures are not available on macOS.
 - Birdbrain loads its own extension into the launched browser and pairs with it, so you install
-  nothing and type no code. Select text and right-click to create a Selector, or use the bar beside
-  the selection to add a Selector, a Tag, or a Quote. The case's selectors are highlighted on the
-  page. A capture you start from the right-click menu or the extension's popup is taken by
-  Birdbrain, as one from the panel is, with its Transaction Record. If the extension does not load,
-  the panel says so, and captures still work.
+  nothing and type no code. Select text and right-click to create a Selector, or click the icon
+  beside the selection to add a Selector, a Tag, or a Quote. A launched browser keeps your choice
+  for that icon with its persona, and starts with the icon when it has none. The case's selectors
+  are highlighted on the page. A capture you start from the right-click menu or the extension's
+  popup is taken by Birdbrain, as one from the panel is, with its Transaction Record. If the
+  extension does not load, the panel says so, and captures still work.
 - When you capture a tab that is behind another in its window, Birdbrain brings that tab to the
   front and then captures it. The page can detect that it came into view, and Birdbrain saves it
   as it is after that. If the tab stays behind the other, Birdbrain stores nothing and asks you to
   bring it to the front.
 - A capture in the launched browser saves the MHTML, a full-page screenshot at the width of the
   browser window, the page text, a Transaction Record, and a PDF, printed last. Before
-  each capture, Birdbrain takes the extension's highlights, selection bar, and messages off the
-  page, then checks that they are gone. If any are left, it stores nothing and says so. The
+  each capture, Birdbrain takes the extension's highlights, selection icon and bar, and messages
+  off the page, then checks that they are gone. If any are left, it stores nothing and says so. The
   highlights come back after the capture. Its signed entry names the browser product, version, and family, and the
   Egress while it is not Direct. Scroll to load is off unless you turn it on for that capture, and
   it scrolls the page you are looking at. When the shortcut captures the tab in front without

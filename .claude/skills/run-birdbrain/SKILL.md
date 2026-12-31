@@ -143,6 +143,7 @@ tree's build, and `--theme light` changes the popup and options pages from dark.
 | `popup-connected` | The popup over a page, with an Active Case. |
 | `popup-capturing` | The same popup while a Capture of that page runs. |
 | `menu-capture`, `menu-selector` | The page after **Capture Full Page** or **Create Selector from Selection**. |
+| `selection-icon` | The small icon over selected text. |
 | `selection-bar`, `selection-tag` | The bar over selected text, and its result after **Tag**. |
 
 `--answer <route>=<value>` changes what the stand-in replies, and repeats. The value is `hold`
@@ -158,8 +159,8 @@ just before the click on **Tag**, and only a request after that counts:
 --answer /api/tags/apply=hold selection-tag               # the "Tagging page..." message
 ```
 
-`selection-bar` fails when the bar is greyed out, unless you change `/api/status`. Every scenario
-fails when its message has gone by the time the image is taken; run it again.
+The selection scenarios fail when nothing shows for the selected text, as without an Active Case.
+Every scenario fails when its message has gone by the time the image is taken; run it again.
 
 For another state, add a scenario to that file instead of writing a new harness. The browser's own
 menu, the toolbar badge and the frame around the popup are not part of any page, so no scenario

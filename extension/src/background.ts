@@ -13,6 +13,12 @@ import {
 } from '@extension/utils/api'
 import { relayFrontTab } from '@extension/relay'
 import { storePairing } from '@extension/utils/pairing'
+import {
+  isSelectionBarMode,
+  readSelectionBarMode,
+  storeSelectionBarMode,
+  type SelectionBarMode
+} from '@extension/utils/selectionBarMode'
 import { normalizeResponseHeaders, responseFactsForCapture } from '@extension/utils/headers'
 import type { CachedResponse, CaptureResponseFacts } from '@extension/utils/headers'
 import { removeInjectedBirdbrainUi } from '@extension/captureHygiene'
@@ -24,7 +30,15 @@ import {
   NO_OPERATOR_NAME
 } from '@shared/constants'
 import { matchIgnoredUrl } from '@shared/urlPatterns'
-import { isQuoteTextOf, selectionToTagName } from '@shared/selectionKind'
+import {
+  isActionableSelection,
+  isQuoteTextOf,
+  normalizeSelection,
+  SELECTION_MAX_LENGTH,
+  SELECTION_MIN_LENGTH,
+  selectionQuoteText,
+  selectionToTagName
+} from '@shared/selectionKind'
 import { canonicalizeUrl } from '@shared/urlCanonicalize'
 import { extensionVersionOf } from '@shared/extensionVersion'
 import {
@@ -286,6 +300,8 @@ const CONTEXT_MENU_PARENT_ID = 'birdbrain-parent'
 const CONTEXT_MENU_FULL_PAGE_ID = 'birdbrain-capture-full-page'
 const CONTEXT_MENU_SCROLLING_ID = 'birdbrain-capture-scrolling'
 const SELECTOR_CONTEXT_MENU_ID = 'birdbrain-create-selector'
+const TAG_CONTEXT_MENU_ID = 'birdbrain-tag-selection'
+const QUOTE_CONTEXT_MENU_ID = 'birdbrain-quote-selection'
 
 // One capture per tab (#963), shared by manual captures and selection Tags and
 // Quotes, whatever case each targets. A second capture that overlaps refuses
@@ -635,6 +651,8 @@ function forgetApp(): void {
 function setMenusEnabled(enabled: boolean): void {
   chrome.contextMenus.update(CONTEXT_MENU_PARENT_ID, { enabled }).catch(() => {})
   chrome.contextMenus.update(SELECTOR_CONTEXT_MENU_ID, { enabled }).catch(() => {})
+  chrome.contextMenus.update(TAG_CONTEXT_MENU_ID, { enabled }).catch(() => {})
+  chrome.contextMenus.update(QUOTE_CONTEXT_MENU_ID, { enabled }).catch(() => {})
 }
 
 // How many pairings the app has put in this worker itself (`birdbrainLaunched` below).
@@ -823,7 +841,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 // --- Context menu for manual capture ---
 
-function createMenus(): void {
+function createMenus(selectionBar: SelectionBarMode): void {
   // The app can have answered before the items exist, and nothing would then turn them on.
   const enabled = connected && !!activeCaseId
   chrome.contextMenus.create({
@@ -850,13 +868,42 @@ function createMenus(): void {
     contexts: ['selection'],
     enabled
   })
+  // Chrome puts two or more items for one selection in a submenu, a click further away. So these
+  // two are there only while the page does not offer them (#2954).
+  if (selectionBar !== 'off') return
+  chrome.contextMenus.create({
+    id: TAG_CONTEXT_MENU_ID,
+    title: 'Tag Page with Selection',
+    contexts: ['selection'],
+    enabled
+  })
+  chrome.contextMenus.create({
+    id: QUOTE_CONTEXT_MENU_ID,
+    title: 'Save Selection as Quote',
+    contexts: ['selection'],
+    enabled
+  })
+}
+
+let menusBuilt: Promise<void> = Promise.resolve()
+
+// One build at a time: two at once would each create every item.
+function rebuildMenus(): Promise<void> {
+  menusBuilt = menusBuilt.then(async () => {
+    const selectionBar = await readSelectionBarMode()
+    await new Promise<void>((resolve) => {
+      chrome.contextMenus.removeAll(() => {
+        createMenus(selectionBar)
+        resolve()
+      })
+    })
+  })
+  return menusBuilt
 }
 
 // A launched browser loads the extension anew each time, and keeps the items of a Persona's last
 // launch, so those go first.
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.removeAll(createMenus)
-})
+chrome.runtime.onInstalled.addListener(() => void rebuildMenus())
 
 // Creates a Selector from `pattern` as given, then re-fetches selectors and
 // re-highlights the page. The context menu passes the selected text on one click
@@ -899,7 +946,63 @@ function selectorFailureMessage(err: unknown): string {
   return message
 }
 
+// `selectionText` comes without the page's line breaks, which a Quote keeps (#1003), so the passage
+// is read from the page. One that no longer matches the click is not used.
+async function selectionAsLaidOut(
+  tabId: number,
+  frameId: number | undefined,
+  text: string
+): Promise<string> {
+  try {
+    const [read] = await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [frameId ?? 0] },
+      func: () => window.getSelection()?.toString()
+    })
+    const quoteText = selectionQuoteText(String(read?.result ?? ''))
+    if (isQuoteTextOf(quoteText, text)) return quoteText
+  } catch {
+    // The frame lets no extension run a script in it, or has gone.
+  }
+  return text
+}
+
+// Tag and Quote from the right-click menu, while the page shows no bar (#2954). They do what the
+// bar's buttons do, for the same passages, and answer in a toast.
+async function attachFromMenu(
+  action: Exclude<SelectionActionKind, 'selector'>,
+  info: chrome.contextMenus.OnClickData,
+  tabId: number,
+  url: string
+): Promise<void> {
+  const text = normalizeSelection(info.selectionText ?? '')
+  if (!isActionableSelection(text)) {
+    sendCaptureOutcomeToast(tabId, {
+      type: 'UPDATE_CAPTURE_TOAST',
+      status: 'error',
+      message: `Nothing attached: select ${SELECTION_MIN_LENGTH} to ${SELECTION_MAX_LENGTH} characters of text.`
+    })
+    return
+  }
+  const message = action === 'tag' ? 'Tagging page...' : 'Saving quote...'
+  sendToastWhenCaptureIdle(tabId, { type: 'SHOW_CAPTURE_TOAST', status: 'capturing', message })
+  sendToastWhenCaptureIdle(tabId, { type: 'UPDATE_CAPTURE_TOAST', status: 'capturing', message })
+  const rawText = action === 'quote' ? await selectionAsLaidOut(tabId, info.frameId, text) : text
+  const outcome = await handleSelectionAction(tabId, url, action, text, rawText)
+  sendCaptureOutcomeToast(tabId, {
+    type: 'UPDATE_CAPTURE_TOAST',
+    status: outcome.ok ? 'success' : 'error',
+    message: outcome.ok ? outcome.detail : outcome.error
+  })
+}
+
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId === TAG_CONTEXT_MENU_ID || info.menuItemId === QUOTE_CONTEXT_MENU_ID) {
+    if (!tab?.id || !tab.url) return
+    const action = info.menuItemId === TAG_CONTEXT_MENU_ID ? 'tag' : 'quote'
+    await attachFromMenu(action, info, tab.id, tab.url)
+    return
+  }
+
   if (info.menuItemId === SELECTOR_CONTEXT_MENU_ID) {
     if (!tab?.id || !tab.url) return
 
@@ -1447,7 +1550,7 @@ async function handleSelectionAction(
   requestText: string,
   requestRawText: string
 ): Promise<SelectionActionResponse> {
-  // The bar disables itself without an active case, but it may have gone stale
+  // The bar does not show without an active case, but it may have gone stale
   // between its render and the click; the answer of record is taken now.
   const target = await activeCaseAtClick()
   if ('refusal' in target) {
@@ -1802,15 +1905,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'GET_STATE') {
-    sendResponse({
-      connected,
-      sessionActive,
-      captureCount,
-      activeSelectorCount: activeSelectors.reduce((sum, g) => sum + g.selectors.length, 0),
-      activeCaseCount: activeSelectors.length,
-      activeCaseId,
-      availableCases
+    void readSelectionBarMode().then(async (selectionBar) => {
+      // The copy kept here is empty in a worker that has just started, and up to 30 s behind the
+      // app. The page shows nothing without an active Case, so a copy that names none is not
+      // taken at its word.
+      if (selectionBar !== 'off' && !(connected && activeCaseId)) await statusAtClick()
+      sendResponse({
+        connected,
+        sessionActive,
+        captureCount,
+        activeSelectorCount: activeSelectors.reduce((sum, g) => sum + g.selectors.length, 0),
+        activeCaseCount: activeSelectors.length,
+        activeCaseId,
+        availableCases,
+        selectionBar
+      })
     })
+    return true
+  }
+
+  if (message.type === 'SET_SELECTION_BAR' && isSelectionBarMode(message.mode)) {
+    storeSelectionBarMode(message.mode)
+      .then(rebuildMenus)
+      .then(
+        () => sendResponse({ ok: true }),
+        () => sendResponse({ ok: false })
+      )
+    return true
   }
 
   if (message.type === 'CASE_ACTIVATED') {

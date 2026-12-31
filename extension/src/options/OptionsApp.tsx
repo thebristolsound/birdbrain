@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
 import { PairingSection } from '@extension/options/PairingSection'
+import { SelectionBarSection } from '@extension/options/SelectionBarSection'
 import { BASE_URL, getStatus } from '@extension/utils/api'
 import { openInApp } from '@extension/utils/appLink'
 import { applyExtensionTheme } from '@extension/utils/theme'
 import { protocolDiffers } from '@shared/companionPairing'
 import { extensionVersionOf } from '@shared/extensionVersion'
 
-// This page pairs the browser with the app (#2379) and otherwise reads: the
-// connection and the app's screenshot setting. Every other control the operator
-// might expect to find here lives in the desktop app, which the footnote says.
+// This page pairs the browser with the app (#2379), sets what selected text
+// shows in this browser (#2954), and otherwise reads: the connection and the
+// app's screenshot setting. Every other control the operator might expect to
+// find here lives in the desktop app, which the footnote says.
 
 const REFRESH_MS = 30_000
 
@@ -153,6 +155,8 @@ export function OptionsPage() {
         </section>
 
         <PairingSection refused={phase === 'unpaired'} onPaired={handlePaired} />
+
+        <SelectionBarSection />
 
         <section className="px-4 py-[14px]">
           <div className="flex items-center justify-between">

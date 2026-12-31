@@ -6,6 +6,8 @@
 // produces every value in it — the popup and the content script only render
 // what they are told.
 
+import type { SelectionBarMode } from './utils/selectionBarMode'
+
 /** Which rule refused a URL: the built-in scheme list, or an operator pattern. */
 export type PopupBlockReason = 'default' | 'user'
 
@@ -93,10 +95,17 @@ export type SelectionActionResponse =
       captureId?: string
     }
 
-/** The slice of GET_STATE the selection bar gates its actions on. */
+/** The slice of GET_STATE the selection bar shows itself on. */
 export interface SelectionBarState {
   connected: boolean
   activeCaseId: string | null
+  selectionBar: SelectionBarMode
+}
+
+/** Options page → background: keep this browser's choice (#2954). Answered with `{ ok }`. */
+export interface SetSelectionBarRequest {
+  type: 'SET_SELECTION_BAR'
+  mode: SelectionBarMode
 }
 
 /** The background's answer to a popup MANUAL_CAPTURE request. */

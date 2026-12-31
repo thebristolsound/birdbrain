@@ -29,7 +29,11 @@ const readStoredPdfFiles = vi.hoisted(() => vi.fn())
 const recordPdfDerivations = vi.hoisted(() => vi.fn())
 const readStoredExif = vi.hoisted(() => vi.fn())
 const recordExifDerivations = vi.hoisted(() => vi.fn())
-const readCommittedReport = vi.hoisted(() => vi.fn())
+const readExhibitReport = vi.hoisted(() => vi.fn())
+const reportRecording = vi.hoisted(() => ({
+  recordCommittedReports: vi.fn(),
+  recordToolReports: vi.fn()
+}))
 
 vi.mock('@main/services/db/caseRepo', () => caseRepo)
 vi.mock('@main/services/exhibits', () => exhibits)
@@ -43,7 +47,8 @@ vi.mock('@main/services/pdfReader/storedPdf', () => ({
 vi.mock('@main/services/pdfReader/derivations', () => ({ recordPdfDerivations }))
 vi.mock('@main/services/exifReader/storedExif', () => ({ readStoredExif }))
 vi.mock('@main/services/exifReader/derivations', () => ({ recordExifDerivations }))
-vi.mock('@main/services/toolReportReading', () => ({ readCommittedReport }))
+vi.mock('@main/services/toolReportReading', () => ({ readExhibitReport }))
+vi.mock('@main/services/toolReportRecording', () => reportRecording)
 vi.mock('../../../src/packages/tool-report/index', () => ({ readToolReport }))
 
 const { exhibitHandlers } = await import('@main/ipc/exhibitHandlers')
@@ -123,13 +128,14 @@ describe('exhibitHandlers', () => {
     staging.commitStagedFiles.mockResolvedValueOnce({ outcomes: [] })
     recordPdfDerivations.mockResolvedValueOnce([])
     recordExifDerivations.mockResolvedValueOnce([])
+    reportRecording.recordCommittedReports.mockResolvedValueOnce([])
     await handlers['staging:commit'](caller, 'case-1', ['s1'])
     expect(staging.commitStagedFiles).toHaveBeenCalledWith('case-1', ['s1'], {
       enqueueTimestamp: enqueueExhibitTimestamp
     })
   })
 
-  it('records what is read from PDFs and images once the commit is done, and answers with that', async () => {
+  it('records what is read from PDFs, images and tool reports once the commit is done, and answers with that', async () => {
     const pdfReader = { read: vi.fn() }
     const exifReader = { read: vi.fn() }
     const outcomes = [{ stagingId: 's1', status: 'refused', reason: 'missing' }]
@@ -141,11 +147,17 @@ describe('exhibitHandlers', () => {
     })
     recordPdfDerivations.mockResolvedValueOnce(withPdfs)
     recordExifDerivations.mockResolvedValueOnce(withImages)
+    const withReports = [{ stagingId: 's1', status: 'committed', toolReport: {} }]
+    reportRecording.recordCommittedReports.mockResolvedValueOnce(withReports)
 
     const commit = setup(pdfReader, exifReader).handlers['staging:commit']
-    await expect(commit(caller, 'case-1', ['s1'])).resolves.toEqual({ outcomes: withImages })
+    await expect(commit(caller, 'case-1', ['s1'])).resolves.toEqual({ outcomes: withReports })
     expect(recordPdfDerivations).toHaveBeenCalledExactlyOnceWith('case-1', outcomes, pdfReader)
     expect(recordExifDerivations).toHaveBeenCalledExactlyOnceWith('case-1', withPdfs, exifReader)
+    expect(reportRecording.recordCommittedReports).toHaveBeenCalledExactlyOnceWith(
+      'case-1',
+      withImages
+    )
   })
 
   it('parses pooled tool report bytes on staging:readToolReport', async () => {
@@ -169,29 +181,30 @@ describe('exhibitHandlers', () => {
     })
   })
 
-  it('parses committed tool report bytes on exhibits:readToolReport (#2299)', async () => {
-    const read = setup().handlers['exhibits:readToolReport']
-
-    await expect(read(caller, 'case-1', 7 as never)).rejects.toMatchObject({
-      code: 'INVALID_EXHIBIT_ID'
-    })
-    expect(readCommittedReport).not.toHaveBeenCalled()
+  it('answers exhibits:readToolReport and exhibits:recordToolReport for one id (#2299)', async () => {
+    const { handlers } = setup()
+    const read = handlers['exhibits:readToolReport']
+    const record = handlers['exhibits:recordToolReport']
+    for (const channel of [read, record]) {
+      await expect(channel(caller, 'case-1', 7 as never)).rejects.toMatchObject({
+        code: 'INVALID_EXHIBIT_ID'
+      })
+    }
+    expect(readExhibitReport).not.toHaveBeenCalled()
+    expect(reportRecording.recordToolReports).not.toHaveBeenCalled()
 
     const refusal = { status: 'refused', reason: 'unverified' }
-    readCommittedReport.mockResolvedValueOnce(refusal)
+    readExhibitReport.mockResolvedValueOnce(refusal)
     await expect(read(caller, 'case-1', 'ex-1')).resolves.toBe(refusal)
-    expect(readCommittedReport).toHaveBeenCalledExactlyOnceWith('case-1', 'ex-1')
-    expect(readToolReport).not.toHaveBeenCalled()
+    expect(readExhibitReport).toHaveBeenCalledExactlyOnceWith('case-1', 'ex-1')
 
-    const bytes = Buffer.from('{}')
-    readCommittedReport.mockResolvedValueOnce({ status: 'read', bytes })
-    readToolReport.mockReturnValueOnce({ kind: 'parsed' })
-    await expect(read(caller, 'case-1', 'ex-1')).resolves.toEqual({
-      status: 'report',
-      report: { kind: 'parsed' }
-    })
-    expect(readToolReport.mock.calls).toEqual([[bytes]])
-    expect(readToolReport.mock.calls[0][0]).toBe(bytes)
+    const recorded = { status: 'recorded', recordCount: 3 }
+    reportRecording.recordToolReports.mockResolvedValueOnce(new Map([['ex-1', recorded]]))
+    await expect(record(caller, 'case-1', 'ex-1')).resolves.toBe(recorded)
+    expect(reportRecording.recordToolReports).toHaveBeenCalledExactlyOnceWith('case-1', ['ex-1'])
+
+    reportRecording.recordToolReports.mockResolvedValueOnce(new Map())
+    await expect(record(caller, 'case-1', 'ex-1')).rejects.toThrow('no answer')
   })
 
   // #1194. The file work itself is tests/main/services/exhibitCopy.test.ts.

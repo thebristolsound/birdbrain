@@ -236,7 +236,7 @@ function NameMenu({ caseId, caseData }: Extract<CaseMenuProps, { place: 'name' }
   const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen)
   // The Share mark rings the Case name while it shows, since Share is in this menu.
   const marked = useAppStore((s) => s.shareMarkOpen)
-  // The export dialog keeps the Case it was opened for. The palette can change the Case on
+  // The export dialog keeps the Case it was opened for. A link can change the Case on
   // screen while the dialog is up, and the form must not then export the other Case. Each opening
   // has a number, because a closed dialog stays mounted while it fades: the next opening must not
   // bring it back, and an export that ends during the fade must not close the next opening.

@@ -143,7 +143,7 @@ One unit of acquired evidence in a Case, anchored in the Manifest: a Capture, an
 _Avoid_: artifact, evidence file, item, attachment (as the general term).
 
 **Derived File**:
-A file Birdbrain computes from an Exhibit (its extracted text, thumbnail, EXIF data, document metadata), anchored to that Exhibit through a Derivation. Never evidence on its own.
+A file Birdbrain computes from an Exhibit (its extracted text, thumbnail, EXIF data, document metadata, the records of a tool report), anchored to that Exhibit through a Derivation. Never evidence on its own.
 _Avoid_: sidecar (as the general term), derivative, output.
 
 **Derivation**:

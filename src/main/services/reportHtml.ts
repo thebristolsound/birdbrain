@@ -1650,9 +1650,7 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
       if (rows.length === 0) return null
       return rows
         .map((row) =>
-          row.entity === 'capture'
-            ? renderExhibit(row.view, rows.length)
-            : renderFileExhibit(row.view, rows.length)
+          row.entity === 'capture' ? renderExhibit(row.view) : renderFileExhibit(row.view)
         )
         .join('\n')
     }
@@ -1821,7 +1819,7 @@ const LAUNCHED_CAPTURE_SCOPE =
  * dozens of exhibits. The cover sheet stays flush-left ("ruled docket"); only
  * the exhibits use the two-column register.
  */
-function renderExhibit(e: ExhibitView, total: number): string {
+function renderExhibit(e: ExhibitView): string {
   const c = e.capture
   const environment: Array<[string, string]> = []
   const add = (label: string, value: string | number | undefined | null): void => {
@@ -2020,7 +2018,7 @@ function renderExhibit(e: ExhibitView, total: number): string {
 <section class="sheet exhibit">
   <div class="exhibit-head">
     <span class="exhibit-tag">${exhibitTag(e.citation)}</span>
-    <span class="exhibit-of mono">of ${total} · ${esc(headState)}</span>
+    <span class="exhibit-of mono">${esc(headState)}</span>
   </div>
   <h3 class="exhibit-title">${esc(c.title)}</h3>
   <p class="exhibit-url mono">${esc(c.url)}</p>
@@ -2520,7 +2518,7 @@ function derivedFilesBlock(files: ExportDerivedFile[]): string {
  * committed to the case, and what the chain says about them since. The block
  * states that limit rather than leaving fields blank.
  */
-function renderFileExhibit(e: FileExhibitView, total: number): string {
+function renderFileExhibit(e: FileExhibitView): string {
   const { exhibit } = e
   const artefacts: Array<[string, string]> = []
   if (exhibit.packagedPath) {
@@ -2563,7 +2561,7 @@ function renderFileExhibit(e: FileExhibitView, total: number): string {
 <section class="sheet exhibit">
   <div class="exhibit-head">
     <span class="exhibit-tag">${exhibitTag(e.citation)}</span>
-    <span class="exhibit-of mono">of ${total} · ${esc(headState)}</span>
+    <span class="exhibit-of mono">${esc(headState)}</span>
   </div>
   <h3 class="exhibit-title">${esc(exhibit.name)}</h3>
   <p class="exhibit-url mono">${esc(exhibit.kind)} · ${esc(exhibit.origin)}</p>

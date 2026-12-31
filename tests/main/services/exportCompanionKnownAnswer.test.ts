@@ -71,7 +71,7 @@ const standInSignature = (entryHash: string): string =>
 
 const ANSWERS = {
   verifyRunbook: '47b997ffb897a5c4469b6c716f24ae40875cdf767d1d403d1986c44b7cd1c613',
-  report: '804a9647002690b02f6138b7e62ba6064b6e8f1b8f32b840365ead8a81bc4109',
+  report: 'cded3a4db9acf82fdf60ed5b3bb870ff71e416bd64869b8f7c17714b758d38b1',
   certification: '73f3eb26241fabe47f317c83d39306369cd83e3329482bdf39216edcb033b41d'
 }
 

@@ -18,8 +18,10 @@ import { createNote } from '@main/services/db/noteRepo'
 import { getAnnotations, saveAnnotations } from '@main/services/annotations'
 import { createCase } from '@main/services/db/caseRepo'
 import { exhibitCitationResolver } from '@main/services/db/caseMemberRepo'
-import { getExhibit } from '@main/services/db/exhibitRepo'
+import { getExhibit, listExhibits } from '@main/services/db/exhibitRepo'
 import { listDerivedFilesForExhibit } from '@main/services/db/derivedFileRepo'
+import { restoreDerivedFiles } from '@main/services/derivedFileRecovery'
+import { generateReport } from '@main/services/export'
 import { resetInstallationId } from '@main/services/installationId'
 import { resetSigningKey } from '@main/services/signingKey'
 import {
@@ -41,6 +43,7 @@ import { verifyCaseDerivedFiles } from '@main/services/exhibits'
 import { getThumbnail } from '@main/services/thumbnails'
 import { resetSyncStateMemory } from '@main/services/sharing/syncState'
 import { getStorageRoot } from '@main/services/storage'
+import { readStoredZip } from '@main/services/zipRead'
 import type { ManifestEntry } from '@shared/schemas'
 import {
   activate,
@@ -1329,6 +1332,76 @@ describe('received evidence (#1811)', () => {
       const verified = await verifyCaseDerivedFiles(CASE_ID)
       expect(verified.get(capture.captureId)?.map((r) => r.status)).toEqual(['verified'])
     })
+  })
+
+  // An export puts back a lost row of another member's Exhibit too (#2299), and it can do so while
+  // a sync reads the file of that same row.
+  it('leaves one row for a Derived File that an export records while the sync reads it', async () => {
+    await activate(C)
+    addDocument(CASE_ID, C, 1)
+    const fromCarol = recordSource(CASE_ID, C)
+    await activate(A)
+    const report = addDocument(CASE_ID, A, 1)
+    const first = recordSource(CASE_ID, A)
+    const outputPath = `${CASE_ID}/documents/list.records.json`
+    writeFileSync(join(getStorageRoot(), outputPath), 'the list')
+    const derivation = appendManifestEntry(caseDirOf(CASE_ID), {
+      type: 'derivation',
+      caseId: CASE_ID,
+      parentExhibitId: report.exhibitId,
+      parentContentHash: report.contentHash,
+      derivation: 'transform:sherlock-csv.v1',
+      derivationToolVersion: '0.0.0',
+      outputHash: sha('the list'),
+      outputPath,
+      timestamp: TIME,
+      ...by(A)
+    })
+    const second = recordSource(CASE_ID, A)
+
+    await activate(B)
+    expect((await pull(CASE_ID, fromCarol)).errors).toEqual([])
+    expect((await pull(CASE_ID, first)).errors).toEqual([])
+    const actual = await vi.importActual<typeof fsPromises>('fs/promises')
+    const restored: string[] = []
+    vi.mocked(fsPromises.readFile).mockImplementation(async (...args) => {
+      const bytes = await actual.readFile(...args)
+      if (String(args[0]) === join(getStorageRoot(), outputPath)) {
+        restored.push(...restoreDerivedFiles(CASE_ID, listExhibits(CASE_ID)).restored)
+      }
+      return bytes
+    })
+    try {
+      expect((await pull(CASE_ID, second)).errors).toEqual([])
+    } finally {
+      vi.mocked(fsPromises.readFile).mockImplementation(actual.readFile)
+    }
+    expect(restored).toEqual(['documents/list.records.json'])
+    expect(listDerivedFilesForExhibit(report.exhibitId)).toMatchObject([
+      { contentHash: sha('the list'), manifestSeq: derivation.index }
+    ])
+
+    const zip = join(root, 'evidence.zip')
+    await generateReport(
+      CASE_ID,
+      {
+        format: 'zip',
+        include: {
+          captures: true,
+          screenshots: true,
+          auditTrail: true,
+          notes: false,
+          annotations: 'none'
+        },
+        exportClass: 'evidence',
+        outputPath: zip
+      },
+      lifecycle()
+    )
+    const { exhibits } = JSON.parse(
+      new Map(readStoredZip(readFileSync(zip))).get('evidence.json')!.toString('utf-8')
+    )
+    expect(JSON.stringify(exhibits).match(/list\.records\.json/g)).toHaveLength(1)
   })
 
   // A deleted Capture's id stays dead (#1877): the rows other members keep on it

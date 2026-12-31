@@ -9,6 +9,9 @@ export interface ToolReportRecord {
   site: string
   address: string | null
   identifier: string | null
+  // Whether the tool marked the row as a page of accounts with similar names, and not as the
+  // account of the identifier. null: the tool states neither.
+  similar: boolean | null
   // The first physical source line of the row, starting at 1.
   line: number
 }

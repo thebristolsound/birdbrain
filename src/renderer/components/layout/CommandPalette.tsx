@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'motion/react'
@@ -37,9 +37,9 @@ export function CommandPalette() {
   // Set when an arrow key moves the highlight and read once by the effect that scrolls the list.
   // The pointer also moves the highlight, but the row under it is already on screen.
   const scrollToHighlight = useRef(false)
-  // Set while an arrow key holds the highlight and the pointer has neither moved nor wheeled
-  // since. Chromium fires mouseenter on the row an arrow-key scroll slides under a resting
-  // pointer, and that row must not take the highlight from the key.
+  // Set while an arrow key or the typed name holds the highlight and the pointer has neither moved
+  // nor wheeled since. Chromium fires mouseenter on the row that an arrow-key scroll or a shorter
+  // list slides under a resting pointer, and that row must not take the highlight from the keys.
   const keyHoldsHighlight = useRef(false)
 
   const casesRead = useQuery(casesQueryOptions)
@@ -151,12 +151,13 @@ export function CommandPalette() {
   ]
   const rowCount = filtered.length + actions.length
 
-  // Reset state when palette opens
-  useEffect(() => {
+  // Reset state when palette opens. In a layout effect, so that the last search is gone
+  // before a key can reach the input, which useModalFocus focuses in the same commit.
+  useLayoutEffect(() => {
     if (open) {
       setQuery('')
       setSelectedIndex(0)
-      // The component stays mounted while closed, so the arrow keys of the last opening linger.
+      // The component stays mounted while closed, so the keys of the last opening linger.
       keyHoldsHighlight.current = false
     }
   }, [open])
@@ -189,9 +190,16 @@ export function CommandPalette() {
     setSelectedIndex(next)
   }
 
-  function followPointer(index: number) {
-    keyHoldsHighlight.current = false
-    setSelectedIndex(index)
+  function rowPointerHandlers(index: number) {
+    return {
+      onMouseEnter: () => {
+        if (!keyHoldsHighlight.current) setSelectedIndex(index)
+      },
+      onMouseMove: () => {
+        keyHoldsHighlight.current = false
+        setSelectedIndex(index)
+      }
+    }
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
@@ -246,6 +254,7 @@ export function CommandPalette() {
                 onChange={(e) => {
                   setQuery(e.target.value)
                   setSelectedIndex(0)
+                  keyHoldsHighlight.current = true
                   // The highlight goes back to the first row, so the list goes back to the top.
                   if (listRef.current) listRef.current.scrollTop = 0
                 }}
@@ -295,10 +304,7 @@ export function CommandPalette() {
                           ? 'bg-accent-subtle text-text-primary'
                           : 'text-text-secondary hover:bg-elevated'
                       ].join(' ')}
-                      onMouseEnter={() => {
-                        if (!keyHoldsHighlight.current) setSelectedIndex(i)
-                      }}
-                      onMouseMove={() => followPointer(i)}
+                      {...rowPointerHandlers(i)}
                       onClick={() => selectCase(c.id)}
                     >
                       <div className="flex h-4 w-4 shrink-0 items-center justify-center">
@@ -339,7 +345,7 @@ export function CommandPalette() {
                         ? 'bg-accent-subtle text-text-primary'
                         : 'text-text-secondary hover:bg-elevated'
                     ].join(' ')}
-                    onMouseEnter={() => setSelectedIndex(index)}
+                    {...rowPointerHandlers(index)}
                     onClick={action.run}
                   >
                     {action.icon}

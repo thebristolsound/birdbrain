@@ -11,6 +11,10 @@ export function useCommandPalette() {
       if (e.repeat) return
       if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
         e.preventDefault()
+        // A dialog may hold typed text that a switch of Case would drop. The tour counts as an open
+        // dialog too, but one of its steps tells the Operator to press this key.
+        const { openDialogCount, commandPaletteOpen, tourRunning } = useAppStore.getState()
+        if (openDialogCount > 0 && !commandPaletteOpen && !tourRunning) return
         toggle()
         return
       }

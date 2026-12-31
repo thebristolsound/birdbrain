@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup, within, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
 import type { Capture, LaunchedBrowserSummary, WaybackLookupResult } from '@shared/types'
 import type { PanelView } from '@renderer/components/launchedBrowser/captureSessionPanelModel'
 
@@ -12,7 +12,8 @@ const notifyError = vi.hoisted(() => vi.fn())
 const notifyWarn = vi.hoisted(() => vi.fn())
 // The Capture Session view the screen shows as a tab of its right panel, which CaptureSessionDock
 // gives it: null with no launched browser, and while the top bar's mark hides the panel.
-const hosted = vi.hoisted(() => ({ view: null as unknown }))
+const hosted = vi.hoisted(() => ({ view: null as unknown, changed: () => {} }))
+const route = vi.hoisted(() => ({ caseId: 'case1' }))
 // The minimum each resizable column is given, by panel id.
 const panelMinSizes = vi.hoisted(() => new Map<string, unknown>())
 
@@ -21,11 +22,18 @@ vi.mock('@renderer/lib/notify', () => ({
 }))
 
 vi.mock('@tanstack/react-router', () => ({
-  useParams: () => ({ caseId: 'case1' })
+  useParams: () => ({ caseId: route.caseId })
 }))
 
 vi.mock('@renderer/components/launchedBrowser/CaptureSessionDock', () => ({
-  useHostedCaptureSessionPanel: () => hosted.view,
+  useHostedCaptureSessionPanel: () =>
+    useSyncExternalStore(
+      (changed) => {
+        hosted.changed = changed
+        return () => (hosted.changed = () => {})
+      },
+      () => hosted.view
+    ),
   CaptureSessionStripMarks: ({ view }: { view: { kind: string } }) => (
     <span>strip marks: {view.kind}</span>
   )
@@ -61,8 +69,15 @@ vi.mock('react-resizable-panels', async (importOriginal) => {
 // The list itself contributes nothing here; the batch-delete tests only need
 // the callback seam the real list's selection bar invokes.
 vi.mock('@renderer/components/captures/CaptureList', () => ({
-  CaptureList: ({ onDeleteSelection }: { onDeleteSelection: (ids: string[]) => void }) => (
+  CaptureList: ({
+    onDeleteSelection,
+    onQuoteIntoNote
+  }: {
+    onDeleteSelection: (ids: string[]) => void
+    onQuoteIntoNote: (id: string) => void
+  }) => (
     <>
+      <button onClick={() => onQuoteIntoNote('cap1')}>list: quote into note</button>
       <button onClick={() => onDeleteSelection(['cap1', 'cap2'])}>list: delete selection</button>
       <button onClick={() => onDeleteSelection(['cap1'])}>list: delete one selected</button>
     </>
@@ -72,7 +87,7 @@ vi.mock('@renderer/components/captures/CaptureViewer', () => ({
   CaptureViewer: () => null
 }))
 vi.mock('@renderer/components/notes/AddNoteModal', () => ({
-  AddNoteModal: () => null
+  AddNoteModal: () => <div>add note modal</div>
 }))
 vi.mock('@renderer/components/captures/CaptureDetailsPanel', () => ({
   CaptureDetailsPanel: ({
@@ -229,9 +244,14 @@ function renderRoute() {
   // What CaptureSessionDock gives the screen changes, as when a launched browser opens or closes.
   const showSession = (view: PanelView | null) => {
     hosted.view = view
+    act(() => hosted.changed())
+  }
+  // The address names another Case while the screen stays open, as a birdbrain:// link does.
+  const openCase = (caseId: string) => {
+    route.caseId = caseId
     result.rerender(<CapturesRoute />)
   }
-  return { ...result, client, showSession }
+  return { ...result, client, showSession, openCase }
 }
 
 const NARROW_WIDTH = window.innerWidth
@@ -266,6 +286,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   hosted.view = null
+  route.caseId = 'case1'
   panelMinSizes.clear()
   window.innerWidth = NARROW_WIDTH
   notifyError.mockReset()
@@ -801,6 +822,74 @@ describe('CapturesRoute', () => {
       await waitFor(() => expect(deleteMany).toHaveBeenCalledOnce())
       expect(screen.queryByTestId('batch-delete-result')).toBeNull()
       expect(screen.getByTestId('batch-delete-confirm')).toBeDefined()
+    })
+  })
+
+  // The other Case holds a Capture of the same id, so nothing but the switch can close a dialog.
+  describe('a switch to another Case', () => {
+    it('closes the delete question', async () => {
+      const { openCase } = renderRouteWide()
+      fireEvent.click(await screen.findByText(DELETE_CONTROL))
+      expect(screen.getByRole('dialog')).toBeTruthy()
+
+      openCase('case2')
+
+      expect(await screen.findByText(DELETE_CONTROL)).toBeTruthy()
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('closes the question before a batch delete', async () => {
+      const { openCase } = renderRoute()
+      fireEvent.click(await screen.findByText(BATCH_CONTROL))
+      expect(screen.getByTestId('batch-delete-confirm')).toBeTruthy()
+
+      openCase('case2')
+
+      expect(await screen.findByText(BATCH_CONTROL)).toBeTruthy()
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('closes the result of a batch delete', async () => {
+      const { openCase } = renderRoute()
+      fireEvent.click(await screen.findByText(BATCH_CONTROL))
+      fireEvent.click(screen.getByText('Delete 2 captures'))
+      await screen.findByTestId('batch-delete-result')
+
+      openCase('case2')
+
+      expect(await screen.findByText(BATCH_CONTROL)).toBeTruthy()
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('shows no result over it from a batch delete that was still running', async () => {
+      let finish: (result: BatchDeleteResult) => void = () => {}
+      deleteMany.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+      const { openCase } = renderRoute()
+      fireEvent.click(await screen.findByText(BATCH_CONTROL))
+      fireEvent.click(screen.getByText('Delete 2 captures'))
+      await waitFor(() => expect(deleteMany).toHaveBeenCalledOnce())
+
+      openCase('case2')
+      await act(async () => {
+        finish(cleanDeleteResult(['cap1', 'cap2']))
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('closes a note being written, and does not open one on the way back', async () => {
+      const { openCase } = renderRoute()
+      fireEvent.click(await screen.findByText('list: quote into note'))
+      expect(await screen.findByText('add note modal')).toBeTruthy()
+
+      openCase('case2')
+      expect(await screen.findByText(OPEN_CONTROL)).toBeTruthy()
+      expect(screen.queryByText('add note modal')).toBeNull()
+
+      openCase('case1')
+      expect(await screen.findByText(OPEN_CONTROL)).toBeTruthy()
+      expect(screen.queryByText('add note modal')).toBeNull()
     })
   })
 

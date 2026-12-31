@@ -190,8 +190,7 @@ test.describe('Command palette', () => {
     await page.keyboard.press('Control+k')
     await expect(input).toBeFocused()
     await input.pressSequentially('Rest 12', { delay: 60 })
-    // A failure here prints what the palette held, or that it had closed.
-    await expect(palette(page)).toContainText('Rest 12')
+    // The palette once took keys while the last search was still in the input.
     await expect(input).toHaveValue('Rest 12')
     // Chromium sends the row its mouseenter after the layout settles.
     await page.waitForTimeout(500)

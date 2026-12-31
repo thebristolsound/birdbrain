@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'motion/react'
@@ -151,8 +151,9 @@ export function CommandPalette() {
   ]
   const rowCount = filtered.length + actions.length
 
-  // Reset state when palette opens
-  useEffect(() => {
+  // Reset state when palette opens. In a layout effect, so that the last search is gone
+  // before a key can reach the input, which useModalFocus focuses in the same commit.
+  useLayoutEffect(() => {
     if (open) {
       setQuery('')
       setSelectedIndex(0)

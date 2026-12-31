@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { spawnSync } from 'child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 
@@ -47,8 +47,24 @@ function pushBranch(name: string, days: number, parent?: string) {
 const branches = () =>
   git(origin, ['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads']).split('\n')
 
-function run({ dryRun = 'false', cwd = clone }: { dryRun?: string | null; cwd?: string } = {}) {
+/** Puts a `git` first on PATH that runs `before` and then the real git. */
+function wrapGit(before: string) {
+  const real = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'git'), `#!/usr/bin/env bash\n${before}\nexec '${real}' "$@"\n`, {
+    mode: 0o755
+  })
+  return { bin }
+}
+
+function run({
+  dryRun = 'false',
+  cwd = clone,
+  bin
+}: { dryRun?: string | null; cwd?: string; bin?: string } = {}) {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' }
+  if (bin) env.PATH = `${bin}:${process.env.PATH}`
   delete env.DRY_RUN
   if (dryRun !== null) env.DRY_RUN = dryRun
   return spawnSync('bash', [SCRIPT], { cwd, encoding: 'utf8', env })
@@ -105,6 +121,13 @@ describe('handover-branches run.sh', () => {
     expect(branches()).toEqual(['coverage-badge', 'fix/reports/n4', 'main', 'reports-old/n4'])
   })
 
+  it('leaves an old branch named exactly like a prefix', () => {
+    pushBranch('reports', 20)
+    pushBranch('shots', 20)
+    expect(run().status).toBe(0)
+    expect(branches()).toEqual(['main', 'reports', 'shots'])
+  })
+
   it.each(['reports/650-654', 'reports/2702-3', 'reports/2702-4'])(
     'keeps %s, which a pull request links to',
     (name) => {
@@ -134,6 +157,29 @@ describe('handover-branches run.sh', () => {
     expect(branches()).toEqual(['main', 'reports/a'])
   })
 
+  it('leaves a branch and fails when its history cannot be compared', () => {
+    pushBranch('reports/n4', 8)
+    const { bin } = wrapGit('if [ "$1" = merge-base ]; then exit 128; fi')
+    const { status, stdout, stderr } = run({ bin })
+    expect(status).toBe(1)
+    expect(stderr).toContain('could not compare reports/n4 with main')
+    expect(stdout).toContain('deleted 0, left 0, failed 1')
+    expect(branches()).toEqual(['main', 'reports/n4'])
+  })
+
+  it('leaves a branch and fails when someone pushed to it after the fetch', () => {
+    const old = pushBranch('reports/n4', 8)
+    const newer = pushBranch('newer', 0, old)
+    const { bin } = wrapGit(
+      `if [ "$1" = push ]; then (PATH="\${PATH#*:}"; ` +
+        `git --git-dir='${origin}' update-ref refs/heads/reports/n4 ${newer}); fi`
+    )
+    const { status, stdout } = run({ bin })
+    expect(status).toBe(1)
+    expect(stdout).toContain('deleted 0, left 0, failed 1')
+    expect(git(origin, ['rev-parse', 'reports/n4'])).toBe(newer)
+  })
+
   it('refuses a shallow clone, where every branch looks unrelated to main', () => {
     const main = pushBranch('main', 25, git(origin, ['rev-parse', 'main']))
     pushBranch('reports/with-code', 20, main)
@@ -160,6 +206,14 @@ describe('handover-branches.yml', () => {
 
   it('fetches full history, which the script needs', () => {
     expect(workflow).toContain('fetch-depth: 0')
+  })
+
+  it('deletes on the schedule, and by hand only from main with dry_run unticked', () => {
+    const expression = workflow.match(/DRY_RUN: \$\{\{ (.+) \}\}/)?.[1]
+    expect(expression).toBe(
+      "(github.event_name == 'workflow_dispatch' && inputs.dry_run) || github.ref != 'refs/heads/main'"
+    )
+    expect(workflow).toMatch(/dry_run:\n(?: {8}.*\n)*? {8}default: true\n/)
   })
 
   it('starts only on the schedule or by hand, and reads no stored credential', () => {

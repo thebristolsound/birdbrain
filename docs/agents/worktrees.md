@@ -29,7 +29,7 @@ to that file as clean; without the exception, 45 trees read as dirty on 2026-09-
 
 A cloud session that hands over a report or screenshots pushes them as an orphan branch,
 `reports/<ticket>` or `shots/<ticket>`. `.github/workflows/handover-branches.yml` runs daily and
-deletes each one 7 days after its last commit, because no agent may delete a remote branch. It never
-deletes a branch that shares history with `main`. Copy anything worth keeping out within the week,
-and do not link to such a branch from an issue or a pull request. To keep one for good, add it to
-`keep` in `.github/scripts/handover-branches/run.sh`.
+deletes each one 7 days after its last commit, because nothing else removes them. It never deletes
+a branch that shares history with `main`. Copy anything worth keeping out within the week, and do
+not link to such a branch from an issue or a pull request. To keep one for good, add it to `keep`
+in `.github/scripts/handover-branches/run.sh`.

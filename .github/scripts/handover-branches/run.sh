@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Daily pass over the hand-over branches: `reports/*` and `shots/*`, which a cloud build session
 # pushes so that the session that started it can read a report or attach screenshots. Nothing else
-# removes them: agents may not delete remote branches, and automatic deletion after a merge never
+# removes them: the sessions that make and read them do not delete them, and automatic deletion after a merge never
 # sees a branch without a pull request. On 2026-12-31 there were 209.
 #
 # A branch goes when its name has one of the two prefixes, it shares no history with `main`, and
@@ -37,7 +37,7 @@ is_kept() {
 
 delete_before=$(($(date -u +%s) - max_age_days * 86400))
 refs="$(git for-each-ref --format='%(objectname) %(committerdate:unix) %(refname:lstrip=3)' \
-  refs/remotes/origin/reports refs/remotes/origin/shots)"
+  refs/remotes/origin/reports/ refs/remotes/origin/shots/)"
 
 deleted=0 left=0 failed=0
 while read -r sha committed branch; do

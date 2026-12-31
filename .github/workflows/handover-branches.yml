@@ -1,8 +1,8 @@
 name: Hand-over branches
 
 # Deletes `reports/*` and `shots/*` branches a week after their last commit. Cloud build sessions
-# push them to hand over a report or screenshots, and no agent may delete a remote branch, so they
-# piled up (209 on 2026-12-31). The maintainer authorised this workflow on that day (ADR-0029).
+# push them to hand over a report or screenshots, and nothing else removed them, so they piled up
+# (209 on 2026-12-31). The maintainer authorised this workflow on that day (ADR-0029).
 # A branch that shares history with `main` is never deleted. The rules and the list of branches
 # kept for good live in .github/scripts/handover-branches/run.sh.
 #

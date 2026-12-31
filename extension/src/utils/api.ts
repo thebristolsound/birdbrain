@@ -260,13 +260,21 @@ export async function stopSession(): Promise<{ status: string; sessionActive: bo
   return request('/api/session/stop', { method: 'POST' })
 }
 
+// The page's text, sent whenever it was read, empty text included. `textRead` tells the app that
+// this extension leaves out text it could not read, which an older one sent as '' (#2164).
+function appendPageText(form: FormData, textContent: string | undefined): void {
+  if (textContent === undefined) return
+  form.append('textContent', textContent)
+  form.append('textRead', 'true')
+}
+
 export async function sendMhtmlCapture(params: {
   source: CaptureUploadSource
   caseId?: string
   url: string
   title: string
   timestamp: string
-  textContent: string
+  textContent: string | undefined
   mhtml: Blob
   screenshot?: Blob
   browserVersion: string
@@ -282,7 +290,7 @@ export async function sendMhtmlCapture(params: {
   form.append('url', params.url)
   form.append('title', params.title)
   form.append('timestamp', params.timestamp)
-  form.append('textContent', params.textContent)
+  appendPageText(form, params.textContent)
   form.append('browserVersion', params.browserVersion)
   form.append('userAgent', params.userAgent)
   form.append('extensionVersion', params.extensionVersion)
@@ -363,7 +371,7 @@ function buildAttachForm(caseId: string, url: string, payload: AttachCapturePayl
   form.append('url', url)
   if (payload.title) form.append('title', payload.title)
   if (payload.timestamp) form.append('timestamp', payload.timestamp)
-  if (payload.textContent) form.append('textContent', payload.textContent)
+  appendPageText(form, payload.textContent)
   if (payload.browserVersion) form.append('browserVersion', payload.browserVersion)
   if (payload.userAgent) form.append('userAgent', payload.userAgent)
   if (payload.extensionVersion) form.append('extensionVersion', payload.extensionVersion)

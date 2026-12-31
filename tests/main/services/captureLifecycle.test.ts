@@ -735,13 +735,52 @@ describe('createCaptureLifecycle.ingest', () => {
     expect(runActive).toHaveBeenCalledWith(capture.id, caseId, 'hello extracted text')
   })
 
-  it('does NOT invoke selectorLifecycle when textContent is empty', async () => {
+  // #2164: a page with no text is not a page whose text is empty.
+  it('does NOT invoke selectorLifecycle when no text was read, and records that', async () => {
     const lifecycle = createCaptureLifecycle({ selectorLifecycle: selectorStub })
     const body = Buffer.from('mhtml-body')
-    await lifecycle.ingest(buildIngestParams(caseId, body, { textContent: '' }))
+    const { capture } = await lifecycle.ingest(
+      buildIngestParams(caseId, body, { textContent: undefined })
+    )
 
     await flushImmediate()
     expect(runActive).not.toHaveBeenCalled()
+    expect(getCapture(capture.id)?.textRead).toBe(false)
+  })
+
+  it('invokes selectorLifecycle with empty text that was read, and records that', async () => {
+    const lifecycle = createCaptureLifecycle({ selectorLifecycle: selectorStub })
+    const body = Buffer.from('mhtml-body')
+    const { capture } = await lifecycle.ingest(buildIngestParams(caseId, body, { textContent: '' }))
+
+    await flushImmediate()
+    expect(runActive).toHaveBeenCalledTimes(1)
+    expect(runActive).toHaveBeenCalledWith(capture.id, caseId, '')
+    expect(getCapture(capture.id)?.textRead).toBe(true)
+  })
+
+  // The column is this installation's own record: nothing signed and no file says which it was.
+  it('signs the same entry and writes no .txt file for empty text as for no text', async () => {
+    const lifecycle = createCaptureLifecycle({ selectorLifecycle: selectorStub })
+    const signed: Array<Record<string, unknown>> = []
+    for (const textContent of ['', undefined]) {
+      const { capture } = await lifecycle.ingest(
+        buildIngestParams(caseId, Buffer.from('mhtml-body'), { textContent })
+      )
+      expect(existsSync(join(tempDir, 'captures', caseId, `${capture.id}.txt`))).toBe(false)
+      const lines = readFileSync(join(tempDir, 'captures', caseId, 'manifest.jsonl'), 'utf-8')
+      const entry = JSON.parse(lines.trim().split('\n').at(-1)!) as Record<string, unknown>
+      expect(entry.captureId).toBe(capture.id)
+      signed.push(entry)
+    }
+    const DIFFERS = ['captureId', 'index', 'exhibitNumber', 'prevHash', 'entryHash', 'signature']
+    const [empty, none] = signed.map((entry) =>
+      Object.fromEntries(Object.entries(entry).filter(([key]) => !DIFFERS.includes(key)))
+    )
+    expect(Object.keys(signed[0]).sort()).toEqual(Object.keys(signed[1]).sort())
+    expect(Object.keys(signed[0]).filter((key) => /text/i.test(key))).toEqual([])
+    expect(empty).toEqual(none)
+    expect(empty).toMatchObject({ type: 'capture', url: 'https://example.com' })
   })
 
   it('swallows a throwing selectorLifecycle and does not unhandled-reject ingest', async () => {

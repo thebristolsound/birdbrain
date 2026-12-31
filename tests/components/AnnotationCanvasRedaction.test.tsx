@@ -168,6 +168,16 @@ describe('a Redaction in the editor', () => {
     expect(textOf('Hidden in report')).toHaveLength(1)
   })
 
+  // The report prints no uploaded image, so there the tag says what a Working Copy does (#1195).
+  it('says on an uploaded image what a Working Copy does with it', () => {
+    draw([REDACTION], null, { redactionScope: 'working-copy' })
+    expect(textOf('Hidden in a Working Copy')).toHaveLength(1)
+    expect(textOf('Hidden in report')).toHaveLength(0)
+    cleanup()
+    draw([REDACTION], null, { redactionScope: 'image-left-out' })
+    expect(textOf('Image left out of a Working Copy')).toHaveLength(1)
+  })
+
   it('is a dashed outline over a 20% fill while dragged out, with no tag', () => {
     draw([], REDACTION)
     const box = redactionBox()
@@ -409,6 +419,14 @@ describe('a pin under a Redaction', () => {
     )
     expect(badges()).toHaveLength(0)
     expect(container.title).toBe('')
+  })
+
+  it('says on an uploaded image what a Working Copy does with the pin', () => {
+    draw([PIN, REDACTION], null, { redactionScope: 'working-copy' })
+    badges()[0].fire('mouseenter')
+    expect(stage().container().title).toBe(
+      'Under a Redaction. A Working Copy leaves out the pin and keeps its note.'
+    )
   })
 
   it('opens the covered pin when its warning is pressed', () => {

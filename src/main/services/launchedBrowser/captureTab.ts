@@ -125,7 +125,8 @@ export interface TabCaptureArtifacts {
   httpStatus: number
   mhtml: Buffer
   screenshot: Buffer
-  text: string
+  // Undefined when the page had no text to read, which is not a page whose text is empty (#2164).
+  text: string | undefined
   inventory: CaptureInventory
   scrollToLoad?: ScrollToLoadRecord
   transactionRecord?: Buffer
@@ -411,9 +412,9 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
   const { data: mhtmlText } = await send('Page.captureSnapshot', { format: 'mhtml' })
   unchanged()
   const read = (await evaluate(
-    '({ text: document.body ? document.body.innerText : "", title: document.title })'
+    '({ text: document.body ? document.body.innerText : null, title: document.title })'
   )) as { text?: unknown; title?: unknown } | null
-  const text = typeof read?.text === 'string' ? read.text : ''
+  const text = typeof read?.text === 'string' ? read.text : undefined
   const title = typeof read?.title === 'string' ? read.title : ''
   unchanged()
   // A passive Capture reads nothing more from the page. Its record can take seconds to collect, and a

@@ -653,6 +653,10 @@ export interface Capture {
   // legacy/no-artifact captures (not sidecar-checked at verify time).
   screenshotHash?: string
   textHash?: string
+  // Whether the page had text to read (migration v52, #2164): true for text that was read, empty
+  // or not, false for a page with none. undefined is unknown: a row from before the column, or
+  // another member's Capture whose entry has no `textHash`. No Manifest Entry states it.
+  textRead?: boolean
   // Mirror of the corroboration-only TLS cert chain anchored in the v2+ manifest
   // capture entry (#123). undefined for legacy / cert-less captures.
   tlsCertChain?: TlsCertChainResult

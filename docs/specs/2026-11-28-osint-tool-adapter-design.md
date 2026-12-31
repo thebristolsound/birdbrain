@@ -930,7 +930,8 @@ the machine.
   operation to fail: no entry or Derived File row is added, and the successful Exhibit commit
   remains with a recording-failure reason. Removing a required operation fails its platform's
   check. Run a real write/sync/anchor/restart/export integration check under the shipped
-  Electron runtime on Linux, macOS and Windows before the second step merges. Each must
+  Electron runtime on Linux before the second step merges, and on macOS and Windows before the
+  next release, as the maintainer decided on 2026-12-30. Each must
   successfully anchor a genuine fixture; a Windows run that refuses every reading fails.
   A signed prior output that is missing or truncated still refuses recovery without changing
   its entry or bytes. These checks do not authorize rewriting an altered signed output or
@@ -1346,7 +1347,7 @@ the maintainer separately approved these technical requirements:
   readings.
 - A record holds `similar`, added on 2026-12-30 before any list was signed. The accepted revision
   dropped Maigret's `is_similar`, so the list held a page of similar names as an account that was
-  found. This is an agent change and not a maintainer approval.
+  found. An agent made this change, and the maintainer approved the field on 2026-12-30.
 - The 32 MB byte limit is 33,554,432 bytes, following the repository's file-size convention.
   The 25,000 limit counts kept records. Literal boundary checks pin both interpretations.
 - Maigret requires nested `status.status` to equal `Claimed` on every recognized line;

@@ -161,7 +161,8 @@ The research compared three options under "Options"; the ruling adopted the seco
   says `src/main/services/persona/**` should join the evidence-affecting paths once background
   renders load through the partition, which #1499 shipped. The maintainer ruled on #1833 on
   2026-11-05 that the Persona code stays at the advisory tier. A signed seed field, the verifiers,
-  and a migration that records the source on the `personas` row are blocking tier (the research, "What adopting it changes").
+  and a migration that records the source on the `personas` row are blocking tier (the research,
+  "What adopting it changes").
 - The research lists `CONTEXT.md` and `SECURITY.md` as changing when the code ships, not before.
 - Ruling 72 raised a question for each of three issues, of which #543 is still open:
   - #546 (the Persona threat-model delta) closed without the import threats, because the import
@@ -175,9 +176,8 @@ The research compared three options under "Options"; the ruling adopted the seco
     last loaded, never the profile name or the site list.
 - The build is three tickets under #541: #2947, #2948 and #2949. Each is grilled with the
   maintainer before it is `ready-for-agent`. None is part of step 5 of the stage-2 spec's proposed
-  PR split.
-  The at-rest condition of ruling 73 is met. #2949, the Chromium phase, also waits for the
-  key-reader dependency decision.
+  PR split. The at-rest condition of ruling 73 is met. #2949, the Chromium phase, also waits for
+  the key-reader dependency decision.
 - Two questions stay unverified: whether imported Google cookies trigger Google's stolen-cookie
   detection or fail under Device Bound Session Credentials, and whether any law or terms of
   service forbid reading the same user's cookie store (the research, "Not verified").

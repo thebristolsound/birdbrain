@@ -34,7 +34,11 @@ import {
   readSharedCaseSnapshot
 } from '@main/services/manifest'
 import { generateReport, getExportPreflight } from '@main/services/export'
-import { readCommittedReport } from '@main/services/toolReportReading'
+import { readCommittedReport, readExhibitReport } from '@main/services/toolReportReading'
+import { recordToolReports } from '@main/services/toolReportRecording'
+import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
+import { encodeRecords, readToolReport } from '../../../src/packages/tool-report/index'
+import { restoreDerivedFiles } from '@main/services/derivedFileRecovery'
 import { verifyCaseDerivedFiles, verifyExhibit } from '@main/services/exhibits'
 import {
   exportCaseArchive,
@@ -853,6 +857,75 @@ describe('Shared Case export, import and fork (#1511)', () => {
         report = document(owner, PEER, { installationId: PEER_ID, memberCode: 'CO' }, 2, REPORT)
       })
       expect(await reads(report)).toBe(true)
+    })
+
+    // A report of the peer, and its reading on the chain of whoever signs `by`, with no row here:
+    // what sync leaves when it stops between the file and its row.
+    const reading = (chain: Chain, report: string, by: ReturnType<typeof operator>): void => {
+      const list = readToolReport(Buffer.from(REPORT))
+      if (!list.ok) throw new Error('the fixture is a report')
+      const bytes = encodeRecords(list)
+      const outputPath = `${caseId}/documents/tool-report-${by.operatorId}.records.json`
+      writeFileSync(join(getStorageRoot(), outputPath), bytes)
+      chain.append({
+        type: 'derivation',
+        caseId,
+        parentExhibitId: report,
+        parentContentHash: createHash('sha256').update(REPORT).digest('hex'),
+        derivation: 'transform:sherlock-csv.v1',
+        derivationToolVersion: '0.9.0',
+        derivationParameters: {},
+        outputHash: createHash('sha256').update(bytes).digest('hex'),
+        outputPath,
+        timestamp: TIME,
+        ...by,
+        schemaVersion: 3
+      })
+    }
+    const AUTHOR = { installationId: PEER_ID, memberCode: 'RP' }
+
+    it("shows a member's recorded list, records none here, and exports it with its row", async () => {
+      let report = ''
+      ownerReplica(undefined, (peer) => {
+        report = document(peer, PEER, AUTHOR, 2, REPORT)
+        reading(peer, report, PEER)
+      })
+      expect(await readExhibitReport(caseId, report)).toMatchObject({
+        status: 'recorded',
+        recordedAt: TIME,
+        newerVersion: null
+      })
+      const before = readFileSync(join(caseDir(), 'manifest.jsonl'), 'utf-8')
+      expect((await recordToolReports(caseId, [report])).get(report)).toEqual({
+        status: 'unrecorded',
+        reason: 'other-member'
+      })
+      expect(readFileSync(join(caseDir(), 'manifest.jsonl'), 'utf-8')).toBe(before)
+      expect(listDerivedFilesForCase(caseId)).toEqual([])
+
+      const { dir } = await exportPackage()
+      expect(verifyEvidencePackage(dir).pass).toBe(true)
+      expect(existsSync(join(dir, 'documents', `tool-report-${PEER_ID}.records.json`))).toBe(true)
+      expect(listDerivedFilesForCase(caseId)).toMatchObject([
+        { exhibitId: report, derivation: 'transform:sherlock-csv.v1', createdAt: TIME }
+      ])
+    })
+
+    // ADR-0061: only the author's own chain says what was read from an Exhibit.
+    it("takes no reading of a member's report from this installation's own chain", async () => {
+      let report = ''
+      ownerReplica(
+        (owner) => reading(owner, report, LOCAL()),
+        (peer) => {
+          report = document(peer, PEER, AUTHOR, 2, REPORT)
+        }
+      )
+      expect(await readExhibitReport(caseId, report)).toMatchObject({
+        status: 'report',
+        recording: 'other-member'
+      })
+      const row = listExhibits(caseId).filter(({ id }) => id === report)
+      expect(restoreDerivedFiles(caseId, row).restored).toEqual([])
     })
   })
 

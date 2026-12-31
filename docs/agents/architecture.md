@@ -24,7 +24,10 @@ src/main/services/extraction/ # Extracted-data pipeline (source, IOC adapter, sa
 src/main/services/pdfReader/ # Reads a stored PDF in a utility process of its own, through src/packages/pdf-document/:
                              #   its text and metadata, its earlier versions, and the files packed in it, each in
                              #   a process apart; derivations.ts makes the text and metadata a commit signs
-src/main/services/derivationRecorder.ts # Stores and signs what was computed from an Exhibit at its commit
+src/main/services/derivationRecorder.ts # Stores and signs what was computed from an Exhibit, at its commit or when the Operator asks
+src/main/services/derivedFileRecovery.ts # Restores the database row of a Derived File its Exhibit's author signed, when the row is lost
+src/main/services/toolReportReading.ts # Reads a committed tool report, or its stored list, for the Data screen
+src/main/services/toolReportRecording.ts # Stores and signs the list of a tool report, at its commit or when the Operator asks
 src/main/services/exifReader/ # Reads a stored image's EXIF data in a utility process of its own, through src/packages/image-exif/;
                              #   derivations.ts makes the file a commit signs of what the image states
 src/main/ipcHandlers.ts      # All IPC handler registrations

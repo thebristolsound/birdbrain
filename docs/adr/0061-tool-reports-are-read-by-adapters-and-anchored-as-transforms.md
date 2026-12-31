@@ -27,7 +27,8 @@ Ruling 12 is recorded in the
 The reviews also corrected the account of ADR-0024 in ruling 3, the unbuilt analysis rule in
 the considered options, and the Case Archive exposure in the consequences. These corrections
 describe the existing decisions and code the design relies on.
-Nothing this record describes is built. It is the first use of the `transform:<name>`
+On 2026-12-30 the rulings on reading and anchoring a report were built under #2299. A Capture made
+from a report's list does not record the report yet. These readings are the first use of the `transform:<name>`
 Derivation that [ADR-0023](0023-exhibits-are-the-unit-of-evidence.md) admits.
 
 ## Context

@@ -3,7 +3,9 @@ import type {
   ExhibitToolReportResult,
   InventoryExhibitRow,
   InventoryRow,
-  InventoryStagedRow
+  InventoryStagedRow,
+  StagingToolReportResult,
+  ToolReportRecording
 } from '@shared/types'
 import { canonicalizeUrl, resolveCaptureForUrl } from '@shared/urlCanonicalize'
 import type { WaitingJobs } from '@renderer/lib/api/recapture'
@@ -37,7 +39,21 @@ export function adapterShortName({ tool, id, version }: AdapterDescription): str
   return `${tool} ${id}.v${version}`
 }
 
-type FileRefusal = Extract<ExhibitToolReportResult, { status: 'refused' }>['reason']
+type AnyRefusal = Extract<ExhibitToolReportResult, { status: 'refused' }>['reason']
+type ListRefusal = Extract<AnyRefusal, `list-${string}`>
+type FileRefusal = Exclude<AnyRefusal, ListRefusal>
+
+// A recorded list is never replaced by a preview, and one that cannot be shown is not an empty one
+// (frame 9).
+const LIST_REASONS: Record<ListRefusal, string> = {
+  'list-changed': 'The recorded list does not match its hash in the Manifest, so it is not shown.',
+  'list-missing': 'The recorded list is not on disk, so it is not shown.',
+  'list-unreadable':
+    'The recorded list is in a form this version of Birdbrain does not read, so it is not shown.'
+}
+
+const isListRefusal = (reason: AnyRefusal): reason is ListRefusal =>
+  Object.hasOwn(LIST_REASONS, reason)
 
 const FILE_REASONS: Record<Exclude<FileRefusal, 'not_found'>, string> = {
   changed: 'The stored file does not match its recorded hash.',
@@ -83,27 +99,56 @@ const NO_TAB: ReadonlySet<ToolReportRefusal['kind'] | FileRefusal> = new Set([
   'unsupported'
 ] as const)
 
+// Where a list the tab shows comes from. A preview is read now and stored nowhere; a recorded one
+// is the stored list its entry signs.
+export type ReportReading =
+  | { kind: 'pooled' }
+  | {
+      kind: 'preview'
+      recording: Extract<ExhibitToolReportResult, { status: 'report' }>['recording']
+    }
+  | ({ kind: 'recorded' } & Pick<
+      Extract<ExhibitToolReportResult, { status: 'recorded' }>,
+      'recordedAt' | 'earlierVersion' | 'newerVersion'
+    >)
+
 export type ToolReportOutcome =
-  | { place: 'list'; report: ToolReportSuccess }
+  | { place: 'list'; report: ToolReportSuccess; reading: ReportReading }
   | { place: 'refused'; reason: string }
   | { place: 'properties'; reason: string }
+  // A recorded list that cannot be shown, which is no word on the report.
+  | { place: 'unshown'; reason: string }
+
+export const NOT_READ = 'Not read as a tool report.'
 
 // A pooled row's size is the one recorded at arrival. Main answers the size limit before it
 // compares hashes (#2421), so a file that arrived within the limit and is over it now is not
 // the file that arrived, and says so as a changed file does. For an Exhibit, main has already
 // compared the signed size.
 export function toolReportOutcome(
-  result: ExhibitToolReportResult,
+  result: ExhibitToolReportResult | StagingToolReportResult,
   { entity, sizeBytes }: Pick<ToolReportRow, 'entity' | 'sizeBytes'>
 ): ToolReportOutcome {
   const placed = (kind: ToolReportRefusal['kind'] | FileRefusal, reason: string) =>
     ({ place: NO_TAB.has(kind) ? 'properties' : 'refused', reason }) as const
   if (result.status === 'refused') {
     const { reason } = result
+    if (isListRefusal(reason)) {
+      return { place: 'unshown', reason: LIST_REASONS[reason] }
+    }
     return placed(reason, reason === 'not_found' ? NOT_FOUND[entity] : FILE_REASONS[reason])
   }
+  if (result.status === 'recorded') {
+    const { report, recordedAt, earlierVersion, newerVersion } = result
+    const reading = { kind: 'recorded', recordedAt, earlierVersion, newerVersion } as const
+    return { place: 'list', report, reading }
+  }
   const { report } = result
-  if (report.ok) return { place: 'list', report }
+  if (report.ok) {
+    const reading: ReportReading =
+      'recording' in result ? { kind: 'preview', recording: result.recording } : { kind: 'pooled' }
+    return { place: 'list', report, reading }
+  }
   if (
     report.refusal.kind === 'size-limit' &&
     entity === 'staged-file' &&
@@ -115,7 +160,61 @@ export function toolReportOutcome(
   return placed(report.refusal.kind, refusalReason(report.refusal))
 }
 
-export const NOT_READ = 'Not read as a tool report.'
+/** Whether **Read as tool report** is offered: the Exhibit is the Operator's own, and unrecorded. */
+export function offersRecording(
+  result: ExhibitToolReportResult | StagingToolReportResult
+): boolean {
+  return 'recording' in result && result.recording === 'possible'
+}
+
+/**
+ * What Properties says of the reading: why a file has no Tool report tab, or, beside the button,
+ * that the Case holds no reading of it.
+ */
+export function propertiesLine(outcome: ToolReportOutcome, offered: boolean): string | undefined {
+  if (outcome.place === 'properties' || (offered && outcome.place === 'refused')) {
+    return `${NOT_READ} ${outcome.reason}`
+  }
+  return offered ? 'The list of this report is not recorded.' : undefined
+}
+
+// Why the reading of a report was not stored and signed. The other reasons a recorder can give
+// belong to a PDF or an image.
+const UNRECORDED: Partial<
+  Record<Extract<ToolReportRecording, { status: 'unrecorded' }>['reason'], string>
+> = {
+  'other-member': 'Only the installation that added this Exhibit can record a reading.',
+  operator_name_required: 'Set an Operator name in Settings.',
+  'exhibit-unconfirmed': 'The Manifest does not confirm this file.',
+  'already-recorded': 'A reading by this adapter is in the Manifest already.'
+}
+const STOPPED = 'An error stopped it, and the log names it.'
+
+/** Why a recording came to nothing, or null when the reading was recorded. */
+export function unrecordedReason(result: ToolReportRecording): string | null {
+  switch (result.status) {
+    case 'recorded':
+      return null
+    case 'unread':
+      return refusalReason(result.refusal)
+    case 'unrecorded':
+      return UNRECORDED[result.reason] ?? STOPPED
+    case 'unchecked': {
+      const { reason } = result
+      if (reason === 'failed') return STOPPED
+      return reason === 'not_found' ? NOT_FOUND.exhibit : FILE_REASONS[reason]
+    }
+  }
+}
+
+/** What the notice adds when the tool marked records as pages of similar names, or null. */
+export function similarNotice({ adapter, records }: ToolReportSuccess): string | null {
+  const count = records.filter(({ similar }) => similar).length
+  if (count === 0) return null
+  return count === 1
+    ? `${adapter.tool} marks 1 of these records as a page of similar names, not as an account.`
+    : `${adapter.tool} marks ${count.toLocaleString('en-US')} of these records as pages of similar names, not as accounts.`
+}
 
 export type RecordFilter = 'all' | 'new' | 'queued' | 'held' | 'no-address'
 

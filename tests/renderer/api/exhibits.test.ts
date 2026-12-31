@@ -72,6 +72,32 @@ describe('useExhibitsMutations', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.captures('case1') })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.exhibitInventory('case1') })
   })
+
+  it('recording a report reads its tab, the inventory and the Manifest again, also after a failure', async () => {
+    const recordToolReport = vi
+      .fn()
+      .mockResolvedValueOnce({ status: 'unrecorded', reason: 'already-recorded' })
+      .mockRejectedValueOnce(new Error('lost'))
+    fakeBridge({ exhibits: { recordToolReport } })
+    const client = new QueryClient()
+    const keys = [
+      queryKeys.exhibitToolReport('case1', 'ex1'),
+      queryKeys.exhibitInventory('case1'),
+      queryKeys.manifestSnapshot('case1')
+    ]
+    const { result: hook } = renderHook(() => useExhibitsMutations('case1'), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client }, children)
+    })
+    const stale = () => keys.map((key) => client.getQueryState(key)?.isInvalidated)
+    for (const call of [1, 2]) {
+      for (const key of keys) client.setQueryData(key, {})
+      expect(stale()).toEqual([false, false, false])
+      await hook.current.recordToolReport.mutateAsync('ex1').catch(() => {})
+      expect(recordToolReport).toHaveBeenNthCalledWith(call, 'case1', 'ex1')
+      expect(stale()).toEqual([true, true, true])
+    }
+  })
 })
 
 // The committed file's reading (#2299) goes stale as the pooled one does: one read per open,

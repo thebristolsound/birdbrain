@@ -15,6 +15,7 @@ const selectorRepo = vi.hoisted(() => ({
   getCapturesMatchingSelectors: vi.fn(),
   getSelectorCoverage: vi.fn(),
   getSelectorCaptureMatrix: vi.fn(),
+  getLatestSelectorRescan: vi.fn(),
   getSelectorMatchesForExport: vi.fn()
 }))
 
@@ -106,6 +107,15 @@ describe('selectorHandlers', () => {
     expect(selectorLifecycle.createSelector).not.toHaveBeenCalled()
     expect(selectorLifecycle.bulkCreateSelectors).not.toHaveBeenCalled()
     expect(selectorLifecycle.updateSelector).not.toHaveBeenCalled()
+  })
+
+  it('reads the latest rescan of the selector it is given', () => {
+    const { handlers } = setup()
+    const rescan = { startedAt: '2026-12-30T00:00:00.000Z', finished: null }
+    selectorRepo.getLatestSelectorRescan.mockReturnValueOnce(rescan)
+
+    expect(handlers['selectors:latestRescan'](caller, 's1')).toBe(rescan)
+    expect(selectorRepo.getLatestSelectorRescan).toHaveBeenCalledWith('s1')
   })
 
   it('passes activeCaseId from sessionService to listActiveSelectors', () => {

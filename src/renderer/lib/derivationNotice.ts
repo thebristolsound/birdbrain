@@ -39,7 +39,7 @@ export interface DerivationNotice {
   failed: boolean
 }
 
-function nameList(names: string[]): string {
+export function nameList(names: string[]): string {
   const more = names.length - NAMED
   return `${names.slice(0, NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
 }

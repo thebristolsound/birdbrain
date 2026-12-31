@@ -1,6 +1,10 @@
 import { useCallback, useState } from 'react'
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
-import type { ExhibitToolReportResult, ExhibitVerification } from '@shared/types'
+import type {
+  ExhibitToolReportResult,
+  ExhibitVerification,
+  ToolReportRecording
+} from '@shared/types'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { notify } from '@renderer/lib/notify'
 import { birdbrain } from '@renderer/lib/birdbrain'
@@ -118,7 +122,19 @@ export function useExhibitsMutations(caseId: string) {
     meta: { toast: false }
   })
 
-  return { verify, saveCopy }
+  // Main reads the file again and answers with what came of it, a refusal included. A recorded
+  // list is a new Derived File and a new entry. A call that failed may have written both.
+  const recordToolReport = useMutation<ToolReportRecording, unknown, string>({
+    mutationFn: (exhibitId) => birdbrain.exhibits.recordToolReport(caseId, exhibitId),
+    onSettled: (_result, _err, exhibitId) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.exhibitToolReport(caseId, exhibitId) })
+      queryClient.invalidateQueries({ queryKey: queryKeys.exhibitInventory(caseId) })
+      queryClient.invalidateQueries({ queryKey: queryKeys.manifestSnapshot(caseId) })
+    },
+    meta: { action: 'read a file as a tool report' }
+  })
+
+  return { verify, saveCopy, recordToolReport }
 }
 
 export interface VerifyAllProgress {

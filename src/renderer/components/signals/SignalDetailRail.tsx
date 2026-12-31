@@ -1,13 +1,15 @@
 import { useEffect, useId } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { Crosshair } from 'lucide-react'
-import type { Capture } from '@shared/types'
+import type { Capture, SelectorRescan } from '@shared/types'
 import { useAppStore } from '@renderer/stores/appStore'
-import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
+import { formatCaptureTimestampFull, formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { ExportIcon } from '@renderer/components/export/exportIcon'
 import { ReadFailed, type ReadFailure } from '@renderer/components/ui'
 import { useForegroundMatchPreview } from '@renderer/components/selectors/useForegroundMatchPreview'
 import { ORIGIN_ICON, ORIGIN_LABEL } from '@renderer/components/selectors/selectorOrigin'
+import { selectorLatestRescanQueryOptions } from '@renderer/lib/api/selectors'
 import { useTagsMutations } from '@renderer/lib/api/tags'
 import {
   useSelectorRescan,
@@ -56,6 +58,53 @@ function hostOf(url: string): string {
   } catch {
     return url
   }
+}
+
+function rescanSummary({ startedAt, finished }: SelectorRescan): string {
+  if (!finished) return `Last rescan started ${formatRelativeTime(startedAt)}, not finished.`
+  const { endedAt, capturesChecked, capturesSkipped, newMatches } = finished
+  const parts = [
+    `${capturesChecked} ${capturesChecked === 1 ? 'capture' : 'captures'} checked`,
+    ...(capturesSkipped > 0 ? [`${capturesSkipped} skipped`] : []),
+    newMatches === 0 ? 'none new' : `${newMatches} new ${newMatches === 1 ? 'match' : 'matches'}`
+  ]
+  return `Last rescan ${formatRelativeTime(endedAt)}: ${parts.join(', ')}.`
+}
+
+interface LastRescanProps {
+  caseId: string
+  selectorId: string
+  pattern: string
+  isRegex: boolean
+}
+
+// What the last rescan of this selector found (#1136), and nothing when there was none.
+function LastRescan({ caseId, selectorId, pattern, isRegex }: LastRescanProps) {
+  const read = useQuery(selectorLatestRescanQueryOptions(caseId, selectorId, pattern, isRegex))
+
+  // Shown over an earlier answer too: after a rescan that answer is not the last one, and an
+  // earlier "none" would read as never rescanned.
+  if (read.isError) {
+    return (
+      <ReadFailed
+        what="the last rescan"
+        error={read.error}
+        onRetry={() => void read.refetch()}
+        compact
+        className="mt-1.5"
+      />
+    )
+  }
+  if (!read.data) return null
+  return (
+    <p
+      data-testid="signal-last-rescan"
+      title={formatCaptureTimestampFull(read.data.finished?.endedAt ?? read.data.startedAt)}
+      className="mt-1.5 text-[11px] leading-relaxed text-text-muted"
+    >
+      {rescanSummary(read.data)}
+    </p>
+  )
 }
 
 // The right-hand rail: everything known about the selected signal, and the two
@@ -362,6 +411,12 @@ export function SignalDetailRail({
             >
               {RESCAN_LABEL[rescanStatus]}
             </button>
+            <LastRescan
+              caseId={caseId}
+              selectorId={signal.id}
+              pattern={pattern}
+              isRegex={patternIsRegex}
+            />
             <p className="mt-1.5 text-[10px] leading-relaxed text-text-faint">
               Existing matches are never removed.
             </p>

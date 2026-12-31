@@ -76,7 +76,8 @@ export interface RenderedPage {
   // The images pinned to their displayed source before the save, and how many
   // of them had not loaded when it ran, parsed with the strict schema (D4).
   imageSourcePinning: ImageSourcePinning
-  text: string
+  // Undefined when the page had no text to read, which is not a page whose text is empty (#2164).
+  text: string | undefined
   title: string
   finalUrl: string
   httpStatus: number

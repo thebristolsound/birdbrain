@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto'
 import * as captureRepo from '@main/services/db/captureRepo'
 import * as selectorRepo from '@main/services/db/selectorRepo'
 import { defaultCaptureStore } from '@main/services/captureStore'
-import type { MatchOrigin, Selector } from '@shared/types'
+import type { Capture, MatchOrigin, Selector } from '@shared/types'
 import type {
   CreateSelectorParams,
   BulkCreateSelectorsParams,
@@ -30,10 +30,19 @@ export interface SelectorLifecycle {
 }
 
 export function createSelectorLifecycle(deps: SelectorLifecycleDeps): SelectorLifecycle {
-  function loadCaptureText(caseId: string, captureId: string): string | null {
+  // '' when neither copy holds any text, whatever the reason: `isMatchable` tells them apart.
+  function loadCaptureText(caseId: string, captureId: string): string {
     const buffer = defaultCaptureStore.readArtifact(caseId, captureId, 'txt')
     if (buffer) return buffer.toString('utf-8')
-    return captureRepo.getCaptureTextContent(captureId)
+    return captureRepo.getCaptureTextContent(captureId) ?? ''
+  }
+
+  // Whether `text` is a Capture's text to check, for every pass alike. Empty text is checked only
+  // when the row says the page's text was read and no `text_hash` says it held something (#1084,
+  // #2164). The others are skipped: a page with no text, a row from before `text_read`, and a
+  // Capture whose .txt file is lost.
+  function isMatchable(text: string, capture: Capture): boolean {
+    return text !== '' || (capture.textRead === true && capture.textHash === undefined)
   }
 
   // Counts the edits that changed what each Selector matches. A pass scheduled
@@ -87,7 +96,7 @@ export function createSelectorLifecycle(deps: SelectorLifecycleDeps): SelectorLi
         for (let i = index; i < end; i++) {
           const cap = captures[i]
           const text = loadCaptureText(caseId, cap.id)
-          if (text) captureTexts.push({ captureId: cap.id, text })
+          if (isMatchable(text, cap)) captureTexts.push({ captureId: cap.id, text })
         }
 
         if (captureTexts.length > 0) {
@@ -162,6 +171,7 @@ export function createSelectorLifecycle(deps: SelectorLifecycleDeps): SelectorLi
     // older than the RETRO_MAX_CAPTURES window create-time backfill scanned;
     // captures ingested while the selector was disabled (matchSelectorsForCapture
     // skips disabled selectors); and captures whose text was unavailable at ingest.
+    // A Capture recorded as having no text is skipped here as it is at ingest.
     //
     // Additive, never clear-then-rescan (ruling W2): matchSelectorAgainstCaptures
     // is INSERT OR IGNORE, so this pass can only add rows. The clear-first shape
@@ -178,6 +188,10 @@ export function createSelectorLifecycle(deps: SelectorLifecycleDeps): SelectorLi
       return scheduleRetroactiveMatch([selector], selector.caseId, 'rescan', { unbounded: true })
     },
     runActiveSelectorsForCapture(captureId, caseId, textContent) {
+      if (textContent === '') {
+        const capture = captureRepo.getCapture(captureId)
+        if (!capture || !isMatchable(textContent, capture)) return
+      }
       selectorRepo.matchSelectorsForCapture(captureId, caseId, textContent)
     }
   }

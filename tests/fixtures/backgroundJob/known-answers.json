@@ -108,7 +108,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": null,
-        "persona_label": null
+        "persona_label": null,
+        "text_read": 1
       }
     ]
   },
@@ -221,7 +222,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": null,
-        "persona_label": null
+        "persona_label": null,
+        "text_read": 1
       }
     ]
   },
@@ -336,7 +338,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": null,
-        "persona_label": null
+        "persona_label": null,
+        "text_read": 1
       }
     ]
   },
@@ -504,7 +507,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": null,
-        "persona_label": null
+        "persona_label": null,
+        "text_read": 1
       },
       {
         "id": "<uuid 6>",
@@ -551,7 +555,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": null,
-        "persona_label": null
+        "persona_label": null,
+        "text_read": 1
       }
     ]
   },
@@ -732,7 +737,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": null,
-        "persona_label": null
+        "persona_label": null,
+        "text_read": 1
       },
       {
         "id": "<uuid 6>",
@@ -779,7 +785,8 @@
         "linked_from_content_hash": "6847742c97f565212ca9360b4492f40561fcfaae1c73e57a3718e88cf9461624",
         "link_href": "https://example.com/linked",
         "persona_id": null,
-        "persona_label": null
+        "persona_label": null,
+        "text_read": 1
       }
     ]
   },
@@ -954,7 +961,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": null,
-        "persona_label": null
+        "persona_label": null,
+        "text_read": 1
       }
     ]
   },
@@ -1079,7 +1087,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": null,
-        "persona_label": null
+        "persona_label": null,
+        "text_read": 1
       }
     ]
   },
@@ -1231,7 +1240,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": null,
-        "persona_label": null
+        "persona_label": null,
+        "text_read": 1
       }
     ]
   },
@@ -1659,7 +1669,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": "<uuid 4>",
-        "persona_label": "Harbor Desk"
+        "persona_label": "Harbor Desk",
+        "text_read": 1
       }
     ]
   }

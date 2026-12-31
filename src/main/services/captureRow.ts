@@ -51,6 +51,10 @@ export interface CaptureRowLocal {
   caseId: string
   title: string
   textContent?: string
+  // Whether the page had text to read, '' included (#2164). No entry signs it: one without a
+  // `textHash` is a page with no text or with empty text. The ingest saw which, a Duplicate takes
+  // it from its source's row, and a received row states it only where the entry has a `textHash`.
+  textRead?: boolean
   mhtmlPath: string
   screenshotPath?: string
   // The acquiring browser, as the writer knows it: what this installation saw for the ingest,
@@ -98,6 +102,7 @@ export function captureRowOf(
           ? '{}'
           : undefined,
     textContent: local.textContent,
+    textRead: local.textRead,
     format: 'mhtml' as const,
     mhtmlPath: local.mhtmlPath,
     screenshotHash: entry.screenshotHash,

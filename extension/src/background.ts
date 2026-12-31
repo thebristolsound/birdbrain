@@ -80,15 +80,18 @@ function getBrowserVersion(): string {
   return match ? 'Chrome/' + match[1] : ''
 }
 
-async function getPlainTextFromTab(tabId: number): Promise<string> {
+// Undefined when there is no text to read: the read failed, or the page has no body. A body whose
+// text is empty gives '' (#2164).
+async function getPlainTextFromTab(tabId: number): Promise<string | undefined> {
   try {
     const results = await chrome.scripting.executeScript({
       target: { tabId },
-      func: () => document.body?.innerText ?? ''
+      func: () => document.body?.innerText
     })
-    return (results[0]?.result as string) ?? ''
+    const text: unknown = results[0]?.result
+    return typeof text === 'string' ? text : undefined
   } catch {
-    return ''
+    return undefined
   }
 }
 

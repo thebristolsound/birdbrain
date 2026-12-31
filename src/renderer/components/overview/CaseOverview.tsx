@@ -8,6 +8,7 @@ import {
   Crosshair,
   Globe,
   Link as LinkIcon,
+  ListTodo,
   ShieldCheck,
   StickyNote,
   Tags
@@ -24,6 +25,7 @@ import {
   tagUsageCountsForCaseQueryOptions
 } from '@renderer/lib/api/tags'
 import { noteReferenceEdgesQueryOptions, notesQueryOptions } from '@renderer/lib/api/notes'
+import { todosQueryOptions } from '@renderer/lib/api/todos'
 import { useLastVisit } from '@renderer/hooks/useLastVisit'
 import { useAppStore } from '@renderer/stores/appStore'
 import { ReadFailed, Skeleton, failedRead, type ReadFailure } from '@renderer/components/ui'
@@ -38,6 +40,7 @@ import { VerifyBar } from '@renderer/components/overview/VerifyBar'
 import { RecentCapturesStrip } from '@renderer/components/overview/RecentCapturesStrip'
 import { BacklinkMap } from '@renderer/components/overview/BacklinkMap'
 import { QuickNotesBlock } from '@renderer/components/overview/QuickNotesBlock'
+import { TodoBlock } from '@renderer/components/overview/TodoBlock'
 import { OverviewTagsBlock } from '@renderer/components/overview/OverviewTagsBlock'
 import { OverviewSelectorsBlock } from '@renderer/components/overview/OverviewSelectorsBlock'
 import type { BacklinkMapLabels } from '@renderer/components/overview/backlinkMapModel'
@@ -114,6 +117,7 @@ export function CaseOverview() {
   const tagUsageRead = useQuery(tagUsageCountsForCaseQueryOptions(caseId ?? ''))
   const notesRead = useQuery(notesQueryOptions(caseId ?? ''))
   const edgesRead = useQuery(noteReferenceEdgesQueryOptions(caseId ?? ''))
+  const todosRead = useQuery(todosQueryOptions(caseId ?? ''))
 
   const caseData = caseRead.data
   const captures = capturesRead.data ?? NONE
@@ -255,6 +259,13 @@ export function CaseOverview() {
             <CardBody failure={failedRead(['notes', notesRead])} ready={!!notesRead.data}>
               {/* The key drops typed text on a move to another Case, where Enter would save it. */}
               <QuickNotesBlock key={caseId} caseId={caseId} notes={notes} />
+            </CardBody>
+          </SectionCard>
+          <SectionCard icon={ListTodo} title="To do">
+            <CardBody failure={failedRead(['to-do items', todosRead])} ready={!!todosRead.data}>
+              {/* The key drops typed text on a move to another Case, which keeps this screen
+                  mounted: Enter would add the text to that other Case. */}
+              <TodoBlock key={caseId} caseId={caseId} todos={todosRead.data ?? NONE} />
             </CardBody>
           </SectionCard>
           {showBanner && lastVisitAt != null ? (

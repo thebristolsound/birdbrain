@@ -49,6 +49,7 @@ import {
   startSelectorRescan
 } from '@main/services/db/selectorRepo'
 import { createNote, getNote, listNotes, updateNote } from '@main/services/db/noteRepo'
+import { createTodo, listTodos } from '@main/services/db/todoRepo'
 import { insertWithheldFlag, listWithheldFlags } from '@main/services/db/exhibitMarkRepo'
 import { referencesForNote } from '@main/services/db/noteReferenceRepo'
 import { getDb } from '@main/services/db/core'
@@ -1369,6 +1370,25 @@ describe('caseArchive import', () => {
 
     const { newCaseId } = await importCaseArchive(path)
     expect(getLatestSelectorRescan(listSelectors(newCaseId)[0].id)).toBeNull()
+  })
+
+  // To-do items stay on this computer (#41): an archive holds no key or value for one.
+  it('carries nothing about a to-do item', async () => {
+    const before = collectCaseData(caseId)
+    createTodo({ caseId, text: 'Ask the harbour master' })
+    expect(collectCaseData(caseId)).toEqual(before)
+
+    const path = join(tempDir, 'with-todo.birdbrain')
+    await exportCaseArchive(caseId, path)
+    const files = readStoredZip(readFileSync(path))
+    expect(files.size).toBeGreaterThan(0)
+    for (const [name, bytes] of files) {
+      expect(bytes.toString('utf-8'), name).not.toMatch(/todo|harbour master/i)
+    }
+
+    const { newCaseId } = await importCaseArchive(path)
+    expect(listTodos(newCaseId)).toEqual([])
+    expect(listTodos(caseId)).toHaveLength(1)
   })
 
   // #1069. Back-dated, so a match the import stamped with its own time would show.

@@ -180,8 +180,8 @@ export const COPY = {
   review: 'Review',
   checkForUpdates: 'Check for updates',
   membersFootnote:
-    'One person on two computers is two members, with two Member Codes. Selectors, the Staging ' +
-    'Pool and TSA settings are not synced.',
+    'One person on two computers is two members, with two Member Codes. Selectors, to-do items, ' +
+    'the Staging Pool and TSA settings are not synced.',
   relayUrlLabel: 'Relay URL',
   relayExplainer:
     'Carries the connection when members cannot connect directly. It sees which installations ' +

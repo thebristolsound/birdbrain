@@ -75,6 +75,7 @@ export const queryKeys = {
     ['selectors', 'matchingCaptures', caseId] as const,
   selectorMatchingCaptures: (caseId: string, selectorIds: string[]) =>
     ['selectors', 'matchingCaptures', caseId, ...selectorIds] as const,
+  todos: (caseId: string) => ['todos', caseId] as const,
   notes: (caseId: string) => ['notes', caseId] as const,
   noteCount: (caseId: string) => ['notes', 'count', caseId] as const,
   notesSearch: (caseId: string, query: string) => ['notes', 'search', caseId, query] as const,

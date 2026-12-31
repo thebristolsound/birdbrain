@@ -2162,4 +2162,25 @@ export function runMigrations(db: Database.Database): void {
       db.pragma('user_version = 53')
     })()
   }
+
+  if (version < 54) {
+    db.transaction(() => {
+      // The to-do list of a Case (#41): the Operator's own planning notes. A NULL completed_at
+      // means open. The table stays on this computer: never synced, never archived, and no package
+      // or report reads it.
+      //
+      // IF NOT EXISTS, because a restored copy marked one version back runs this block again.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS todos (
+          id TEXT PRIMARY KEY,
+          case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+          text TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          completed_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_todos_case ON todos(case_id);
+      `)
+      db.pragma('user_version = 54')
+    })()
+  }
 }

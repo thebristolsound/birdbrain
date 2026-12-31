@@ -66,6 +66,7 @@ import type {
   SelectorRescan,
   SessionRecord,
   Tag,
+  Todo,
   UnreviewedCaptures,
   UpdateStatus,
   WaybackLookupResult,
@@ -264,6 +265,12 @@ export const IPC_CHANNELS = {
   SELECTORS_CAPTURE_MATRIX: 'selectors:captureMatrix',
   SELECTORS_BULK_CREATE: 'selectors:bulkCreate',
   SELECTORS_EXPORT_MATCHES: 'selectors:exportMatches',
+
+  // To-do items (#41)
+  TODOS_LIST: 'todos:list',
+  TODOS_CREATE: 'todos:create',
+  TODOS_UPDATE: 'todos:update',
+  TODOS_DELETE: 'todos:delete',
 
   // Notes
   NOTES_LIST: 'notes:list',
@@ -881,6 +888,18 @@ export interface UpdateSelectorParams {
   isRegex?: boolean
   enabled?: boolean
   label?: string
+}
+
+export interface CreateTodoParams {
+  caseId: string
+  text: string
+}
+
+/** Names at least one of the two; what it omits stays as it is. */
+export interface UpdateTodoParams {
+  id: string
+  text?: string
+  completed?: boolean
 }
 
 /**
@@ -1654,6 +1673,13 @@ export interface IpcInvokeContract {
     args: [caseId: string, selectorId?: string]
     result: { exported: boolean; path?: string }
   }
+
+  // A Case's to-do list, open items first (#41). An update or a delete of an item that is gone is
+  // refused with NOT_FOUND.
+  'todos:list': { args: [caseId: string]; result: Todo[] }
+  'todos:create': { args: [params: CreateTodoParams]; result: Todo }
+  'todos:update': { args: [params: UpdateTodoParams]; result: Todo }
+  'todos:delete': { args: [id: string]; result: void }
 
   'notes:list': { args: [caseId: string]; result: Note[] }
   'notes:get': { args: [id: string]; result: Note | undefined }

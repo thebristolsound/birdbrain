@@ -1,0 +1,43 @@
+name: Hand-over branches
+
+# Deletes `reports/*` and `shots/*` branches a week after their last commit. Cloud build sessions
+# push them to hand over a report or screenshots, and no agent may delete a remote branch, so they
+# piled up (209 on 2026-12-31). The maintainer authorised this workflow on that day (ADR-0029).
+# A branch that shares history with `main` is never deleted. The rules and the list of branches
+# kept for good live in .github/scripts/handover-branches/run.sh.
+#
+# No model is called and no stored credential is read: the job uses this workflow's own token. It
+# runs the default branch's script and only reads commit dates and history from other branches.
+#
+# To pause it, disable the workflow (`gh workflow disable handover-branches.yml`).
+
+on:
+  schedule:
+    - cron: '23 9 * * *' # Daily, 09:23 UTC
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'List the branches that would be deleted without deleting them'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: handover-branches
+  cancel-in-progress: false
+
+jobs:
+  delete:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the script compares each branch's history with main
+      - name: Delete hand-over branches older than a week
+        env:
+          # A manual run deletes only from main with dry_run unticked.
+          DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) || github.ref != 'refs/heads/main' }}
+        run: .github/scripts/handover-branches/run.sh

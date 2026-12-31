@@ -24,3 +24,12 @@ hand-off, and the tree goes at merge, when a fix round can no longer need it.
 Serena left the repository on 2026-09-25, but branches cut before that still track
 `.serena/project.yml`, and Serena rewrites it on activation. The sweep counts a diff confined
 to that file as clean; without the exception, 45 trees read as dirty on 2026-09-27.
+
+## Hand-over branches on GitHub
+
+A cloud session that hands over a report or screenshots pushes them as an orphan branch,
+`reports/<ticket>` or `shots/<ticket>`. `.github/workflows/handover-branches.yml` runs daily and
+deletes each one 7 days after its last commit, because no agent may delete a remote branch. It never
+deletes a branch that shares history with `main`. Copy anything worth keeping out within the week,
+and do not link to such a branch from an issue or a pull request. To keep one for good, add it to
+`keep` in `.github/scripts/handover-branches/run.sh`.

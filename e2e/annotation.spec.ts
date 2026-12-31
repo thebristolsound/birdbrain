@@ -7,6 +7,7 @@ import type { BirdbrainAPI } from '@shared/birdbrainApi'
 import type Konva from 'konva'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect } from './fixtures/electronApp'
+import { readStoredZip } from '@main/services/zipRead'
 import { createCase, SCREENSHOT_PNG_BASE64, seedCapture, serverToken } from './fixtures/seed'
 
 // Fits the 600 by 400 picture and waits until the stage holds `count` annotations.
@@ -781,7 +782,7 @@ test.describe('Annotations', () => {
       await page.keyboard.press('e')
       await expect(search).toHaveValue('e')
       await expect(bar).toHaveCount(0)
-      // The results list stays open over the Annotate button while the field holds text.
+      // The results list covers the Annotate button until it closes.
       await search.fill('')
       await search.blur()
 
@@ -888,8 +889,8 @@ test.describe('Annotations', () => {
   })
 })
 
-// #2552: an image Exhibit takes the Capture's editor, without the Redaction tool, and its file
-// stays as it was committed.
+// #2552: an image Exhibit takes the Capture's editor, and its file stays as it was committed. A
+// Working Copy applies its Redactions (#1195).
 test.describe('Annotations on an image Exhibit', () => {
   type Win = { birdbrain: BirdbrainAPI }
   let dir: string
@@ -1025,7 +1026,7 @@ test.describe('Annotations on an image Exhibit', () => {
     await page.mouse.up()
   }
 
-  test('annotates with the Capture tools but Redaction, and the file still verifies', async ({
+  test('annotates with the Capture tools, and the file still verifies', async ({
     electronApp,
     page
   }) => {
@@ -1054,23 +1055,17 @@ test.describe('Annotations on an image Exhibit', () => {
       'Highlight',
       'Text label',
       'Free-draw',
-      'Pin'
+      'Pin',
+      'Redaction'
     ]) {
       await expect(bar.getByRole('button', { name: tool, exact: true })).toBeVisible()
     }
-    await expect(bar.getByRole('button', { name: 'Redaction' })).toHaveCount(0)
     // Nothing in the tools, their tooltips included, promises that the report hides anything.
     await expect(bar).not.toContainText(/report/i)
     await expect(header).not.toContainText(/report/i)
     await expect(page.getByRole('switch', { name: 'Preview report' })).toHaveCount(0)
 
-    // X picks nothing: the Rectangle stays in hand.
     await page.keyboard.press('r')
-    await page.keyboard.press('x')
-    await expect(bar.getByRole('button', { name: 'Rectangle' })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
     const at = await onScreen(page, 1200, 800)
     await drag(page, at(540, 380), at(960, 520))
     await page.keyboard.press('a')
@@ -1310,5 +1305,104 @@ test.describe('Annotations on an image Exhibit', () => {
       imageHeight: 600,
       shapes: first.shapes
     })
+  })
+
+  // The place of the box is stored in the pixels of the photo as it shows, and the export turns the
+  // photo before it draws the box (#1195).
+  test('redacts a photo with a rotation flag where the box was drawn', async ({
+    electronApp,
+    page
+  }) => {
+    test.setTimeout(90000)
+    const caseId = await createCase(page, 'Redacted Photo')
+    const jpeg = Buffer.from(await paint(page, 600, 400, 'image/jpeg'), 'base64')
+    const photo = withOrientation(jpeg, 6)
+    const ids = await commitImages(electronApp, page, caseId, { 'turned.jpg': photo })
+    const shapes = async () => (await stored(page, ids['turned.jpg'])).annotations?.shapes ?? []
+    const box = async () => (await shapes()).find((s) => s.kind === 'redact')
+    await showImage(page, 'turned.jpg')
+    await page.getByTestId('annotate-button').click()
+    await expect(page.getByTestId('annotation-bar')).toBeVisible()
+
+    // Drawn to the right of the red mark, which shows at the top right, then moved over it, taken
+    // out and brought back.
+    const at = await onScreen(page, 400, 600)
+    await page.keyboard.press('x')
+    await drag(page, at(240, 2), at(296, 62))
+    await expect.poll(box).toMatchObject({ kind: 'redact' })
+    const drawn = (await box())!
+    expect(drawn.x).toBeCloseTo(240, -1)
+    expect(drawn.w).toBeCloseTo(56, -1)
+    await page.keyboard.press('v')
+    await drag(page, at(268, 32), at(370, 32))
+    await expect.poll(async () => (await box())?.x).toBeGreaterThan(330)
+    const moved = (await box())!
+    await page.keyboard.press('Delete')
+    await expect.poll(shapes).toEqual([])
+    await page.keyboard.press('Control+z')
+    await expect.poll(box).toEqual(moved)
+    const words = await page.evaluate(() =>
+      (window as unknown as { Konva: typeof Konva }).Konva.stages
+        .at(-1)!
+        .find<Konva.Text>('Text')
+        .map((text) => text.text())
+    )
+    expect(words).toContain('Hidden in a Working Copy')
+    await page.screenshot({ path: test.info().outputPath('image-exhibit-redaction.png') })
+    await page.getByTestId('annotating-header').getByRole('button', { name: /Done/ }).click()
+
+    const path = join(dir, 'working-copy.zip')
+    await electronApp.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = () => Promise.resolve({ canceled: false, filePath })
+    }, path)
+    await page.getByTestId('topbar-case-name').click()
+    await page.getByRole('menuitem', { name: 'Export…', exact: true }).click()
+    await page.getByRole('radio', { name: /^Working Copy/ }).check()
+    await expect(page.getByTestId('export-annotations-redactions')).toHaveText(
+      '1 on 1 uploaded image'
+    )
+    await page.getByTestId('export-submit').click()
+    await expect(page.getByText(`· ${path}`)).toBeVisible({ timeout: 15000 })
+
+    const files = readStoredZip(await readFile(path))
+    expect([...files.values()].some((file) => file.includes(jpeg.subarray(2)))).toBe(false)
+    const [copy, ...others] = [...files].filter(([name]) => name.startsWith('images/'))
+    expect(others).toEqual([])
+    // The black area of the copy is the stored box, to a pixel on each side.
+    const black = await page.evaluate(async (png) => {
+      const img = new Image()
+      img.src = `data:image/png;base64,${png}`
+      await img.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = img.naturalWidth
+      canvas.height = img.naturalHeight
+      const ctx = canvas.getContext('2d')!
+      ctx.drawImage(img, 0, 0)
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
+      const xs: number[] = []
+      const ys: number[] = []
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] + data[i + 1] + data[i + 2] > 0) continue
+        xs.push((i / 4) % canvas.width)
+        ys.push(Math.floor(i / 4 / canvas.width))
+      }
+      const edge = (all: number[]) => [
+        all.reduce((a, b) => Math.min(a, b)),
+        all.reduce((a, b) => Math.max(a, b)) + 1
+      ]
+      return { size: [canvas.width, canvas.height], x: edge(xs), y: edge(ys), count: xs.length }
+    }, copy[1].toString('base64'))
+    expect(black.size).toEqual([400, 600])
+    const [left, right] = black.x
+    const [top, bottom] = black.y
+    expect(black.count).toBe((right - left) * (bottom - top))
+    for (const [edge, stored] of [
+      [left, moved.x],
+      [right, moved.x + moved.w],
+      [top, moved.y],
+      [bottom, moved.y + moved.h]
+    ]) {
+      expect(Math.abs(edge - stored)).toBeLessThanOrEqual(1)
+    }
   })
 })

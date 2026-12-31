@@ -32,7 +32,8 @@ import {
 export type IrohBinding = typeof IrohModule
 
 export const SYNC_ALPN = 'birdbrain-sync/1'
-const ALPN_BYTES = Array.from(Buffer.from(SYNC_ALPN))
+const ALPN_BYTES = Buffer.from(SYNC_ALPN)
+const NO_CLOSE_REASON = new Uint8Array(0)
 
 // How long a start waits for a home relay. The spike measured about 3 s.
 const ONLINE_TIMEOUT_MS = 30_000
@@ -47,10 +48,8 @@ export const MAX_CONNECTIONS_PER_NODE = 4
 export const MAX_INCOMING_CONNECTIONS = 64
 const FIRST_STREAM_TIMEOUT_MS = 30_000
 
-// The binding loaded once, or null when it cannot load: 1.1.0 ships no
-// `darwin-x64` build, and a packaged build missing its native file throws
-// here too. The package's `main` names a file the tarball lacks, so the root
-// file is required by name rather than through Node's fallback.
+// The binding loaded once, or null when it cannot load: a platform upstream
+// has no build for, or a packaged build missing its native file, throws here.
 export function createBindingLoader(load: () => IrohBinding): () => IrohBinding | null {
   let loaded: { binding: IrohBinding | null } | null = null
   return () => {
@@ -111,12 +110,14 @@ function asTransportError(err: unknown): unknown {
 }
 
 // A handshake rejects with the QUIC error's display text, not the debug text
-// above. Probed on 1.2.0: a peer that went silent, a peer that closed, and a
-// peer whose ALPN is not this one's.
+// above. Probed on 1.2.0 and 2.0.0: a peer that went silent, a peer that
+// closed, and a peer whose ALPN is not this one's, which reads as the third
+// shape when the peer runs 1.2.0 and as the fourth when it runs 2.0.0.
 const HANDSHAKE_FAILURES: ReadonlyArray<[RegExp, TransportFailure]> = [
   [/^timed out$/, 'TIMED_OUT'],
   [/^aborted by peer: /, 'CONNECTION_CLOSED'],
-  [/^TransportError\(/, 'CONNECTION_LOST']
+  [/^TransportError\(/, 'CONNECTION_LOST'],
+  [/^the cryptographic handshake failed: /, 'CONNECTION_LOST']
 ]
 
 function handshakeFailure(err: unknown): TransportError {
@@ -131,7 +132,7 @@ class IrohStream implements ByteStream {
   constructor(private readonly bi: IrohModule.BiStream) {}
 
   async write(chunk: Uint8Array): Promise<void> {
-    await this.bi.send.writeAll(Array.from(chunk)).catch((err: unknown) => {
+    await this.bi.send.writeAll(chunk).catch((err: unknown) => {
       throw asTransportError(err)
     })
   }
@@ -146,7 +147,7 @@ class IrohStream implements ByteStream {
       this.ended = true
       return null
     }
-    return Uint8Array.from(piece)
+    return piece
   }
 
   close(): void {
@@ -164,7 +165,7 @@ class IrohConnection implements Connection {
   ) {}
 
   close(): void {
-    this.inner.close(0n, [])
+    this.inner.close(0n, NO_CLOSE_REASON)
   }
 }
 
@@ -217,7 +218,7 @@ export class IrohTransport implements Transport {
     const { Endpoint, EndpointAddr, EndpointTicket, RelayMode, presetMinimal } = binding
     const builder = Endpoint.builder()
     presetMinimal(builder)
-    builder.secretKey(Array.from(secretKey))
+    builder.secretKey(secretKey)
     builder.relayMode(
       relayUrl === '' ? RelayMode.defaultMode() : RelayMode.customFromUrls([relayUrl])
     )
@@ -294,12 +295,12 @@ export class IrohTransport implements Transport {
     const peerNodeId = connection.remoteId().toString()
     const fromNode = this.servingByNode.get(peerNodeId) ?? 0
     if (fromNode >= MAX_CONNECTIONS_PER_NODE) {
-      connection.close(0n, [])
+      connection.close(0n, NO_CLOSE_REASON)
       return
     }
     this.servingByNode.set(peerNodeId, fromNode + 1)
     this.accepted.add(connection)
-    const idle = setTimeout(() => connection.close(0n, []), this.firstStreamTimeoutMs)
+    const idle = setTimeout(() => connection.close(0n, NO_CLOSE_REASON), this.firstStreamTimeoutMs)
     try {
       for (;;) {
         let bi: IrohModule.BiStream
@@ -361,7 +362,7 @@ export class IrohTransport implements Transport {
     this.closed = true
     for (const connection of this.connections) connection.close()
     this.connections.clear()
-    for (const connection of this.accepted) connection.close(0n, [])
+    for (const connection of this.accepted) connection.close(0n, NO_CLOSE_REASON)
     this.accepted.clear()
     await this.endpoint.close()
   }

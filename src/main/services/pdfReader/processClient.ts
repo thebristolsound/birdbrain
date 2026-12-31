@@ -1,6 +1,12 @@
 import { utilityProcess } from 'electron'
 import type { StoredPdfRefusal } from '@shared/ipc'
-import type { PdfFileReply, PdfFileRequest, PdfFileResult } from '@main/services/pdfReader/handler'
+import type {
+  PdfFileReply,
+  PdfFileRequest,
+  PdfFileResult,
+  PdfPart,
+  PdfPartRequest
+} from '@main/services/pdfReader/handler'
 
 // The main process's side of reading a PDF (#1190). Each PDF gets a process of its own, stopped
 // when it answers, so one that never finishes or uses up its memory takes nothing else with it:
@@ -12,21 +18,29 @@ const PDF_READ_TIMEOUT_MS = 60_000
 // read after another, so the rest wait. The timeout measures a read from its own start.
 export const MAX_PDF_PROCESSES = 2
 
-type PdfReadOutcome = PdfFileResult | Extract<StoredPdfRefusal, { status: 'timeout' | 'crashed' }>
+type PdfReadOutcome<Part extends PdfPart = 'text'> =
+  PdfFileResult<Part> | Extract<StoredPdfRefusal, { status: 'timeout' | 'crashed' }>
 
 export interface PdfReader {
   // Rejects when the file cannot be read, and when the answer is not one the process gives.
   read: (request: PdfFileRequest) => Promise<PdfReadOutcome>
 }
 
-export interface PdfReaderProcess extends PdfReader {
+// The earlier versions a PDF holds and the files packed in it (#1191), each read in a process of
+// its own, so that one that is slow or fails costs neither the other nor the text.
+export interface PdfHistoryReader {
+  readVersions: (request: PdfFileRequest) => Promise<PdfReadOutcome<'versions'>>
+  readFiles: (request: PdfFileRequest) => Promise<PdfReadOutcome<'files'>>
+}
+
+export interface PdfReaderProcess extends PdfReader, PdfHistoryReader {
   // Stops every running process and rejects its read, and every read waiting or still to come.
   dispose: () => void
 }
 
 // The part of Electron's UtilityProcess the client uses, so tests can pass a fake.
 export interface PdfReaderChild {
-  postMessage(message: PdfFileRequest): void
+  postMessage(message: PdfPartRequest): void
   on(event: 'message', listener: (reply: unknown) => void): unknown
   on(event: 'exit', listener: (code: number) => void): unknown
   on(event: 'error', listener: (type: string) => void): unknown
@@ -48,17 +62,27 @@ function codedError(message: string, code: string): Error {
   return Object.assign(new Error(message), { code })
 }
 
-// A reading without pages would show as a PDF without text, so it counts as no answer.
-function isResult(result: PdfFileResult | null | undefined): result is PdfFileResult {
+// A reading without its pages would show as a PDF without text, and one without its list as a PDF
+// that holds no version or file, so either counts as no answer.
+const IS_READING: Record<PdfPart, (reading: Record<string, unknown>) => boolean> = {
+  text: ({ pages, pageCount }) =>
+    Array.isArray(pages) && pages.length > 0 && pages.length <= Number(pageCount),
+  versions: ({ versions, found }) => Array.isArray(versions) && versions.length <= Number(found),
+  files: ({ files }) => Array.isArray(files)
+}
+
+function isResult<Part extends PdfPart>(
+  part: Part,
+  result: PdfFileResult<PdfPart> | null | undefined
+): result is PdfFileResult<Part> {
   if (result?.status !== 'read') return typeof result?.status === 'string'
-  const { pages, pageCount } = result
-  return Array.isArray(pages) && pages.length > 0 && pages.length <= pageCount
+  return IS_READING[part]({ ...result })
 }
 
 // The result in an answer. Throws the error the process met, or one saying the answer is wrong.
-function resultFrom(answer: unknown): PdfFileResult {
+function resultFrom<Part extends PdfPart>(part: Part, answer: unknown): PdfFileResult<Part> {
   const reply = answer as PdfFileReply | null | undefined
-  if (reply?.ok === true && isResult(reply.result)) return reply.result
+  if (reply?.ok === true && isResult(part, reply.result)) return reply.result
   if (reply?.ok === false && reply.error) {
     const { name, code, message } = reply.error
     throw Object.assign(new Error(message), { name }, code ? { code } : {})
@@ -86,9 +110,9 @@ export function createPdfReader(deps: PdfReaderDeps): PdfReaderProcess {
     }
   }
 
-  function run(
-    request: PdfFileRequest,
-    resolve: (outcome: PdfReadOutcome) => void,
+  function run<Part extends PdfPart>(
+    request: PdfPartRequest & { part: Part },
+    resolve: (outcome: PdfReadOutcome<Part>) => void,
     reject: (error: Error) => void
   ): void {
     let child: PdfReaderChild
@@ -120,7 +144,7 @@ export function createPdfReader(deps: PdfReaderDeps): PdfReaderProcess {
     timer.unref?.()
     child.on('message', (answer) => {
       try {
-        const result = resultFrom(answer)
+        const result = resultFrom(request.part, answer)
         settle(() => resolve(result))
       } catch (err) {
         fail(err as Error)
@@ -137,14 +161,21 @@ export function createPdfReader(deps: PdfReaderDeps): PdfReaderProcess {
     }
   }
 
+  function read<Part extends PdfPart>(
+    part: Part,
+    request: PdfFileRequest
+  ): Promise<PdfReadOutcome<Part>> {
+    if (disposed) return Promise.reject(stopped())
+    return new Promise((resolve, reject) => {
+      waiting.push({ start: () => run({ ...request, part }, resolve, reject), reject })
+      startWaiting()
+    })
+  }
+
   return {
-    read(request) {
-      if (disposed) return Promise.reject(stopped())
-      return new Promise((resolve, reject) => {
-        waiting.push({ start: () => run(request, resolve, reject), reject })
-        startWaiting()
-      })
-    },
+    read: (request) => read('text', request),
+    readVersions: (request) => read('versions', request),
+    readFiles: (request) => read('files', request),
     dispose() {
       disposed = true
       for (const { reject } of waiting.splice(0)) reject(stopped())

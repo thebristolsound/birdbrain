@@ -64,8 +64,9 @@ export const FINISHED_LOADS_SCRIPT = `(() => {
   return globalThis.birdbrainLoads
 })()`
 
-// The nodes `removeInjectedBirdbrainUi` (extension/src/captureHygiene.ts) takes out, by the same
-// selectors (D6). The last is a toast of an extension version from before the marker.
+// What `removeInjectedBirdbrainUi` (extension/src/captureHygiene.ts) takes out, by the same
+// selectors (D6): nodes, and the Selector highlight, which is an entry in the page's registry of
+// highlights and no node. The unmarked one is a toast of an extension version from before the marker.
 export const BIRDBRAIN_NODES_SCRIPT = `(() => {
   const marked = document.querySelectorAll(
     'div[data-birdbrain-ui="capture-toast"], div[data-birdbrain-ui="selection-bar"], ' +
@@ -75,7 +76,8 @@ export const BIRDBRAIN_NODES_SCRIPT = `(() => {
   const unmarked = Array.from(document.querySelectorAll('div#birdbrain-capture-toast')).filter(
     (node) => node.shadowRoot && node.shadowRoot.querySelector('.toast')
   )
-  return marked.length + unmarked.length
+  const highlights = CSS.highlights.has('birdbrain-selector-highlight') ? 1 : 0
+  return marked.length + unmarked.length + highlights
 })()`
 
 export interface CompanionCaptureInput {

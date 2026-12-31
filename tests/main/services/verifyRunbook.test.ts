@@ -267,9 +267,9 @@ describe('what the verification documents say a check proves', () => {
     )
     expect(runbook).toContain(
       'The checks do not show that a page was genuine, and they do not constrain the Operator, who ' +
-        "holds this installation's signing key (see Trust model). No step here binds " +
-        '`report.html`, `certification.html` or `notes.md` beyond the unsigned index, ' +
-        'except in the package of a Case that held no evidence (see Trust model).'
+        "holds this installation's signing key (see Trust model). `report.html`, " +
+        '`certification.html` and `notes.md` have no signed entry of their own. Only the Package ' +
+        'Hash that `export-entry.json` signed binds them, and a block under Trust model compares it.'
     )
     expect(runbook).toContain(
       'The Operator holds that key and can write a new chain that passes every step here.'
@@ -279,26 +279,40 @@ describe('what the verification documents say a check proves', () => {
     )
     expect(runbook).toContain('It dates that hash only, not the Manifest Entry')
     expect(runbook).toContain(
-      "no step here can re-derive the index's rows for `report.html`, `certification.html` or " +
-        '`notes.md`. Only in the package of a Case that held no evidence does a step check those ' +
-        'rows against a signed hash (see below).'
+      "The index's rows for `report.html`, `certification.html` and `notes.md` match no signed " +
+        'entry of their own. Only the Package Hash that `export-entry.json` signed covers them ' +
+        '(see **The Package Hash** below).'
     )
   })
 
-  // The enclosed script and the written block recompute the Package Hash for that package alone.
+  // #1455: the enclosed script and the written block compare the Package Hash of every package.
   it('says where a step recomputes the Package Hash, and what that leaves open', () => {
     const unlisted =
       'Apart from a member chain, a lineage chain or a token file, no verifier reports a file that ' +
       'the index does not list.'
     expect(runbook).toContain(
-      "which Birdbrain's verifier checks. The steps here recompute it only for the package of a " +
-        'Case that held no evidence (see Trust model) |'
+      'Only the Package Hash in `export-entry.json` binds them (see Trust model) |'
     )
     expect(runbook).toContain(
-      '`PACKAGE HASH NOT COMPARED` when the `packageHash` is missing or malformed, or a row of the ' +
-        'list is malformed. A list that is absent, or a row with no `path`, prints ' +
-        '`INDEX UNREADABLE` from an earlier check. When `sha256sum` is missing or prints nothing, ' +
-        'the block prints `PACKAGE HASH NOT COMPARED` too.'
+      '`PACKAGE HASH NOT COMPARED` when the `packageHash` is missing or malformed, when the list ' +
+        'is absent or a row of it is malformed, and when `jq` fails or `sha256sum` is missing or ' +
+        'prints nothing. Beside an empty `manifest.jsonl`, a list that is absent or a row with ' +
+        'no `path` prints `INDEX UNREADABLE` from an earlier check instead. None of these is a pass.'
+    )
+    expect(runbook).toContain(
+      'That alone does not show tampering. `verify.sh` reports this one check as `INCOMPLETE`, ' +
+        'and `birdbrain-verify` compares the hash whatever a path holds.'
+    )
+    expect(runbook).toContain(
+      'Three of these characters in the name of a committed file can also fail another check of a ' +
+        'package that nobody changed, and `verify.sh` then ends in `FAIL`: - U+007F, anywhere in ' +
+        'the name, fails step 3.'
+    )
+    expect(runbook).toContain(
+      '- A line feed or a carriage return in the extension can fail steps 1 and 5, because ' +
+        '`sha256sum` reads or prints such a path in another form. For such a package, a `FAIL` at ' +
+        'those steps does not by itself show tampering. `birdbrain-verify` reads all three ' +
+        'characters, so use its result.'
     )
     expect(runbook).toContain(`It does not show that the folder holds no other file. ${unlisted}`)
     expect(runbook).toContain(
@@ -313,7 +327,8 @@ describe('what the verification documents say a check proves', () => {
       `This does not prove that the folder holds no other file. ${unlisted}`
     )
     expect(comment).toContain(
-      'beside a manifest.jsonl that holds entries it does not recompute the Package Hash'
+      'In a package that has its export entry, exit 0 also means that the files the index lists ' +
+        'are the ones whose Package Hash that entry signed, as the binary verifier checks it.'
     )
   })
 
@@ -406,8 +421,10 @@ describe('what the verification documents say a check proves', () => {
     expect(runbook).toContain(
       'naming the step that failed — 2 if it could not start, for example because a tool it ' +
         'needs or `manifest.jsonl` is missing, and 3 (`INCOMPLETE`) if a check could not be run ' +
-        'at all, which this package can cause by enclosing no root of a timestamp authority, or, ' +
-        'in a Shared Case package,'
+        'at all, which this package can cause by enclosing no root of a timestamp authority, by ' +
+        'listing a file whose path the script cannot hash as Birdbrain does, though another ' +
+        'check can fail on such a path (see **The Package Hash** below), or, in a Shared Case ' +
+        'package,'
     )
     expect(runbook).toContain(
       'A skipped check is never folded into its `PASS`. Exit 2 is not a pass: a package with no ' +

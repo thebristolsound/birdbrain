@@ -99,7 +99,8 @@ One multipart/form-data endpoint for all sources, validated by `CaptureUploadSch
 | `timestamp` | Dropped. The schema does not name it, and no value of it refuses a capture |
 | `mhtml` | The MHTML file part — required |
 | `screenshot` | Optional PNG file part |
-| `textContent` | `document.body.innerText` at capture time |
+| `textContent` | `document.body.innerText` at capture time; empty for a body with no text, and left out when the read failed or the page has no body |
+| `textRead` | `true` beside every `textContent` that was read. An older extension sends an empty `textContent` after a failed read too, so without this field the server treats an empty one as absent |
 | `headers` | Main-frame response headers, when the cached set still matches the URL |
 | `httpStatus` | The status `webRequest` reported for that main-frame response; omitted when the extension observed none |
 | `browserVersion`, `userAgent`, `extensionVersion` | Provenance fields |
@@ -194,7 +195,8 @@ parallel:
   subresources in one file. The first archive after the browser starts can come back unreadable,
   so the extension reads one byte of it and, if that fails, archives the page once more.
 - **Tab metadata** (title) via `chrome.tabs.get`.
-- **Plain text** — `document.body.innerText`, executed in the page via `chrome.scripting`.
+- **Plain text** — `document.body.innerText`, executed in the page via `chrome.scripting`. A page
+  with no body, or one the extension cannot read, gives no text, which is not empty text.
 - **A screenshot**, when the `captureScreenshots` setting allows: the full-page path stitches
   viewport slices on an `OffscreenCanvas` in the content script; the scrolling variant first
   scrolls to trigger lazy-loaded content (with a 120-second budget); each falls back to the next
@@ -285,7 +287,10 @@ a capture ended is the operator's only signal that it succeeded.
 2. **Content-address the sidecars.** The screenshot and extracted-text digests are computed
    *before* the manifest entry is appended, so the same hex binds the signed manifest body and
    the database mirror. Absent artifacts are omitted (`undefined`, never `null` or empty) so
-   legacy entry bodies stay byte-stable.
+   legacy entry bodies stay byte-stable. Empty text counts as absent here: it gets no digest and no
+   `.txt` file, so the entry of a page with empty text is the same as that of a page with none.
+   Which it was is in the unsigned `captures.text_read` column: 1 when the text was read, 0 when
+   there was none, and null when it is unknown.
 3. **Anchor the transaction facts.** Captured response headers are embedded in the signed entry
    when present, and so are the HTTP status and — for a path that resolved one differing from the
    URL it requested, which today is the background renderer — the final post-redirect URL. Each is
@@ -313,8 +318,9 @@ After ingest returns, two things happen off the request path:
 - The capture id is handed to the **RFC 3161 timestamp worker** without blocking; the capture's
   trusted time stays `pending` until a token lands.
 - `setImmediate` schedules **post-capture work**: selector matching
-  (`selectorLifecycle.runActiveSelectorsForCapture`) against the extracted text, then **data
-  extraction** into `extracted_data` (the indicator categories behind the Data Explorer).
+  (`selectorLifecycle.runActiveSelectorsForCapture`) against the extracted text, unless there was
+  no text to read, then **data extraction** into `extracted_data` (the indicator categories behind
+  the Data Explorer).
   Extraction runs synchronously on the main process and is timed as a slow operation for
   Settings -> Diagnostics; a failure in either task is logged and never fails the capture.
 

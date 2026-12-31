@@ -306,11 +306,11 @@ export function SignalRow({
                   commit()
                 }
               }}
-              className="min-w-0 flex-1 rounded border border-accent bg-canvas px-2 py-1 font-mono text-xs text-text-primary outline-none"
+              className="min-w-24 flex-1 rounded border border-accent bg-canvas px-2 py-1 font-mono text-xs text-text-primary outline-none"
             />
           ) : (
             <div
-              className={`min-w-0 flex-1 ${isSelector && !signal.enabled ? 'opacity-40' : ''}`}
+              className={`min-w-24 flex-1 ${isSelector && !signal.enabled ? 'opacity-40' : ''}`}
               data-testid="signal-name-block"
             >
               <div className="truncate text-xs font-semibold text-text-primary">{signal.name}</div>

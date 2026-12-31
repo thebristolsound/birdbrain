@@ -196,6 +196,9 @@ const extractionProcess = createExtractionProcess({ entryPath: join(__dirname, '
 const mhtmlPartsProcess = createMhtmlPartsProcess({ entryPath: join(__dirname, 'mhtmlParts.js') })
 // The PDF tab's reads (#1190), each in a process of its own; those running stop on quit.
 const pdfReader = createPdfReader({ entryPath: join(__dirname, 'pdfReader.js') })
+// The same for its earlier versions and packed files (#1191), in a queue of their own: a slow one
+// holds up neither the text of the next PDF nor a commit, which waits for the reading above.
+const pdfHistoryReader = createPdfReader({ entryPath: join(__dirname, 'pdfReader.js') })
 // The EXIF reads of the Properties tab (#47), each in a process of its own; those running stop on
 // quit.
 const exifReader = createExifReader({ entryPath: join(__dirname, 'exifReader.js') })
@@ -1297,6 +1300,7 @@ if (!gotSingleInstanceLock) {
         sharingService,
         mhtmlParts: mhtmlPartsProcess,
         pdfReader,
+        pdfHistoryReader,
         exifReader,
         enqueueExhibitTimestamp: (exhibitId) => timestampWorker.enqueueExhibit(exhibitId),
         onOperatorNameSet: () =>
@@ -1461,6 +1465,7 @@ if (!gotSingleInstanceLock) {
     extractionProcess.dispose()
     mhtmlPartsProcess.dispose()
     pdfReader.dispose()
+    pdfHistoryReader.dispose()
     exifReader.dispose()
     // Started, not awaited: the transport's close is native work Electron
     // would not wait for, and the steps below must still run.

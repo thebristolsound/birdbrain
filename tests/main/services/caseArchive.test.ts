@@ -63,7 +63,7 @@ import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { getPublicKeyPem, initSigningKey, resetSigningKey } from '@main/services/signingKey'
 import { readStoredZip } from '@main/services/zipRead'
-import { createStoredZip } from '@main/services/zip'
+import { createStoredZip, storedZipSize } from '@main/services/zip'
 import {
   collectCaseData,
   exportCaseArchive,
@@ -112,6 +112,16 @@ const artifactPath = (caseId: string, captureId: string, type: 'mhtml' | 'html' 
 vi.mock('@main/services/archiveEncryption', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@main/services/archiveEncryption')>()
   return { ...actual, decryptArchive: vi.fn(actual.decryptArchive) }
+})
+
+// The real functions, unless a test makes storedZipSize answer for a Case too large to build here.
+vi.mock('@main/services/zip', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@main/services/zip')>()
+  return {
+    ...actual,
+    createStoredZip: vi.fn(actual.createStoredZip),
+    storedZipSize: vi.fn(actual.storedZipSize)
+  }
 })
 
 // Reads the archive, mutates one entry's bytes, and rewrites the zip WITHOUT
@@ -402,8 +412,9 @@ describe('caseArchive export', () => {
   // 18 since annotations on image Exhibits (#2552): a pre-18 build drops both tables.
   // 19 since a note can mention a file (#1192): a pre-19 build rejects the Mention's type and
   // abandons the import.
-  it('keeps CASE_ARCHIVE_SCHEMA_VERSION at 19 since a note can mention a file', () => {
-    expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(19)
+  // 20 since whether a Capture's text was read (#2164): a pre-20 build drops text_read.
+  it('keeps CASE_ARCHIVE_SCHEMA_VERSION at 20 since text_read travels', () => {
+    expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(20)
   })
 
   // #2538: the record of a deleted pin travels marked deleted, so its number stays retired.
@@ -535,6 +546,40 @@ describe('caseArchive export', () => {
     for (let i = 1; i < percents.length; i++) {
       expect(percents[i]).toBeGreaterThanOrEqual(percents[i - 1])
     }
+  })
+
+  it.each([
+    ['without a passphrase', undefined],
+    ['with a passphrase', 'brass anchor']
+  ])('refuses a Case over 2 GB before it builds the archive, %s', async (_, passphrase) => {
+    const manifestPath = join(getStorageRoot(), caseId, 'manifest.jsonl')
+    const before = readFileSync(manifestPath)
+    const out = join(tempDir, 'large.birdbrain')
+    writeFileSync(out, 'an earlier archive')
+    vi.mocked(createStoredZip).mockClear()
+    vi.mocked(storedZipSize).mockReturnValueOnce(2 ** 31 - 2 ** 22 + 1)
+
+    await expect(exportCaseArchive(caseId, out, undefined, passphrase)).rejects.toThrow(
+      new Error(
+        'This Case is too large for a Case Archive, which can hold up to 2 GB. ' +
+          'Select the captures you need and export them as an Evidence Package instead.'
+      )
+    )
+    expect(createStoredZip).not.toHaveBeenCalled()
+    expect(readFileSync(out, 'utf-8')).toBe('an earlier archive')
+    expect(readFileSync(manifestPath).equals(before)).toBe(true)
+  })
+
+  it('exports a Case at the size limit, measured with everything the archive holds', async () => {
+    const out = join(tempDir, 'at-limit.birdbrain')
+    vi.mocked(storedZipSize)
+      .mockClear()
+      .mockReturnValueOnce(2 ** 31 - 2 ** 22)
+
+    await exportCaseArchive(caseId, out)
+
+    const [[measured]] = vi.mocked(storedZipSize).mock.calls
+    expect(storedZipSize(measured)).toBe(readFileSync(out).length)
   })
 
   it('does not leave a partial archive on disk when the manifest append fails', async () => {
@@ -1203,6 +1248,57 @@ describe('caseArchive import', () => {
     expect(pinId).not.toBe(held.id)
     upsertPin({ captureId: restored.id, id: pinId, body: 'On the copy' })
     expect(getAnnotations(elsewhere.id).pins).toEqual([held])
+  })
+
+  // The column travels as 0 or 1. Any other value makes no claim this build can read, so the
+  // import writes NULL for it, unknown, as it does for an archive with no such column (#2164).
+  it.each([
+    { held: 0, imported: 0 },
+    { held: 1, imported: 1 },
+    { held: null, imported: null },
+    { held: 2, imported: null },
+    { held: -1, imported: null },
+    { held: '1', imported: null },
+    { held: true, imported: null },
+    { held: undefined, imported: null }
+  ])('imports text_read $held as $imported', async ({ held, imported }) => {
+    rewriteDataJson(archivePath, (data) => ({
+      ...data,
+      captures: (data.captures as Record<string, unknown>[]).map((row) => {
+        expect(row).toHaveProperty('text_read')
+        return { ...row, text_read: held }
+      })
+    }))
+
+    const { newCaseId, report } = await importCaseArchive(archivePath)
+
+    expect(report.verification.overallValid).toBe(true)
+    const stored = getDb()
+      .prepare('SELECT text_read FROM captures WHERE case_id = ?')
+      .pluck()
+      .all(newCaseId)
+    expect(stored).toEqual([imported, imported])
+  })
+
+  it('imports a version-18 archive, whose Captures have no text_read, as unknown', async () => {
+    rewriteDataJson(archivePath, (data) => ({
+      ...data,
+      captures: (data.captures as Record<string, unknown>[]).map((row) => {
+        const rest = { ...row }
+        delete rest.text_read
+        return rest
+      })
+    }))
+    rewritePackageJson(archivePath, (header) => ({ ...header, schemaVersion: 18 }))
+
+    const { newCaseId, report } = await importCaseArchive(archivePath)
+
+    expect(report.schemaVersion).toBe(18)
+    expect(report.verification.overallValid).toBe(true)
+    const captures = listCaptures(newCaseId)
+    expect(captures.map((c) => c.hash).sort()).toEqual([...originalHashes].sort())
+    expect(captures.map((c) => c.textRead)).toEqual([undefined, undefined])
+    expect(verifyManifestChain(join(getStorageRoot(), newCaseId)).valid).toBe(true)
   })
 
   it('imports a version-16 archive as it did before the bump to 17', async () => {
@@ -2469,17 +2565,27 @@ describe('caseArchive import', () => {
     expect(last.verificationResult.overallValid).toBe(false)
   })
 
-  // Most of these derive a key two or three times, at about ten seconds each under coverage.
+  // A key derivation takes ten to twenty seconds on a CI runner under coverage. The tests share what
+  // `lock` made, so that none of them derives a key more than twice.
   describe('an archive encrypted with a passphrase (#418)', { timeout: 60_000 }, () => {
     const PASSPHRASE = '  brass anchor  tidal maple '
     const HEADER_PROBLEM = 'The passphrase is wrong, or the file is damaged.'
     const CONTENTS_PROBLEM = 'The passphrase is right, but the file is damaged.'
     let lockedPath: string
+    const made: Partial<Record<'whole' | 'tampered', { plain: Buffer; locked: Buffer }>> = {}
 
-    // Named as an ordinary archive on purpose: only the first bytes say what a file is.
-    const lock = async (): Promise<void> => {
+    // Writes a locked archive, and the archive inside it at `archivePath`. Each kind is locked once,
+    // for the first test that asks. Named as an ordinary archive on purpose: only the first bytes
+    // say what a file is.
+    const lock = async (kind: 'whole' | 'tampered' = 'whole'): Promise<void> => {
+      if (!made[kind]) {
+        if (kind === 'tampered') tamperZipEntry(archivePath, `files/${mhtmlCaptureId}.mhtml`)
+        const plain = readFileSync(archivePath)
+        made[kind] = { plain, locked: await encryptArchive(plain, PASSPHRASE) }
+      }
       lockedPath = join(tempDir, 'locked.birdbrain')
-      writeFileSync(lockedPath, await encryptArchive(readFileSync(archivePath), PASSPHRASE))
+      writeFileSync(lockedPath, made[kind].locked)
+      writeFileSync(archivePath, made[kind].plain)
     }
     const flipLastByte = (path: string): void => {
       const bytes = readFileSync(path)
@@ -2518,26 +2624,25 @@ describe('caseArchive import', () => {
       })
     })
 
-    it.each([
+    describe.each([
       ['a wrong passphrase', PASSPHRASE.trim(), false, 'passphrase-or-header', HEADER_PROBLEM],
       ['its last byte changed', PASSPHRASE, true, 'contents', CONTENTS_PROBLEM]
-    ])(
-      'imports nothing with %s, tamper override or not',
-      async (_, passphrase, damaged, problem, message) => {
+    ])('with %s', (_, passphrase, damaged, problem, message) => {
+      it.each([
+        ['inspects nothing', () => inspectEncryptedCaseArchive(lockedPath, passphrase)],
+        [
+          'imports nothing, even with the tamper override',
+          () => importCaseArchive(lockedPath, { passphrase, overrideTamper: true })
+        ]
+      ])('%s', async (_what, attempt) => {
         await lock()
         if (damaged) flipLastByte(lockedPath)
         const before = { dirs: readdirSync(getStorageRoot()).sort(), cases: caseCount() }
 
-        await expect(inspectEncryptedCaseArchive(lockedPath, passphrase)).rejects.toMatchObject({
-          problem,
-          message
-        })
-        await expect(
-          importCaseArchive(lockedPath, { passphrase, overrideTamper: true })
-        ).rejects.toMatchObject({ problem, message })
+        await expect(attempt()).rejects.toMatchObject({ problem, message })
         expect({ dirs: readdirSync(getStorageRoot()).sort(), cases: caseCount() }).toEqual(before)
-      }
-    )
+      })
+    })
 
     it('imports from one read and one decryption, and writes no decrypted copy', async () => {
       await lock()
@@ -2593,12 +2698,15 @@ describe('caseArchive import', () => {
       expect(steps.join()).not.toContain(PASSPHRASE.trim())
     })
 
-    it('blocks a tampered archive inside it unless overridden, and records the override', async () => {
-      tamperZipEntry(archivePath, `files/${mhtmlCaptureId}.mhtml`)
-      await lock()
+    it('blocks a tampered archive inside it', async () => {
+      await lock('tampered')
       await expect(importCaseArchive(lockedPath, { passphrase: PASSPHRASE })).rejects.toThrow(
         /failed verification/i
       )
+    })
+
+    it('imports a tampered archive inside it when overridden, and records the override', async () => {
+      await lock('tampered')
       const { newCaseId } = await importCaseArchive(lockedPath, {
         passphrase: PASSPHRASE,
         overrideTamper: true

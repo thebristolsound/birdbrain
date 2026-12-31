@@ -43,9 +43,10 @@ import {
 // fixture file were recorded from the writers as they stood at origin/main 2aac9a32, before the
 // mapping from entry to row moved into one module, so a change to a column or a byte of an
 // entry of these eight fails here. The received rows' six capture engine columns and browser
-// version were recorded again when that writer began to mirror them (#2206); nothing else
-// changed. Other shapes, such as a row an archive import renamed or a received Capture
-// numbered only by a `renumber` entry, are not pinned. Content is invented.
+// version were recorded again when that writer began to mirror them (#2206), and `text_read` was
+// added to every row by the rule it follows (#2164); nothing else changed. Other shapes, such as a
+// row an archive import renamed or a received Capture numbered only by a `renumber` entry, are not
+// pinned. Content is invented.
 //
 // Four values differ on every run and are replaced by a name before the comparison: each
 // installation's id, a Duplicate's id, each entry's hash and its signature. Every entry hash is

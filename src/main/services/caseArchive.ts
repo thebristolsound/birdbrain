@@ -74,7 +74,7 @@ import {
   encryptArchive,
   isEncryptedArchive
 } from '@main/services/archiveEncryption'
-import { createStoredZip } from '@main/services/zip'
+import { createStoredZip, storedZipSize } from '@main/services/zip'
 import { readStoredZip } from '@main/services/zipRead'
 import {
   canonicalStringify,
@@ -218,7 +218,11 @@ import type {
 // carry a Mention of type `exhibit`. A Birdbrain from before it rejects the
 // type in parseNoteDoc and abandons the import with a schema error, as at 3, so
 // the gate refuses and asks for an update.
-export const CASE_ARCHIVE_SCHEMA_VERSION = 19
+// 20 since whether a Capture's text was read (#2164, schema v52): data.json's captures carry
+// `text_read`. A Birdbrain from before it drops the column without an error, so a Capture whose
+// text is known to be empty becomes one whose text is unknown, which Selector matching skips. The
+// gate refuses instead. An archive written before this bump imports with the column NULL.
+export const CASE_ARCHIVE_SCHEMA_VERSION = 20
 
 export interface CaseArchiveData {
   case: Record<string, unknown>
@@ -352,6 +356,12 @@ const DERIVED_FILES_PREFIX = 'files/derived/'
 // A carried id map is named by the digest its signed `import` entry records
 // (#1017), outside `files/`, which an older import would stage as a Capture.
 const ID_MAPS_PREFIX = `${IMPORT_ID_MAPS_DIRECTORY}/`
+
+// A Case Archive is written, read back and encrypted as one Buffer, so it stops far below the 4 GiB
+// a zip can hold. Node writes and reads at most 2^31 - 1 bytes at once, and Electron refuses the
+// Buffer an encryption or a decryption returns above 2^31 - 2^21. Encrypting adds about half a
+// mebibyte at this size, so an archive within this limit fits both ways, with a passphrase or not.
+const MAX_ARCHIVE_BYTES = 2 ** 31 - 2 ** 22
 
 function fileExt(path: string): string {
   return splitArtifactFilename(path.split('/').pop() ?? path).ext
@@ -498,6 +508,13 @@ export async function exportCaseArchive(
   }
 
   entries.unshift({ name: 'package.json', data: JSON.stringify(header, null, 2) })
+
+  if (storedZipSize(entries) > MAX_ARCHIVE_BYTES) {
+    throw new Error(
+      'This Case is too large for a Case Archive, which can hold up to 2 GB. ' +
+        'Select the captures you need and export them as an Evidence Package instead.'
+    )
+  }
 
   let encrypted: Buffer | undefined
   if (passphrase !== undefined) {

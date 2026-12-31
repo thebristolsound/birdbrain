@@ -204,17 +204,22 @@ function writePinText(
 // on a deleted Capture are kept as signed (#1877) and hidden with it. An image
 // Exhibit's layers are read by the same rules, by the editor too: #2546 and
 // #2547 show every member's annotations on a Capture only.
-function readBundle(surface: Surface, id: string): AnnotationsBundle {
-  const { layers, pins, column, holder } = surface
-  const held = `EXISTS (SELECT 1 FROM ${holder} WHERE id = @id)`
-  const annRow = getDb()
+function shownLayer(surface: Surface, id: string): AnnotationRow | undefined {
+  return getDb()
     .prepare(
-      `SELECT * FROM ${layers}
-        WHERE ${column} = @id AND deleted_at IS NULL AND ${held}
+      `SELECT * FROM ${surface.layers}
+        WHERE ${surface.column} = @id AND deleted_at IS NULL AND ${heldOn(surface)}
        ORDER BY COALESCE(author_installation_id, '')
        LIMIT 1`
     )
     .get({ id }) as AnnotationRow | undefined
+}
+
+// That layer, with its author's pins.
+function readBundle(surface: Surface, id: string): AnnotationsBundle {
+  const { pins, column } = surface
+  const held = heldOn(surface)
+  const annRow = shownLayer(surface, id)
   const author = annRow?.author_installation_id ?? ''
   const pinRows = getDb()
     .prepare(
@@ -550,19 +555,23 @@ function annotationsByAuthor(surface: Surface, id: string, arrived: boolean): Au
 
 // The first save of a layer an archive brought back under this installation's own id, which the
 // editor opened as the Operator's, stores it with no author. The row it came in is then marked
-// deleted, or it would read as a second layer beside the one that replaces it. One this version
-// cannot draw in full is kept, as writeLayer keeps any other.
-function replaceRestoredLayer(captureId: string, now: string): void {
+// deleted, or it would read as a second layer beside the one that replaces it, and a Redaction
+// taken off would still be drawn. One this version cannot draw in full is kept, as writeLayer
+// keeps any other. On an image Exhibit the editor opens one author's layer (shownLayer): when that
+// was another member's, this one was not seen, and stays.
+function replaceRestoredLayer(surface: Surface, id: string, now: string): void {
   const self = getInstallationIdIfSet() ?? ''
   if (self === '') return
-  const { layer } = authorRows(CAPTURE, captureId, self)
+  const { layer } = authorRows(surface, id, self)
   if (!layer) return
+  if (surface === EXHIBIT && shownLayer(surface, id)?.author_installation_id !== self) return
   assertDrawable(parseShapes(layer.shapes_json))
   getDb()
     .prepare(
-      'UPDATE annotations SET deleted_at = ? WHERE capture_id = ? AND author_installation_id = ?'
+      `UPDATE ${surface.layers} SET deleted_at = ?
+        WHERE ${surface.column} = ? AND author_installation_id = ?`
     )
-    .run(now, captureId, self)
+    .run(now, id, self)
 }
 
 function writeLayer(
@@ -586,7 +595,7 @@ function writeLayer(
       )
       .get(id) as Pick<AnnotationRow, 'shapes_json'> | undefined
     if (stored) assertDrawable(parseShapes(stored.shapes_json))
-    else if (surface === CAPTURE) replaceRestoredLayer(id, now)
+    else replaceRestoredLayer(surface, id, now)
     // Upserts this installation's layer, restoring it when it was deleted.
     getDb()
       .prepare(
@@ -942,14 +951,6 @@ export function saveExhibitAnnotations(
   updatedBy: string | null = null
 ): CaptureAnnotations {
   assertImageExhibit(params.captureId)
-  // The report does not print an image Exhibit yet, so the app draws no Redaction there (#2526,
-  // answered question 6). The editor offers none, and a layer that holds one is refused. One that
-  // arrives from a member or an archive is kept, and a Working Copy applies it (#1195).
-  if (params.shapes.some((shape) => shape.kind === 'redact')) {
-    throw new Error(
-      `Exhibit ${params.captureId} is an image, which takes no Redaction until the report prints it`
-    )
-  }
   return writeLayer(EXHIBIT, params, updatedBy)
 }
 

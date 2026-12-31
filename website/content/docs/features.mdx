@@ -206,9 +206,12 @@ prove and what they do not.
   such as an HTML page or a script, is left out of this record and counted with the bodies it
   omitted.
 - If a new page loads in the tab while Birdbrain is capturing it, Birdbrain abandons the capture,
-  stores nothing, and says so in the panel and in the capture activity feed. A tab in a private
-  window, or at an address that is not `http` or `https`, cannot be captured, and the panel says
-  why.
+  stores nothing, and says so in the panel and in the capture activity feed. It does the same when
+  the page's address changes while Birdbrain is taking the files, as when a chat app opens another
+  conversation. For a capture taken without a click, an address change counts only until Birdbrain
+  has read the page's text, and an abandoned capture shows only in the capture activity feed. A tab
+  in a private window, or at an address that is not `http` or `https`, cannot be captured, and the
+  panel says why.
 - Recapture one page or a selection. The new capture links to the earlier one, which stays in
   the case.
 - Exclude URLs by substring, wildcard, or regular expression. Exclusions apply to all cases or
@@ -340,11 +343,14 @@ prove and what they do not.
   not read any, because the file is damaged or in a form Birdbrain does not read, it says that
   instead, and the file may still hold some. It does not read XMP or IPTC metadata, which can hold a
   date or a location too.
-- An image added to the evidence record takes the same annotations as a capture's screenshot,
-  except redaction boxes: press **Annotate** or `E` in its Image tab. A photo is annotated the way
-  up it displays. The stored file and its hash do not change. What you write on a pin there is a
-  note in the case too, and the pin note search opens the image at the pin. These annotations reach
-  teammates in a shared case who run this release or later, and travel in a case archive. The
+- An image added to the evidence record takes the same annotations as a capture's screenshot: press
+  **Annotate** or `E` in its Image tab. A photo is annotated the way up it displays. The stored
+  file and its hash do not change. What you write on a pin there is a note in the case too, and the
+  pin note search opens the image at the pin. A redaction box there works only in a working copy,
+  and the tag under the box says so. On a BMP file, the tag says that a working copy leaves the
+  image out. The Image tab shows one person's annotations: yours, once you have annotated the image.
+  A working copy applies every member's redaction boxes. These annotations reach
+  teammates in a shared case who run v1.0.1-beta.28 or later, and travel in a case archive. The
   report in an export does not show images added this way yet. The notes on their pins are in
   `notes.md`, when the export includes both pins and notes.
 - A PDF among those files shows in the Data screen's PDF tab as text, page by page, beside the
@@ -355,6 +361,19 @@ prove and what they do not.
   which letters it shows, can remove or change text without a warning. The tab leaves out
   annotations and text outside a page's visible area, and does not recognize text in a scan.
   Search, selectors, and Extracted Data do not cover this text yet.
+- The PDF tab also lists the earlier versions a PDF still holds. Some programs save a PDF by adding
+  the changes to its end, so the file keeps what it held before. Signing a PDF or filling in a form
+  usually adds a version. Pick one to read its text. When the tab finds none, that does not show that
+  the PDF never changed, because a program that rewrites the whole file leaves no earlier version in
+  it. An earlier version can hold text that someone removed later.
+- The same tab lists the files Birdbrain finds inside a PDF, each with its name, size, and SHA-256. It
+  looks in the PDF's list of attachments and in the file comments on its pages. A PDF can hold files
+  elsewhere, so the list can be short. A PDF can also list two files under the same key. The tab then
+  shows one of them, and its size and SHA-256 can be those of the other file. Damage in the PDF can
+  change a size or hash too. Either can happen without a warning.
+- The tab stores and signs neither list, and opens none of the files. It reads the text of the latest
+  20 earlier versions, lists the first 1,000 files, and stops unpacking after 250 MB. It says when it
+  reaches one of these limits. It does not look for scripts or actions in a PDF.
 - When you commit a PDF, Birdbrain also stores its text and its metadata as two files beside it, and
   signs a manifest entry for each. For a JPEG, PNG, WebP, or TIFF image that states a camera, a date
   taken, or a location in its EXIF data, it stores one more file and signs an entry for that. An
@@ -437,15 +456,14 @@ prove and what they do not.
   saved page of a capture that has a redaction box, because both would show what the box hides. The
   dialog says how many saved pages are left out before you export, and `WORKING-COPY.json` in the
   working copy names each capture. With the redaction switch off, they stay in.
-- You cannot draw a redaction box on an image added to the evidence record, but one can reach the
-  case from a teammate or a case archive. A working copy then holds a PNG copy of that image with the
-  box in solid black. It leaves out the image itself and every file Birdbrain made from it, whatever
-  the switch for screenshots says. The copy is turned the way the photo displays, holds none of the
-  photo's own data, such as its location, and keeps only the first picture of an animation. The
-  dialog says how many images this covers, and `WORKING-COPY.json` names each one. The file name of
-  the image stays in `WORKING-COPY.json`. With the redaction
-  switch off, the original image and its files stay in. The case, a case archive, and an evidence
-  package always keep them.
+- When an image added to the evidence record has a redaction box, yours or a teammate's, a working
+  copy holds a PNG copy of that image with the box in solid black. It leaves out the image itself
+  and every file Birdbrain made from it, whatever the switch for screenshots says. The copy is
+  turned the way the photo displays, holds none of the photo's own data, such as its location, and
+  keeps only the first picture of an animation. The dialog says how many images this covers, and
+  `WORKING-COPY.json` names each one. The file name of the image stays in `WORKING-COPY.json`. With
+  the redaction switch off, the original image and its files stay in. The case, a case archive, and
+  an evidence package always keep them.
 - When an annotation cannot be drawn, the dialog names the capture or image and asks before it
   writes a file. If you continue, the report says what it left out. An image whose redaction box cannot be
   drawn is left out of the report. A working copy leaves out the image, the thumbnail, and the saved
@@ -555,7 +573,7 @@ you cannot afford to lose.
   each keeping its own copy, and is shared whole, not capture by capture. Captures from an imported
   case archive and legacy HTML captures are the exception: they stay on the Owner's machine. Only
   its Owner invites and revokes members, and sync runs only while Birdbrain is open on both
-  machines. Sharing is not available on Intel Macs. Sync's connections are under
+  machines. Sync's connections are under
   [Network use](#network-use). You can also move a case to another machine as an archive file, which
   makes a one-time copy.
 - Birdbrain does not encrypt the database or capture files at rest. Confidentiality of the
@@ -569,8 +587,11 @@ you cannot afford to lose.
 - Redaction boxes hide text only in the report, and in the screenshots of a working copy. A working
   copy leaves out the full saved page of a capture that has a redaction box. An evidence package
   still contains the original screenshot and the full saved page. An uploaded image with a redaction
-  box is redacted in a working copy that this release or later makes. A teammate on an earlier
-  release exports the original image.
+  box is redacted in a working copy that this release or later makes. The case, a case archive, and
+  an evidence package keep the original image. A teammate on an earlier release exports the original
+  image, and may not see the box. v1.0.1-beta.28 shows it, marked **Hidden in report**, only when
+  the Image tab shows the annotations that hold it. A teammate who has annotated the image sees
+  their own annotations instead. A release before that never shows the box.
 - Capture details show the result of the last verification run, not the state of the file now.
   Click **Re-verify** for a current result.
 - Export is the only backup that includes capture files. The in-app database backup copies the

@@ -108,7 +108,9 @@ export interface IngestParams {
   title: string
   timestamp: string
   stream: ReadableStream<Uint8Array>
-  textContent: string
+  // The page's text, or undefined when none was read. '' is a page whose text is empty. Every
+  // caller states which, so a new one cannot leave the text out unnoticed (#2164).
+  textContent: string | undefined
   headers: Record<string, string>
   browserVersion: string
   userAgent: string
@@ -232,7 +234,7 @@ export interface LaunchedAdmissionRequest {
   captureId: string
   mhtml: Buffer
   screenshot: Buffer
-  textContent: string
+  textContent: string | undefined
   httpStatus: number
   userAgent: string
   browser: LaunchedBrowserIdentity
@@ -330,7 +332,7 @@ export interface AdmissionRequest {
   // request does not fit.
   receivedAt: Date
   stream: ReadableStream<Uint8Array>
-  textContent: string
+  textContent: string | undefined
   headers: Record<string, string>
   browserVersion: string
   userAgent: string
@@ -448,9 +450,9 @@ export interface CaptureLifecycle {
   // the activity event admit would emit. Null when a Capture of the page would
   // be admitted.
   screenLaunched: (caseId: string, url: string, committedUrl?: string) => AdmissionRefusal | null
-  // A launched Capture the engine abandoned because a new document committed
-  // before every artifact was taken: nothing is stored, and the activity feed
-  // says so.
+  // A launched Capture the engine abandoned because a new document committed, or
+  // the page's address changed, before every artifact was taken: nothing is
+  // stored, and the activity feed says so.
   abandonedLaunched: (url: string) => void
   // The passive route's checks before the engine collects anything (#600): those of
   // `screenLaunched`, except that an exclusion pattern that times out counts as a match
@@ -791,6 +793,7 @@ export async function ingestMhtmlCapture(
                 caseId: params.caseId,
                 title: params.title,
                 textContent: params.textContent,
+                textRead: params.textContent !== undefined,
                 mhtmlPath,
                 screenshotPath,
                 extensionVersion: params.extensionVersion,
@@ -1472,7 +1475,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
   ): void {
     setImmediate(() => {
       try {
-        if (textContent) {
+        if (textContent !== undefined) {
           deps.selectorLifecycle.runActiveSelectorsForCapture(captureId, caseId, textContent)
         }
       } catch (err) {
@@ -2395,7 +2398,10 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
           // does not own. Searchable exactly as far as its own artifacts reach.
           const copiedText = artifacts.txt
             ? store.readArtifact(source.caseId, duplicateId, 'txt')?.toString('utf-8')
-            : undefined
+            : // Empty text has no .txt file, so the source's row is what says it was read (#2164).
+              source.textRead && !sourceEntry.textHash
+              ? ''
+              : undefined
           // A copy is a new Exhibit and takes a number of its own, with no
           // await before the append below (see nextExhibitNumber).
           const exhibitNumber = nextExhibitNumber(source.caseId, store)
@@ -2462,6 +2468,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
                   caseId: source.caseId,
                   title: source.title,
                   textContent: copiedText,
+                  textRead: source.textRead,
                   mhtmlPath: mhtml.rel,
                   screenshotPath: artifacts.png?.rel,
                   // The acquiring browser as the source's row has it: the copy observed nothing.

@@ -2113,4 +2113,21 @@ export function runMigrations(db: Database.Database): void {
       db.pragma('user_version = 51')
     })()
   }
+
+  if (version < 52) {
+    db.transaction(() => {
+      // Whether the page had text to read (#2164): 1 when its text was read, empty or not, and 0
+      // when there was none to read. `capture_texts` holds '' for both. Existing rows stay NULL,
+      // with no default: nothing says which an old row was, so its text is unknown, and Selector
+      // matching skips a Capture whose text is empty and unknown.
+      //
+      // Skips a column already present, as v43 does, because a restored copy marked one
+      // version back runs this block again.
+      const present = (db.pragma('table_info(captures)') as Array<{ name: string }>).some(
+        ({ name }) => name === 'text_read'
+      )
+      if (!present) db.exec('ALTER TABLE captures ADD COLUMN text_read INTEGER')
+      db.pragma('user_version = 52')
+    })()
+  }
 }

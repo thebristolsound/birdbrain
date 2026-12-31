@@ -415,9 +415,9 @@ earlier check instead. None of these is a pass.
 
 A committed file keeps its own extension, so a path can hold any character.
 \`jq\` writes U+007F in other bytes than Birdbrain does, and puts U+FFFD in place of
-half a character, so the block does not hash a list with either in a path: it
-prints \`PACKAGE HASH NOT COMPARED\` with that reason. That alone does not show
-tampering. \`${ROOT.verifyScript}\` reports this one check as \`INCOMPLETE\`, and
+the second half of a character that stands alone, so the block does not hash a
+list with either in a path: it prints \`PACKAGE HASH NOT COMPARED\` with that
+reason. That alone does not show tampering. \`${ROOT.verifyScript}\` reports this one check as \`INCOMPLETE\`, and
 \`birdbrain-verify\` compares the hash whatever a path holds. In the package of a
 Case that held no evidence, Birdbrain writes no such path, and
 \`${ROOT.verifyScript}\` fails it.

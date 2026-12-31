@@ -1401,9 +1401,9 @@ ${openStep(5)}
 # list to the entry, documents with no signed entry of their own included. The
 # caller has verified $EXPORT_ENTRY_FILE. This is the one place the script
 # recomputes that hash. jq writes U+007F in a path in other bytes than Birdbrain
-# does, and U+FFFD in place of half a character. A genuine package can hold one in
-# the extension of a committed file, so beside entries that is a check not run,
-# never a mismatch. A line feed or a carriage return is hashed here, but can fail
+# does, and U+FFFD in place of the second half of a character that stands alone. A
+# genuine package can hold one in the extension of a committed file, so beside
+# entries that is a check not run, never a mismatch. A line feed or a carriage return is hashed here, but can fail
 # ${stepRef(1)} or the content bind below.
 package_hash_matches() {
   if ! listed_files=$(jq -cSrn --slurpfile index "$EVIDENCE_INDEX_FILE" --slurpfile entry "$EXPORT_ENTRY_FILE" \\

@@ -209,6 +209,19 @@ describe('the Capture Session panel while the browser is open', () => {
     expect(screen.queryByText(/abcdefghijklmnop/)).toBeNull()
   })
 
+  it("says when Birdbrain's extension did not load, and that Captures still work", async () => {
+    mount({ status: { state: 'open', browser: { ...SUMMARY, extensionMissing: true } } })
+    const title = await screen.findByText("Birdbrain's extension did not load")
+    expect(title.closest('[role="status"]')?.textContent).toContain(
+      'This browser has no right-click menu, Quote, Tag or Selector highlights. Captures still ' +
+        'work. To try again, close the browser and launch it again.'
+    )
+    cleanup()
+    mount()
+    await screen.findByText('Launched Google Chrome')
+    expect(screen.queryByText("Birdbrain's extension did not load")).toBeNull()
+  })
+
   it('shows no extension warning while none appeared', async () => {
     mount()
     await screen.findByText('Launched Google Chrome')

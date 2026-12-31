@@ -1,5 +1,5 @@
 import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from 'fs'
-import { randomUUID } from 'crypto'
+import { randomBytes, randomUUID } from 'crypto'
 import { z } from 'zod'
 import {
   checkPairing,
@@ -24,6 +24,7 @@ import {
   type SessionOpenAnswer
 } from '@shared/companionPairing'
 import type { PairingState } from '@shared/ipc'
+import type { LaunchedPairing } from '@shared/launchedCompanion'
 import { logger } from '@main/services/logger'
 
 // The app's half of pairing with the Companion (#2379). The message shapes and the reasons for
@@ -116,6 +117,12 @@ export function pairingFileStore(path: string): PairingStore {
   }
 }
 
+/** A pairing for one launch of a browser. `end` forgets it and ends its sessions. */
+export interface LaunchedPairingHandle {
+  pairing: LaunchedPairing
+  end: () => void
+}
+
 export interface PairingService {
   /** What the app may show. Carries no secret and no token. */
   state(): PairingState
@@ -130,7 +137,17 @@ export interface PairingService {
   openSession(request: SessionOpen): Promise<SessionOpenAnswer | null>
   /** Whether the token belongs to an open session. Records the use when it does. */
   authenticate(token: string | undefined): boolean
-  /** The key a paired browser signs its relay messages with. Null once the pairing is removed. */
+  /**
+   * Makes the pairing of a browser the app launches (#2951), which the app hands to the extension
+   * itself. It is held in memory alone and is not in `state()`, since it ends with the browser.
+   */
+  openLaunched(): LaunchedPairingHandle
+  /** `authenticate` for such a pairing's sessions, which `authenticate` refuses. */
+  authenticateLaunched(token: string | undefined): boolean
+  /**
+   * The key a paired browser signs its relay messages with. Null once the pairing is removed, and
+   * for a launched browser's, which the app drives over its own connection.
+   */
   relayKey(pairingId: string): Promise<CryptoKey | null>
 }
 
@@ -168,6 +185,8 @@ export function createPairingService(options: PairingServiceOptions = {}): Pairi
   let lastCode: PairingState['lastCode'] = null
   const exchanges = new Map<string, Exchange>()
   const sessions = new Map<string, string>()
+  // The secrets of the launched browsers' pairings, by pairing id.
+  const launched = new Map<string, string>()
   const lastUsedWrites = new Map<string, number>()
 
   function load(): void {
@@ -211,6 +230,13 @@ export function createPairingService(options: PairingServiceOptions = {}): Pairi
     }
   }
 
+  const secretOf = (pairingId: string): string | undefined =>
+    launched.get(pairingId) ?? pairings.find(({ id }) => id === pairingId)?.secret
+
+  function endSessions(pairingId: string): void {
+    for (const [token, id] of sessions) if (id === pairingId) sessions.delete(token)
+  }
+
   function noteUse(record: PairingRecord): void {
     record.lastUsedAt = isoNow()
     if (now() - (lastUsedWrites.get(record.id) ?? 0) < LAST_USED_WRITE_MS) return
@@ -241,7 +267,7 @@ export function createPairingService(options: PairingServiceOptions = {}): Pairi
       // One still in the file would be back at the next start, so a removal that could not be saved
       // leaves the browser in the list to be removed again.
       save((stored) => stored.filter((record) => record.id !== id))
-      for (const [token, pairingId] of sessions) if (pairingId === id) sessions.delete(token)
+      endSessions(id)
       onChange(state())
       return state()
     },
@@ -310,9 +336,9 @@ export function createPairingService(options: PairingServiceOptions = {}): Pairi
     },
 
     async openSession({ pairingId, nonce, proof }) {
-      const record = pairings.find(({ id }) => id === pairingId)
-      if (!record) return null
-      const key = await importPairingSecret(record.secret)
+      const secret = secretOf(pairingId)
+      if (secret === undefined) return null
+      const key = await importPairingSecret(secret)
       const opening = { pairingId, companionNonce: nonce, appNonce: '' }
       if (!(await checkSession(key, 'companion', opening, proof))) return null
       const nonces = { ...opening, appNonce: randomNonce() }
@@ -320,7 +346,7 @@ export function createPairingService(options: PairingServiceOptions = {}): Pairi
       const token = await deriveSessionToken(key, nonces)
 
       // The pairing may have been removed while the proofs were made.
-      if (!pairings.includes(record)) return null
+      if (secretOf(pairingId) !== secret) return null
       const open = [...sessions].filter(([, id]) => id === pairingId)
       if (open.length >= MAX_SESSIONS_PER_PAIRING) sessions.delete(open[0][0])
       sessions.set(token, pairingId)
@@ -333,6 +359,28 @@ export function createPairingService(options: PairingServiceOptions = {}): Pairi
       if (!record) return false
       noteUse(record)
       return true
+    },
+
+    openLaunched() {
+      const pairing: LaunchedPairing = {
+        pairingId: randomUUID(),
+        secret: randomBytes(32).toString('base64'),
+        pairedAt: isoNow(),
+        launched: true
+      }
+      launched.set(pairing.pairingId, pairing.secret)
+      return {
+        pairing,
+        end: () => {
+          launched.delete(pairing.pairingId)
+          endSessions(pairing.pairingId)
+        }
+      }
+    },
+
+    authenticateLaunched(token) {
+      const pairingId = token === undefined ? undefined : sessions.get(token)
+      return pairingId !== undefined && launched.has(pairingId)
     },
 
     async relayKey(pairingId) {

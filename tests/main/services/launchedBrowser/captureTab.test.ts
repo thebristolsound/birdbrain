@@ -16,6 +16,7 @@ import {
   TAB_RECORDING_BUDGET
 } from '@main/services/launchedBrowser/tabRecording'
 import { readWarc } from '../../../../src/packages/transaction-record/warcReader'
+import { BIRDBRAIN_NODES_SCRIPT } from '@main/services/birdbrainUi'
 import {
   writeTransactionRecord,
   type WriterInput
@@ -509,6 +510,87 @@ describe('captureTab', () => {
 
   // The tab's second visibility read, after the quiet wait. `duringWait` runs 10 ms from
   // now, and a request the page never finishes keeps the wait going to `networkIdleMaxMs`.
+  // #2951. The caller has had the extension clear the page; this reads the page for itself.
+  describe("the check for Birdbrain's own interface", () => {
+    // Answers each count of its nodes in turn, and lists what was sent before each.
+    function countsNodes(page: FakePage, counts: unknown[]): string[][] {
+      const before: string[][] = []
+      const evaluate = page.replies.get('Runtime.evaluate')!
+      page.replies.set('Runtime.evaluate', (params) => {
+        if (params.expression !== BIRDBRAIN_NODES_SCRIPT) return evaluate(params)
+        before.push(page.sent.filter((method) => method.startsWith('Page.')))
+        return { result: { value: counts[before.length - 1] } }
+      })
+      return before
+    }
+
+    it('reads the page before the first artifact, after its text and after the PDF', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      const before = countsNodes(page, [0, 0, 0])
+      await captureTab(input({ checkBirdbrainUi: true }))
+      expect(before).toEqual([
+        ['Page.createIsolatedWorld'],
+        [
+          'Page.createIsolatedWorld',
+          'Page.getLayoutMetrics',
+          'Page.captureScreenshot',
+          'Page.captureSnapshot'
+        ],
+        [
+          'Page.createIsolatedWorld',
+          'Page.getLayoutMetrics',
+          'Page.captureScreenshot',
+          'Page.captureSnapshot',
+          'Page.printToPDF'
+        ]
+      ])
+    })
+
+    it('reads a page twice for a passive Capture, which prints none', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      const before = countsNodes(page, [0, 0])
+      await captureTab(input({ checkBirdbrainUi: true, passive: true }))
+      expect(before).toHaveLength(2)
+    })
+
+    it('abandons the Capture when it finds some once the PDF is made', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      countsNodes(page, [0, 0, 1])
+      await expect(captureTab(input({ checkBirdbrainUi: true }))).rejects.toMatchObject({
+        code: 'BIRDBRAIN_UI_ON_PAGE'
+      })
+      expect(page.sent).toContain('Page.printToPDF')
+    })
+
+    it.each([
+      { found: 'before the cut', counts: [2, 0], screenshots: 0 },
+      { found: 'after the artifacts', counts: [0, 1], screenshots: 1 },
+      { found: 'as an answer that is no count', counts: [undefined], screenshots: 0 }
+    ])('abandons the Capture when it finds some $found', async ({ counts, screenshots }) => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      countsNodes(page, counts)
+      await expect(captureTab(input({ checkBirdbrainUi: true }))).rejects.toMatchObject({
+        code: 'BIRDBRAIN_UI_ON_PAGE'
+      })
+      expect(page.sent.filter((method) => method === 'Page.captureScreenshot')).toHaveLength(
+        screenshots
+      )
+      expect(page.sent).not.toContain('Page.printToPDF')
+    })
+
+    it('reads nothing in a browser that cannot hold the extension', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      const before = countsNodes(page, [1])
+      await captureTab(input())
+      expect(before).toEqual([])
+    })
+  })
+
   describe('the visibility read before the cut', () => {
     function holdQuietWait(page: FakePage, duringWait: () => void): void {
       page.emit('Network.requestWillBeSent', {

@@ -42,6 +42,8 @@ one file can sit in front of the other's while it captures. To run one file, pas
 
 The relay suite, `tests/main/services/companionRelay/relayBrowser.test.ts`, also needs the built
 extension (`pnpm build:extension`), `xdotool`, and port 19845, so quit Birdbrain first.
+`extensionKnownAnswer.test.ts` under `tests/main/services/launchedBrowser/` needs the built extension
+and that port too.
 
 CI runs these suites in two jobs. `relay-browser` runs the relay suite, and `test` fails when that
 job did not pass. `launched-browser` runs every suite, the relay suite included. The ruleset does not

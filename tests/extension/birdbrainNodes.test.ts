@@ -8,7 +8,7 @@ import { HIGHLIGHT_NAME, installCustomHighlights } from './customHighlights'
 
 // Named here and not imported, for the reason pairing.test.ts gives.
 const { BIRDBRAIN_NODES_SCRIPT } = await vi.importActual<{ BIRDBRAIN_NODES_SCRIPT: string }>(
-  '@main/services/companionCapture'
+  '@main/services/birdbrainUi'
 )
 // The strip looks for frames through `chrome.dom`, which jsdom does not have.
 vi.stubGlobal('chrome', {})

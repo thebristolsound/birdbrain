@@ -23,7 +23,7 @@ vi.mock('@extension/utils/api', async () => {
 vi.mock('@extension/utils/pairing', () => ({ readPairing: vi.fn(), pairWithApp: vi.fn() }))
 
 import { BASE_URL, getStatus } from '@extension/utils/api'
-import { pairWithApp, readPairing } from '@extension/utils/pairing'
+import { pairWithApp, readPairing, type Pairing } from '@extension/utils/pairing'
 import { OptionsPage } from '@extension/options/OptionsApp'
 
 const PAIRING = {
@@ -76,7 +76,7 @@ function stubChrome(
 
 function serve(
   answer: CaptureServerStatus | CaptureServerUnpairedStatus,
-  pairing: typeof PAIRING | null
+  pairing: Pairing | null
 ): void {
   vi.mocked(getStatus).mockResolvedValue(answer)
   vi.mocked(readPairing).mockResolvedValue(pairing)
@@ -207,6 +207,20 @@ describe('pairing on the options page', () => {
     expect(screen.queryByLabelText('Pairing code')).toBeNull()
     expect(container.innerHTML).not.toContain(PAIRING.secret)
   })
+
+  // #2951. Typing a code there would pair the browser past its launch.
+  it.each([status({ launchedBrowser: true }), NOT_PAIRED])(
+    'takes no code in a browser Birdbrain opened (%#)',
+    async (answer) => {
+      serve(answer, { ...PAIRING, launched: true })
+      await renderPage()
+      await screen.findByText(
+        'Birdbrain opened this browser and paired with it. The pairing ends when the browser closes.'
+      )
+      expect(screen.queryByRole('textbox')).toBeNull()
+      expect(screen.queryByRole('button', { name: /pair/i })).toBeNull()
+    }
+  )
 
   it('asks for the code when the app does not know this browser, whatever is stored', async () => {
     serve(NOT_PAIRED, PAIRING)

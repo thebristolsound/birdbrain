@@ -31,6 +31,8 @@ export interface Pairing {
   pairingId: string
   secret: string
   pairedAt: string
+  /** The app made it for the browser it launched this in, and ends it with that browser (#2951). */
+  launched?: true
 }
 
 function isPairing(value: unknown): value is Pairing {
@@ -41,6 +43,10 @@ function isPairing(value: unknown): value is Pairing {
 export async function readPairing(): Promise<Pairing | null> {
   const { [STORAGE_KEY]: stored } = await chrome.storage.local.get(STORAGE_KEY)
   return isPairing(stored) ? stored : null
+}
+
+export async function storePairing(pairing: Pairing): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEY]: pairing })
 }
 
 function post(path: string, body: object): Promise<Response> {
@@ -102,7 +108,7 @@ export async function pairWithApp(code: string): Promise<PairingOutcome> {
     // Whoever answered did not know the code, so it is not the app that is showing it.
     if (!(await checkPairing(codeKey, 'app', pairingId, proof))) return 'failed'
     const pairing: Pairing = { pairingId, secret, pairedAt: new Date().toISOString() }
-    await chrome.storage.local.set({ [STORAGE_KEY]: pairing })
+    await storePairing(pairing)
     return 'paired'
   } catch {
     return 'failed'
@@ -118,7 +124,7 @@ interface Session {
 }
 
 let session: Session | null = null
-let opening: Promise<Session | null> | null = null
+let opening: { pairingId: string; session: Promise<Session | null> } | null = null
 
 async function openSession({ pairingId, secret }: Pairing): Promise<Session | null> {
   const key = await importPairingSecret(secret)
@@ -154,8 +160,16 @@ export async function sessionToken(refused?: string): Promise<string | null> {
     return session.token
   }
   session = null
-  opening ??= openSession(pairing).finally(() => (opening = null))
-  const opened = await opening
+  // One still opening for an earlier pairing is not waited for.
+  if (opening?.pairingId !== pairing.pairingId) {
+    const started = { pairingId: pairing.pairingId, session: openSession(pairing) }
+    opening = started
+    const done = (): void => {
+      if (opening === started) opening = null
+    }
+    started.session.then(done, done)
+  }
+  const opened = await opening.session
   session = opened
   return opened?.token ?? null
 }

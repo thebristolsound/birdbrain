@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { CdpClient, CdpSession } from '@main/services/launchedBrowser/cdpClient'
+import type {
+  TabCaptureArtifacts,
+  TabCaptureInput
+} from '@main/services/launchedBrowser/captureTab'
 import { createLaunchedCaptures } from '@main/services/launchedBrowser/captures'
 import {
   PASSIVE_SKIP_REASONS,
@@ -80,6 +84,152 @@ describe('launched captures', () => {
     await new Promise((resolve) => setImmediate(resolve))
     expect(session.send).not.toHaveBeenCalled()
     expect(captures.decorate([row])).toEqual([row])
+  })
+})
+
+// #2951. What the extension drew is off the page for as long as a Capture reads it, clicked or
+// passive, and the Capture's record says that the extension was in the browser.
+describe("a Capture in a browser that holds Birdbrain's extension", () => {
+  const PAGE = 'https://a.test/page'
+
+  function open({
+    passive = false,
+    loaded = true,
+    clear = async (): Promise<void> => {},
+    take = async (): Promise<TabCaptureArtifacts> => {
+      throw new Error('the browser closed')
+    }
+  } = {}) {
+    const steps: string[] = []
+    const inputs: TabCaptureInput[] = []
+    const failed = vi.fn()
+    const captures = createLaunchedCaptures({
+      sink: {
+        screenLaunched: () => null,
+        admit: async () => ({ ok: false, refusal: { kind: 'duplicate' } }),
+        abandonedLaunched: () => {}
+      },
+      activeCaseId: () => 'case-1',
+      birdbrainVersion: 'test',
+      citationOf: () => '',
+      onChange: () => {},
+      log: { warn: (_source, code) => code },
+      companion: {
+        clearPage: async (targetId) => {
+          steps.push(`clear ${targetId}`)
+          await clear()
+        },
+        releasePage: (targetId) => steps.push(`release ${targetId}`),
+        loaded: () => loaded
+      },
+      capture: async (input) => {
+        steps.push('take')
+        inputs.push(input)
+        return take()
+      },
+      ...(passive
+        ? {
+            passive: {
+              rule: 'every-page' as const,
+              sink: {
+                screenPassive: () => null,
+                admit: async () => ({
+                  ok: false as const,
+                  refusal: { kind: 'duplicate' as const }
+                }),
+                skippedPassive: () => {},
+                failedPassive: failed
+              },
+              caseId: () => 'case-1',
+              timings: { networkIdleMs: 0, networkIdleMaxMs: 0, loadMaxMs: 0, retryMs: 0 }
+            }
+          }
+        : {})
+    })
+    captures.attach(
+      { on: () => () => {} } as unknown as CdpClient,
+      {
+        product: 'Chrome',
+        version: '149.0.7827.55',
+        family: 'chrome-for-testing',
+        userAgent: 'Mozilla/5.0'
+      },
+      {} as never,
+      'pipe'
+    )
+    captures.setEgress({ kind: 'direct' })
+    const session = fakeSession()
+    vi.mocked(session.send).mockImplementation((async (method: string, params?: object) => {
+      if (method === 'Page.createIsolatedWorld') return { executionContextId: 7 }
+      if (method === 'Runtime.evaluate') {
+        const { expression } = params as { expression: string }
+        return { result: { value: expression.includes('ready') ? 'complete' : 'visible' } }
+      }
+      return { body: '', base64Encoded: false }
+    }) as never)
+    captures.onRecordedSession(
+      session,
+      {
+        targetId: TAB,
+        type: 'page',
+        title: '',
+        url: 'about:blank',
+        attached: true,
+        browserContextId: 'default'
+      },
+      { tabId: TAB, setup: Promise.resolve(), firstTab: true }
+    )
+    session.emit('Network.requestWillBeSent', {
+      requestId: 'D1',
+      loaderId: 'D1',
+      frameId: TAB,
+      type: 'Document',
+      wallTime: 1,
+      request: { url: PAGE, method: 'GET', headers: {} }
+    })
+    session.emit('Page.frameNavigated', { frame: { id: TAB, loaderId: 'D1', url: PAGE } })
+    session.emit('Network.loadingFinished', { requestId: 'D1' })
+    return { captures, steps, inputs, failed }
+  }
+
+  it('clears the page first, has the sequence check it, and lets go of it after a failure', async () => {
+    const { captures, steps, inputs } = open()
+    expect(await captures.capture(TAB, { scrollToLoad: true })).toMatchObject({ state: 'failed' })
+    expect(steps).toEqual([`clear ${TAB}`, 'take', `release ${TAB}`])
+    expect(inputs[0]).toMatchObject({ checkBirdbrainUi: true, scrollToLoad: true })
+    expect(inputs[0].writer.warcinfo?.['browser-extension']).toBe(
+      "Birdbrain's own extension was loaded in this browser. Birdbrain looked on the page for the " +
+        "extension's Selector highlights, selection bar and messages right before the first artifact " +
+        'and after the last read of the page, and found none.'
+    )
+  })
+
+  it('does the same for a passive Capture', async () => {
+    const { steps, inputs } = open({ passive: true })
+    await vi.waitFor(() => expect(steps).toContain(`release ${TAB}`), { timeout: 5_000 })
+    expect(steps).toEqual([`clear ${TAB}`, 'take', `release ${TAB}`])
+    expect(inputs[0]).toMatchObject({ checkBirdbrainUi: true, scrollToLoad: false })
+    expect(inputs[0].writer.warcinfo).toHaveProperty('browser-extension')
+  })
+
+  it('takes nothing when the page could not be cleared, and frees the tab for the next click', async () => {
+    const { captures, steps } = open({
+      clear: () => Promise.reject(new Error('The extension did not answer'))
+    })
+    for (let click = 0; click < 2; click++) {
+      expect(await captures.capture(TAB, { scrollToLoad: false })).toMatchObject({
+        state: 'failed',
+        message: expect.stringContaining('The extension did not answer')
+      })
+    }
+    expect(steps).toEqual([`clear ${TAB}`, `release ${TAB}`, `clear ${TAB}`, `release ${TAB}`])
+  })
+
+  it('checks no page and names no extension in the record when the browser never held it', async () => {
+    const { captures, inputs } = open({ loaded: false })
+    await captures.capture(TAB, { scrollToLoad: false })
+    expect(inputs[0].writer.warcinfo).not.toHaveProperty('browser-extension')
+    expect(inputs[0].checkBirdbrainUi).toBeUndefined()
   })
 })
 

@@ -55,6 +55,21 @@ Chrome window, from the attach until about five seconds after the detach". The d
 change. Under the answer to Q4, the Consequences gain one: a `companion` Capture records no HTTP
 status and no response headers, which an `extension` Capture anchored from `webRequest`.
 
+**Amended 2026-12-31:** the maintainer ruled on
+[#2951](https://github.com/thebristolsound/birdbrain/issues/2951) that a browser Birdbrain launches
+loads Birdbrain's own extension, for the right-click menu, Quote, Tag, the selection bar and the
+Selector highlights. A launched browser had none of them. The rule above, that no extension code
+decides which bytes become evidence, does not change. The app takes every Capture in a launched
+browser, a click in the extension included, and the Capture Server refuses a Capture that the
+extension there took itself. Before each Capture, passive ones included, the app has the extension
+take what it drew off the page. The app then reads the page itself, right before the first artifact,
+after the page's text and again after the PDF, and abandons the Capture when it finds anything of
+Birdbrain's. A page can therefore stop its own Capture with an element marked as Birdbrain's. The
+Transaction Record's `warcinfo` says that the extension was in the browser. The
+app loads it with the command `Extensions.loadUnpacked` and no switch, and pairs it without a code
+for that one launch. The cost is that a site can tell: a page can read the highlights while they
+are shown, and see the bar and the messages in its DOM.
+
 Amends [ADR-0002](0002-tls-capture-corroboration-only.md) (binding is no longer deferred where
 the engine attaches before the request) and
 [ADR-0030](0030-persona-is-a-provenance-axis-beside-operator.md) (the `persona-window` method and

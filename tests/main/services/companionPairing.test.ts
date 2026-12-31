@@ -66,6 +66,44 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+// #2951. The app hands the secret over itself, so no code is typed and nothing is stored.
+describe('the pairing of a browser the app launched', () => {
+  it('opens sessions that only the launched check accepts, and shows nowhere', async () => {
+    const store = memoryStore()
+    const app = service({ store })
+    const { pairing } = app.openLaunched()
+    expect(pairing).toMatchObject({ launched: true, pairedAt: '2026-12-01T10:00:00.000Z' })
+    expect(Buffer.from(pairing.secret, 'base64')).toHaveLength(32)
+
+    const token = await openCompanionSession(app, pairing)
+    expect(app.authenticateLaunched(token ?? undefined)).toBe(true)
+    expect(app.authenticate(token ?? undefined)).toBe(false)
+    expect(app.state().pairings).toEqual([])
+    expect(await app.relayKey(pairing.pairingId)).toBeNull()
+    expect(store.write).not.toHaveBeenCalled()
+  })
+
+  it('refuses its sessions once the launch has ended, and leaves the others alone', async () => {
+    const app = service()
+    const first = app.openLaunched()
+    const second = app.openLaunched()
+    const token = await openCompanionSession(app, first.pairing)
+    const other = await openCompanionSession(app, second.pairing)
+    first.end()
+    expect(app.authenticateLaunched(token ?? undefined)).toBe(false)
+    expect(await openCompanionSession(app, first.pairing)).toBeNull()
+    expect(app.authenticateLaunched(other ?? undefined)).toBe(true)
+  })
+
+  it('does not take the session of a browser paired by a code for one', async () => {
+    const app = service()
+    const token = await openCompanionSession(app, await paired(app))
+    expect(app.authenticate(token ?? undefined)).toBe(true)
+    expect(app.authenticateLaunched(token ?? undefined)).toBe(false)
+    expect(app.authenticateLaunched(undefined)).toBe(false)
+  })
+})
+
 describe('the pairing code', () => {
   it('pairs a browser once, and names it, its time and nothing secret', async () => {
     const app = service()

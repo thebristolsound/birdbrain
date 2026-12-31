@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CAPTURE_SERVER_BASE_URL } from '@shared/constants'
 import { PAIRING_ANSWER_MS, PAIRING_ROUTES, randomNonce } from '@shared/companionPairing'
 import type { PairingState } from '@shared/ipc'
+import type { LaunchedPairing } from '@shared/launchedCompanion'
 import type { AppSide } from '../helpers/companionPairing'
 
 // Named here and not imported: tests of the extension typecheck against the DOM, and code of the
@@ -13,6 +14,8 @@ interface PairingService extends AppSide {
   showCode(): PairingState
   remove(id: string): PairingState
   authenticate(token: string | undefined): boolean
+  authenticateLaunched(token: string | undefined): boolean
+  openLaunched(): { pairing: LaunchedPairing; end: () => void }
 }
 const { createPairingService } = await vi.importActual<{
   createPairingService: () => PairingService
@@ -176,6 +179,32 @@ describe('sessionToken', () => {
     const first = await extension.sessionToken()
     await extension.pairWithApp(shownCode())
     expect(await extension.sessionToken()).not.toBe(first)
+  })
+
+  // #2951. A Persona's profile still holds the pairing of its last launch when the app stores this
+  // launch's, and a session can be opening under the old one at that moment.
+  it('opens one under the pairing the app stored, and waits for none opening under the last', async () => {
+    const last = app.openLaunched()
+    await extension.storePairing(last.pairing)
+    last.end()
+    let answered: () => void = () => {}
+    const held = new Promise<void>((resolve) => (answered = resolve))
+    const send = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementationOnce(async (...request) => {
+      await held
+      return send(...request)
+    })
+    const stale = extension.sessionToken()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
+
+    const { pairing } = app.openLaunched()
+    await extension.storePairing(pairing)
+    const token = await extension.sessionToken()
+    expect(app.authenticateLaunched(token ?? undefined)).toBe(true)
+    answered()
+    expect(await stale).toBeNull()
+    expect(app.authenticateLaunched((await extension.sessionToken()) ?? undefined)).toBe(true)
+    expect(await extension.readPairing()).toEqual(pairing)
   })
 
   it('is null once the app has removed the pairing, which stays stored', async () => {

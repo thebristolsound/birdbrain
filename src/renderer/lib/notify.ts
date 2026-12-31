@@ -347,6 +347,7 @@ const CODE_LABELS: Record<LogCode, string> = {
     'Ended the Capture Session: a tab in the launched browser could not be watched',
   'launchedBrowser.egress_changed': 'Ended the Capture Session: the Egress changed',
   'launchedBrowser.stop_failed': 'The launched browser did not exit after Birdbrain killed it',
+  'launchedBrowser.extension_failed': "Birdbrain's extension did not load in the launched browser",
   'launchedBrowser.profile_remove_failed': "Couldn't delete the launched browser's profile",
   'launchedBrowser.target_setup_failed': "Couldn't set up a tab in the launched browser",
   'launchedBrowser.version_save_failed': "Couldn't save the launched browser's version",

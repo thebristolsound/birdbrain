@@ -2,8 +2,8 @@
 // with Python's hmac and hashlib.
 import { describe, expect, it } from 'vitest'
 import { SCROLL_STEP_SCRIPT, scrollResetScript } from '@main/services/backgroundRenderer'
+import { BIRDBRAIN_NODES_SCRIPT } from '@main/services/birdbrainUi'
 import {
-  BIRDBRAIN_NODES_SCRIPT,
   CONTENT_TYPE_SCRIPT,
   FINISHED_LOADS_SCRIPT,
   PAGE_TEXT_SCRIPT,

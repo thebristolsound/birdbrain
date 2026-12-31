@@ -8,6 +8,7 @@ import type {
   LaunchedBrowserStatus,
   LaunchedBrowserStep,
   LaunchedBrowserSummary,
+  LaunchedCaptureProgress,
   LaunchedRouteChange,
   PassiveCaptureRule,
   Persona,
@@ -34,6 +35,11 @@ import {
   type LaunchedCaptures,
   type LaunchedCapturesDeps
 } from '@main/services/launchedBrowser/captures'
+import {
+  createLaunchedCompanion,
+  type LaunchedCompanion
+} from '@main/services/launchedBrowser/companion'
+import type { LaunchedPairingHandle } from '@main/services/companionPairing'
 import {
   createSessionProfile,
   personaProfileDir,
@@ -103,6 +109,12 @@ export interface LaunchedBrowserServiceDeps {
       selectorCheck?: Omit<SelectorCheckDeps, 'caseId'>
       passiveSink?: PassiveCaptureSink
     }
+  // Birdbrain's own extension in the browser (#2951). Without it none is loaded.
+  companion?: {
+    // The built extension's folder, or null when this install has none.
+    extensionPath: () => string | null
+    pair: () => LaunchedPairingHandle
+  }
   platform?: NodeJS.Platform
   // Electron's globalShortcut, injected so the service stays testable. `register` answers
   // whether Electron accepted the accelerator; a desktop can still drop it silently (P17).
@@ -172,6 +184,12 @@ export interface LaunchedBrowserService {
   // panel shows, whatever became of the Capture; rejects only when no browser is open or the
   // platform offers no launched browser.
   capture: (targetId: string, request: CaptureRequest) => Promise<LaunchedBrowserStatus>
+  // The same for the extension in the browser, which needs what became of its own click. Refuses,
+  // where `capture` rejects, when no browser is open.
+  captureForCompanion: (
+    targetId: string,
+    request: CaptureRequest
+  ) => Promise<LaunchedCaptureProgress>
   // What the capture shortcut does: capture the one tab that is visible and focused, or ask for
   // the tab picker.
   shortcutPressed: () => Promise<void>
@@ -192,6 +210,7 @@ interface Attempt {
   // Settles when the launch has resolved or failed.
   settled: Promise<void>
   captures: LaunchedCaptures | null
+  companion: LaunchedCompanion | null
   shortcutRegistered: boolean
   // The rule the launch takes passive Captures by, or undefined when passive capture is off.
   passive: PassiveCaptureRule | undefined
@@ -381,13 +400,14 @@ export function createLaunchedBrowserService(
 
   // The summary with each tab's recording flags and the last Capture's progress.
   function summaryOf(attempt: Attempt): LaunchedBrowserSummary {
-    const { summary, captures, shortcutRegistered } = attempt
+    const { summary, captures, companion, shortcutRegistered } = attempt
     const progress = captures?.progress()
     return {
       ...summary,
       tabs: captures ? captures.decorate(summary.tabs) : summary.tabs,
       ...(routeChange ? { routeChange } : {}),
       ...(progress ? { capture: progress } : {}),
+      ...(companion?.missing() ? { extensionMissing: true as const } : {}),
       ...(unavailable ? { captureUnavailable: unavailable } : {}),
       ...(captures && !unavailable && summary.version !== null
         ? {
@@ -413,6 +433,7 @@ export function createLaunchedBrowserService(
       attempt.shortcutRegistered = false
     }
     attempt.captures?.dispose()
+    attempt.companion?.dispose()
   }
 
   function reach(attempt: Attempt, step: LaunchedBrowserStep): void {
@@ -590,12 +611,21 @@ export function createLaunchedBrowserService(
     const refresh = (): void => {
       if (current.state === 'starting' || current.state === 'open') show(attempt, current.state)
     }
+    if (deps.companion) {
+      attempt.companion = createLaunchedCompanion({
+        extensionPath: deps.companion.extensionPath(),
+        pairing: deps.companion.pair(),
+        onChange: refresh,
+        log
+      })
+    }
     if (deps.captures) {
       const { selectorCheck, passiveSink, ...captures } = deps.captures
       const { passive: rule } = attempt
       attempt.captures = createLaunchedCaptures({
         ...captures,
         ...(persona ? { persona } : {}),
+        ...(attempt.companion ? { companion: attempt.companion } : {}),
         activeCaseId: () => session.snapshot().activeCaseId,
         // The check reads no page, and passive capture takes none, once the Capture Session has
         // stopped, while the browser closes.
@@ -630,6 +660,8 @@ export function createLaunchedBrowserService(
         if (current.state === 'starting' || current.state === 'open') show(attempt, current.state)
       }
     }
+
+    if (attempt.companion) hooks.onExtensionWorker = attempt.companion.onWorker
 
     let guard: EgressGuard
     let launched: LaunchedBrowser
@@ -757,6 +789,8 @@ export function createLaunchedBrowserService(
       )
     })
     show(attempt, 'open')
+    // The browser is usable while the extension loads. A Capture waits for it.
+    void attempt.companion?.start(launched.client)
     return current
   }
 
@@ -873,6 +907,7 @@ export function createLaunchedBrowserService(
       closing: null,
       notice: undefined,
       captures: null,
+      companion: null,
       shortcutRegistered: false,
       passive,
       settled: new Promise<void>((resolve) => {
@@ -985,6 +1020,15 @@ export function createLaunchedBrowserService(
     return current
   }
 
+  async function captureForCompanion(
+    targetId: string,
+    request: CaptureRequest
+  ): Promise<LaunchedCaptureProgress> {
+    const captures = current.state === 'open' && !unavailable ? active?.captures : null
+    if (!captures) return { state: 'refused', targetId, message: 'No launched browser is open.' }
+    return captures.capture(targetId, request)
+  }
+
   async function shortcutPressed(): Promise<void> {
     const attempt = active
     if (!attempt?.captures || current.state !== 'open' || unavailable) return
@@ -1018,6 +1062,7 @@ export function createLaunchedBrowserService(
     sessionEnded,
     sessionChanged,
     capture: captureTabOf,
+    captureForCompanion,
     shortcutPressed,
     killForQuit: () => {
       seeding?.controller.abort()

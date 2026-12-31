@@ -2,6 +2,7 @@ import {
   getStatus,
   getCaptureCard,
   setCaptureCardTag,
+  captureLaunchedTab,
   sendMhtmlCapture,
   getActiveSelectors,
   createSelector,
@@ -11,6 +12,7 @@ import {
   type AttachCapturePayload
 } from '@extension/utils/api'
 import { relayFrontTab } from '@extension/relay'
+import { storePairing } from '@extension/utils/pairing'
 import { normalizeResponseHeaders, responseFactsForCapture } from '@extension/utils/headers'
 import type { CachedResponse, CaptureResponseFacts } from '@extension/utils/headers'
 import { removeInjectedBirdbrainUi } from '@extension/captureHygiene'
@@ -25,6 +27,11 @@ import { matchIgnoredUrl } from '@shared/urlPatterns'
 import { isQuoteTextOf, selectionToTagName } from '@shared/selectionKind'
 import { canonicalizeUrl } from '@shared/urlCanonicalize'
 import { extensionVersionOf } from '@shared/extensionVersion'
+import {
+  LAUNCHED_COMPANION_CALLS,
+  type LaunchedCaptureResult,
+  type LaunchedCompanionCalls
+} from '@shared/launchedCompanion'
 import type {
   CaptureCardDetails,
   ActiveSelectorsResult,
@@ -568,6 +575,8 @@ function getResponseFactsForCapture(tabId: number, url: string): CaptureResponse
 }
 
 let connected = false
+// The app launched this browser and takes every Capture in it (#2951).
+let launchedBrowser = false
 let sessionActive = false
 let captureCount = 0
 
@@ -628,10 +637,16 @@ function setMenusEnabled(enabled: boolean): void {
   chrome.contextMenus.update(SELECTOR_CONTEXT_MENU_ID, { enabled }).catch(() => {})
 }
 
+// How many pairings the app has put in this worker itself (`birdbrainLaunched` below).
+let pairingsStored = 0
+
 // `onAnswered` hears the status as soon as it is read, before the selector list is asked for.
 async function checkStatus(onAnswered?: (answer: StatusRead) => void): Promise<void> {
+  const pairing = pairingsStored
   try {
     const status = await getStatus()
+    // Asked under the pairing the app has just replaced, so it says nothing about this one.
+    if (pairing !== pairingsStored) return
     if (!status.paired) {
       const mismatched = protocolDiffers(status)
       onAnswered?.({
@@ -648,6 +663,7 @@ async function checkStatus(onAnswered?: (answer: StatusRead) => void): Promise<v
     const wasSessionActive = sessionActive
     const previousCaseId = activeCaseId
     connected = status.running
+    launchedBrowser = status.launchedBrowser === true
     sessionActive = status.sessionActive
     captureCount = status.captureCount
     availableCases = status.cases || []
@@ -733,6 +749,7 @@ async function checkStatus(onAnswered?: (answer: StatusRead) => void): Promise<v
     // Update context menu enabled state
     setMenusEnabled(connected && !!activeCaseId)
   } catch {
+    if (pairing !== pairingsStored) return
     connected = false
     sessionActive = false
     updateIcon('disconnected')
@@ -806,12 +823,14 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 // --- Context menu for manual capture ---
 
-chrome.runtime.onInstalled.addListener(() => {
+function createMenus(): void {
+  // The app can have answered before the items exist, and nothing would then turn them on.
+  const enabled = connected && !!activeCaseId
   chrome.contextMenus.create({
     id: CONTEXT_MENU_PARENT_ID,
     title: 'Birdbrain',
     contexts: ['page'],
-    enabled: false
+    enabled
   })
   chrome.contextMenus.create({
     id: CONTEXT_MENU_FULL_PAGE_ID,
@@ -829,8 +848,14 @@ chrome.runtime.onInstalled.addListener(() => {
     id: SELECTOR_CONTEXT_MENU_ID,
     title: 'Create Selector from Selection',
     contexts: ['selection'],
-    enabled: false
+    enabled
   })
+}
+
+// A launched browser loads the extension anew each time, and keeps the items of a Persona's last
+// launch, so those go first.
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(createMenus)
 })
 
 // Creates a Selector from `pattern` as given, then re-fetches selectors and
@@ -1026,6 +1051,77 @@ function ignoredDetail(detail: string): string {
   return detail.replace(/^Ignored /, 'ignored ')
 }
 
+// --- In a browser the app launched (#2951) ---
+//
+// The app holds the debugging connection and records each tab, so it takes every Capture there: one
+// taken here as well would put this extension's own scrolling and requests in the app's record. The
+// Capture Server refuses one from here for the same reason. The app calls `clear` before it reads a
+// page, its own Captures included, and `release` once it has read it.
+
+async function targetIdOf(tabId: number): Promise<string> {
+  const targets = await chrome.debugger.getTargets()
+  const target = targets.find((entry) => entry.type === 'page' && entry.tabId === tabId)
+  if (!target) throw new Error('This tab has no debugging target')
+  return target.id
+}
+
+async function captureThroughApp(
+  tabId: number,
+  caseId: string,
+  scrollToLoad: boolean
+): Promise<LaunchedCaptureResult> {
+  const targetId = await targetIdOf(tabId)
+  const stored = await captureLaunchedTab({ caseId, targetId, scrollToLoad })
+  lastCaptureByTab.set(tabId, { url: stored.url, at: Date.now(), manifestIndex: null })
+  return stored
+}
+
+// What ends the bracket of each page the app is reading, by target id.
+const readByApp = new Map<string, () => void>()
+
+const launchedCalls: LaunchedCompanionCalls = {
+  async pair(pairing) {
+    await storePairing(pairing)
+    pairingsStored += 1
+    launchedBrowser = false
+    await checkStatus()
+    if (!launchedBrowser) throw new Error('Birdbrain did not answer this pairing')
+  },
+
+  async clear(targetId) {
+    const targets = await chrome.debugger.getTargets()
+    const tabId = targets.find((target) => target.id === targetId)?.tabId
+    if (tabId === undefined) throw new Error('No tab has this debugging target')
+    let release = (): void => {}
+    const read = new Promise<void>((resolve) => (release = resolve))
+    // Set before the page is cleared, so a release that comes first is not lost.
+    launchedCalls.release(targetId)
+    readByApp.set(targetId, release)
+    await new Promise<void>((cleared, notCleared) => {
+      captureSuppression
+        .withSuppression(tabId, ({ collectFrames }) =>
+          collectFrames(() => {
+            cleared()
+            return read
+          })
+        )
+        // A page the browser lets no extension script holds nothing of this one's, and cannot.
+        .catch((error: unknown) =>
+          chrome.scripting.executeScript({ target: { tabId }, func: () => {} }).then(
+            () => notCleared(error),
+            () => cleared()
+          )
+        )
+    })
+  },
+
+  async release(targetId) {
+    readByApp.get(targetId)?.()
+    readByApp.delete(targetId)
+  }
+}
+Object.assign(globalThis, { [LAUNCHED_COMPANION_CALLS]: launchedCalls })
+
 async function manualCaptureTab(
   tabId: number,
   url: string,
@@ -1047,6 +1143,19 @@ async function manualCaptureTab(
   let outcome: Record<string, unknown> | undefined
   let navigatedAway = false
   try {
+    if (launchedBrowser) {
+      // A stop cannot reach the app, so it is told that the Capture is already saving.
+      uploadingManualCaptures.add(key)
+      const { captureId } = await captureThroughApp(tabId, caseId, scrolling)
+      const stored = await getCaptureCard(caseId, captureId).catch(() => undefined)
+      if (stored) captureCardByTab.set(tabId, stored)
+      sendCaptureOutcomeToast(tabId, {
+        type: 'UPDATE_CAPTURE_TOAST',
+        status: 'success',
+        ...(stored ? { card: stored, scrolling } : { message: 'Captured' })
+      })
+      return
+    }
     // The whole capture runs inside the suppression boundary: injected
     // extension UI (toast, selector highlights) is stripped before any frame or
     // DOM snapshot is taken — otherwise the toast is baked into the screenshots
@@ -1182,6 +1291,7 @@ async function manualCaptureTab(
       else if (apiErr.status === 403)
         message = 'Not captured: the app refused the page. Check your ignore rules.'
       else if (apiErr.status === 404) message = 'Case not found'
+      else if (launchedBrowser) message = `Not captured: ${apiErr.detail}`
       else if (apiErr.status === 409) {
         message = `Not captured: Birdbrain received this page less than ${MANUAL_DEDUPE_WINDOW_MS / 1000} seconds ago. Check the Case, then try again.`
       } else if (apiErr.status === 500) message = 'Not captured: the app could not store the page.'
@@ -1386,6 +1496,35 @@ async function handleSelectionAction(
   }
 }
 
+// A Tag or a Quote on a page the Case has no Capture of, in a launched browser: the app takes the
+// Capture, and the Tag or Quote then attaches to it as to any other.
+async function attachToAppCapture(
+  tabId: number,
+  url: string,
+  caseId: string,
+  attach: (payload: AttachCapturePayload, pageTitle: string) => Promise<SelectionActionResponse>
+): Promise<SelectionActionResponse> {
+  const stored = await captureThroughApp(tabId, caseId, false)
+  const { captureId } = stored
+  if (canonicalizeUrl(stored.url) !== canonicalizeUrl(url)) {
+    return {
+      ok: false,
+      error: 'Nothing attached: the page navigated first. The page it went to was captured.',
+      captureId
+    }
+  }
+  try {
+    const attached = await attach({}, stored.title)
+    return attached.ok ? { ...attached, captured: true } : attached
+  } catch (err) {
+    // The app names a Capture the Case already held, which this action has just had it take.
+    if (err && typeof err === 'object' && 'status' in err) {
+      throw Object.assign(err, { captureId, captured: true })
+    }
+    throw err
+  }
+}
+
 async function attachSelection(
   tabId: number,
   url: string,
@@ -1456,6 +1595,8 @@ async function attachSelection(
     }
     // Here and not before the lookup: attaching to a Capture the Case holds takes no archive.
     if (noOperatorName) return { ok: false, error: NO_OPERATOR_NAME }
+
+    if (launchedBrowser) return await attachToAppCapture(tabId, url, caseId, attach)
 
     // The case holds no capture of this URL, so the extension supplies the
     // bytes (R2) — collected inside the same suppression bracket every

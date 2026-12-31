@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { NO_OPERATOR_NAME } from '@shared/constants'
+import { COMPANION_EXTENSION_ID, NO_OPERATOR_NAME } from '@shared/constants'
 import type {
   BrowserConnection,
   EgressSetting,
@@ -114,6 +114,13 @@ function artifacts(url: string): TabCaptureArtifacts {
   }
 }
 
+const PAIRING = {
+  pairingId: 'pairing-1',
+  secret: 'S3CRET',
+  pairedAt: '2026-12-31T00:00:00.000Z',
+  launched: true as const
+}
+
 interface Options {
   egress?: EgressSetting
   screen?: (caseId: string, url: string, committedUrl?: string) => AdmissionRefusal | null
@@ -128,6 +135,8 @@ interface Options {
   passiveSink?: PassiveCaptureSink
   // The passive rule every launch names, or none.
   passive?: PassiveCaptureRule
+  // Birdbrain's extension: its folder, or null for an install without one. Absent loads none.
+  extensionPath?: string | null
 }
 
 function harness(options: Options = {}) {
@@ -138,6 +147,8 @@ function harness(options: Options = {}) {
   const emitPickTab = vi.fn()
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
   const abandonedLaunched = vi.fn()
+  const endPairing = vi.fn()
+  const { extensionPath } = options
   const capture = vi.fn(
     options.capture ?? (async (input) => artifacts(`https://a.test/${input.tabId}`))
   )
@@ -181,6 +192,14 @@ function harness(options: Options = {}) {
     platform: options.platform ?? 'linux',
     shortcut: { register, unregister },
     emitPickTab,
+    ...(extensionPath === undefined
+      ? {}
+      : {
+          companion: {
+            extensionPath: () => extensionPath,
+            pair: () => ({ pairing: PAIRING, end: endPairing })
+          }
+        }),
     captures: {
       sink: {
         screenLaunched: options.screen ?? (() => null),
@@ -255,6 +274,7 @@ function harness(options: Options = {}) {
     capture,
     log,
     abandonedLaunched,
+    endPairing,
     browser,
     loadFirstTab,
     open,
@@ -634,6 +654,98 @@ describe('the Egress checks with Captures on', () => {
   })
 })
 
+// #2951. Its own behaviour is in companion.test.ts; this is its place in a launch.
+describe("Birdbrain's extension in the launched browser", () => {
+  const WORKER = targetInfo(
+    'worker',
+    'service_worker',
+    `chrome-extension://${COMPANION_EXTENSION_ID}/background.js`
+  )
+
+  // A browser that starts the extension's worker once it is told to load it.
+  function withExtension(options: Options = {}) {
+    const h = harness({
+      extensionPath: '/app/extension',
+      ...options,
+      browser: {
+        respond: ({ method, params }) => {
+          if (method === 'Extensions.loadUnpacked') {
+            h.browser().attach(WORKER)
+            return { result: { id: COMPANION_EXTENSION_ID } }
+          }
+          if (method === 'Runtime.evaluate' && String(params.expression).startsWith('typeof ')) {
+            return { result: { result: { value: 'object' } } }
+          }
+          return undefined
+        }
+      }
+    })
+    const calls = () =>
+      h
+        .browser()
+        .commands.filter(({ method }) => method === 'Runtime.evaluate')
+        .map(({ params }) => /birdbrainLaunched\.(\w+)\(/.exec(String(params.expression))?.[1])
+        .filter(Boolean)
+    return { ...h, calls }
+  }
+
+  it('is loaded once the browser is open, and is asked to clear the page before a Capture', async () => {
+    const h = withExtension()
+    await h.open()
+    await h.loadFirstTab()
+    const status = await h.service.capture('first-tab', { scrollToLoad: false })
+    expect(status.state === 'open' && status.browser.capture).toMatchObject({ state: 'captured' })
+    await settle()
+    expect(h.calls()).toEqual(['pair', 'clear', 'release'])
+    expect(h.capture.mock.calls[0][0].writer.warcinfo).toHaveProperty('browser-extension')
+    expect(status).not.toHaveProperty('browser.extensionMissing')
+    expect(h.endPairing).not.toHaveBeenCalled()
+    h.session.stop()
+    await vi.waitFor(() => expect(h.service.status().state).toBe('none'))
+    expect(h.endPairing).toHaveBeenCalled()
+  })
+
+  it('says when the extension is missing, and captures without it', async () => {
+    const h = harness({ extensionPath: null })
+    await h.open()
+    await h.loadFirstTab()
+    expect(h.service.status()).toMatchObject({ state: 'open', browser: { extensionMissing: true } })
+    const status = await h.service.capture('first-tab', { scrollToLoad: false })
+    expect(status.state === 'open' && status.browser.capture).toMatchObject({ state: 'captured' })
+    expect(h.capture.mock.calls[0][0].writer.warcinfo).not.toHaveProperty('browser-extension')
+  })
+
+  it('ends the pairing of a launch that failed', async () => {
+    const h = harness({
+      extensionPath: '/app/extension',
+      browser: { spawnError: Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }) }
+    })
+    await h.open().catch(() => {})
+    expect(h.service.status().state).toBe('none')
+    expect(h.endPairing).toHaveBeenCalled()
+  })
+
+  it('tells the extension what became of its own click', async () => {
+    const h = withExtension()
+    const capture = () => h.service.captureForCompanion('first-tab', { scrollToLoad: true })
+    const none = {
+      state: 'refused',
+      targetId: 'first-tab',
+      message: 'No launched browser is open.'
+    }
+    expect(await capture()).toEqual(none)
+    await h.open()
+    await h.loadFirstTab()
+    expect(await capture()).toEqual({
+      state: 'captured',
+      targetId: 'first-tab',
+      captureId: 'capture-1',
+      citation: 'NK-12'
+    })
+    expect(h.capture).toHaveBeenCalledWith(expect.objectContaining({ scrollToLoad: true }))
+  })
+})
+
 describe('why a clicked Capture stored nothing', () => {
   const progressOf = (status: LaunchedBrowserStatus) =>
     status.state === 'open' ? status.browser.capture : undefined
@@ -645,7 +757,8 @@ describe('why a clicked Capture stored nothing', () => {
     expect(progressOf(await h.service.capture('first-tab', { scrollToLoad: false }))).toEqual({
       state: 'refused',
       targetId: 'first-tab',
-      message: 'Ignored by your rule a.test'
+      message: 'Ignored by your rule a.test',
+      unshown: 'rule'
     })
     expect(h.capture).not.toHaveBeenCalled()
   })
@@ -666,6 +779,20 @@ describe('why a clicked Capture stored nothing', () => {
         message
       }
     )
+  })
+
+  // The extension shows a refusal on the page, and an error's text can hold a path on this computer.
+  it('marks what a failed save says as not for the page', async () => {
+    const error = new Error("ENOSPC: no space left on device, open '/home/op/captures/x.mhtml'")
+    const h = harness({ admit: async () => ({ ok: false, refusal: { kind: 'failed', error } }) })
+    await h.open()
+    await h.loadFirstTab()
+    expect(progressOf(await h.service.capture('first-tab', { scrollToLoad: false }))).toEqual({
+      state: 'refused',
+      targetId: 'first-tab',
+      message: `Could not be stored: ${error.message}`,
+      unshown: 'error'
+    })
   })
 
   it('reports an artifact that failed, and the tab that has closed', async () => {

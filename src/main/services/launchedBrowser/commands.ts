@@ -14,7 +14,9 @@
 // (`Network.getRequestPostData`) is listed: a launched record holds none (ADR-0051). Port mode
 // adds `SystemInfo.getProcessInfo`, which names the process behind the port; on Linux every launch
 // sends it, to read that process's command line (#2073). The seeding launch (#1833) adds
-// `Storage.setCookies`, which writes cookies and returns none.
+// `Storage.setCookies`, which writes cookies and returns none. The extension in the launched browser
+// (#2951) adds `Extensions.loadUnpacked` and `Extensions.uninstall`. Its other calls are
+// `Runtime.evaluate` on the extension's own service worker.
 
 export interface TargetInfo {
   targetId: string
@@ -200,6 +202,9 @@ export interface CdpCommandMap {
     result: { data: string }
   }
   'Storage.setCookies': { params: { cookies: CookieParam[] }; result: NoResult }
+  // Loads the extension in the folder until the browser exits, with no switch on the command line.
+  'Extensions.loadUnpacked': { params: { path: string }; result: { id: string } }
+  'Extensions.uninstall': { params: { id: string }; result: NoResult }
   // The Companion relay's alone (companionRelay.ts). The launched browser's list leaves it out.
   'Page.getNavigationHistory': {
     params: NoParams
@@ -232,7 +237,9 @@ export const LAUNCHED_BROWSER_COMMANDS = [
   'Page.captureScreenshot',
   'Page.captureSnapshot',
   'Page.printToPDF',
-  'Storage.setCookies'
+  'Storage.setCookies',
+  'Extensions.loadUnpacked',
+  'Extensions.uninstall'
 ] as const satisfies readonly CdpMethod[]
 
 // Parameters the client refuses on a listed command, for a caller that gets past the types.

@@ -15,6 +15,7 @@ import type {
 } from '@main/services/captureLifecycle'
 import { captureEgressOf } from '@main/services/egress'
 import type { Logger } from '@main/services/logger'
+import type { LaunchedCompanion } from '@main/services/launchedBrowser/companion'
 import type { CdpClient, CdpSession } from '@main/services/launchedBrowser/cdpClient'
 import type { TargetInfo } from '@main/services/launchedBrowser/commands'
 import type { BrowserIdentity } from '@main/services/launchedBrowser/identify'
@@ -73,6 +74,9 @@ export interface LaunchedCapturesDeps {
   // The known-answer suite and the unit tests pass their own.
   capture?: (input: TabCaptureInput) => Promise<TabCaptureArtifacts>
   timings?: TabCaptureInput['timings']
+  // Birdbrain's extension in this browser (#2951). Every Capture has it clear its highlights, bar and
+  // messages off the page first, and put the highlights back once the page has been read.
+  companion?: Pick<LaunchedCompanion, 'clearPage' | 'releasePage' | 'loaded'>
   // The live Selector check. Without it no page is read for one.
   selectorCheck?: SelectorCheckDeps
   // Passive capture under the launch's rule. Without it, or under `selector-match` without the
@@ -143,6 +147,11 @@ const REQUEST_BODIES =
   'Request bodies are not recorded (ADR-0051). A request record holds no body, even where its ' +
   'headers declare one; the inventory counts the withheld bodies.'
 
+const EXTENSION =
+  "Birdbrain's own extension was loaded in this browser. Birdbrain looked on the page for the " +
+  "extension's Selector highlights, selection bar and messages right before the first artifact and " +
+  'after the last read of the page, and found none.'
+
 const REFUSAL_MESSAGES: Readonly<Record<LaunchedTabRefusal, string>> = {
   private: 'Private windows are not captured.',
   'not-http': 'http and https pages only',
@@ -168,6 +177,16 @@ function refusalMessage(refusal: AdmissionRefusal): string {
       return `Could not be stored: ${refusal.error instanceof Error ? refusal.error.message : String(refusal.error)}`
     default:
       return ''
+  }
+}
+
+function refusedBy(targetId: string, refusal: AdmissionRefusal): LaunchedCaptureProgress {
+  return {
+    state: 'refused',
+    targetId,
+    message: refusalMessage(refusal),
+    ...(refusal.kind === 'excluded' ? { unshown: 'rule' as const } : {}),
+    ...(refusal.kind === 'failed' ? { unshown: 'error' as const } : {})
   }
 }
 
@@ -330,9 +349,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
     }
     const url = tab.recording.pageUrl() ?? ''
     const screened = sink.screenLaunched(caseId, url, tab.recording.committedUrl())
-    if (screened) {
-      return setProgress({ state: 'refused', targetId, message: refusalMessage(screened) })
-    }
+    if (screened) return setProgress(refusedBy(targetId, screened))
 
     running = true
     const facts: Attached = { identity, connection, egress: launchedEgress }
@@ -340,7 +357,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
     const captureId = randomUUID()
     try {
       setProgress({ state: 'capturing', targetId, title: url })
-      const artifacts = await take(
+      const artifacts = await takeClean(
         sequenceInput(facts, targetId, recorded, captureId, { scrollToLoad })
       )
       const outcome = await sink.admit({
@@ -350,9 +367,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
         ...(artifacts.scrollToLoad ? { scrollToLoad: artifacts.scrollToLoad } : {}),
         ...(artifacts.pdf ? { pdf: artifacts.pdf } : {})
       })
-      if (!outcome.ok) {
-        return setProgress({ state: 'refused', targetId, message: refusalMessage(outcome.refusal) })
-      }
+      if (!outcome.ok) return setProgress(refusedBy(targetId, outcome.refusal))
       // Logged once admission stored the Capture, which is what the log's label says.
       for (const error of artifacts.errors) {
         log.warn('launchedBrowser', 'launchedBrowser.capture_part_failed', undefined, error)
@@ -377,6 +392,21 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
       return setProgress({ state: 'failed', targetId, message })
     } finally {
       free()
+    }
+  }
+
+  // The Capture sequence, with the extension's own drawings off the page for as long as it reads it.
+  async function takeClean(input: TabCaptureInput): Promise<TabCaptureArtifacts> {
+    const { companion } = deps
+    if (!companion) return take(input)
+    try {
+      await companion.clearPage(input.tabId)
+      if (!companion.loaded()) return await take(input)
+      const { writer } = input
+      const warcinfo = { ...writer.warcinfo, 'browser-extension': EXTENSION }
+      return await take({ ...input, checkBirdbrainUi: true, writer: { ...writer, warcinfo } })
+    } finally {
+      companion.releasePage(input.tabId)
     }
   }
 
@@ -460,7 +490,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
       const captureId = randomUUID()
       const recorded = { ...tab, recording: tab.recording }
       const mode = { scrollToLoad: false, passive: true, atCut }
-      const artifacts = await take(sequenceInput(facts, targetId, recorded, captureId, mode))
+      const artifacts = await takeClean(sequenceInput(facts, targetId, recorded, captureId, mode))
       return { artifacts, admission: admissionOf(facts, captureId, artifacts) }
     } finally {
       free()

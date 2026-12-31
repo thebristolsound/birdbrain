@@ -38,6 +38,7 @@ import { createCaptureLifecycle } from '@main/services/captureLifecycle'
 import { matchCaseExclusion } from '@main/services/exclusionPolicy'
 import { createSessionService, type SessionService } from '@main/services/session'
 import { createPairingService, type PairingService } from '@main/services/companionPairing'
+import type { LaunchedBrowserService } from '@main/services/launchedBrowser/service'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { getManifestHead } from '@main/services/manifest'
 import { fetchCertChain } from '@main/services/tlsCertChain'
@@ -52,8 +53,10 @@ import {
   MANIFEST_FILENAME,
   NO_OPERATOR_NAME
 } from '@shared/constants'
-import { PAIRING_ROUTES } from '@shared/companionPairing'
+import { PAIRING_ROUTES, type SessionOpenAnswer } from '@shared/companionPairing'
 import { RELAY_PROOF_HEADER, RELAY_ROUTES } from '@shared/companionRelay'
+import type { LaunchedCaptureRequest } from '@shared/schemas'
+import { LAUNCHED_CAPTURE_ROUTE } from '@shared/launchedCompanion'
 import { openCompanionSession, pairCompanion, type AppSide } from '../../helpers/companionPairing'
 import { openRelay, stepRelay, type AppRelay } from '../../helpers/companionRelay'
 
@@ -67,6 +70,8 @@ vi.mock('@main/services/tlsCertChain', async (importOriginal) => {
 let sessionService: SessionService
 let captureLifecycle: ReturnType<typeof createCaptureLifecycle>
 let pairing: PairingService
+// What the launched browser answers a Capture that its extension asks for (#2951).
+const captureLaunched = vi.fn<LaunchedBrowserService['captureForCompanion']>()
 const TEST_TOKEN = 'test-server-token'
 const COMPANION_ORIGIN = `chrome-extension://${COMPANION_EXTENSION_ID}`
 
@@ -100,7 +105,14 @@ describe('captureServer', () => {
     // getCaptureServerPort(), so a foreign listener can never collide with
     // the suite (#948).
     await startCaptureServer(
-      { selectorLifecycle, captureLifecycle, token: TEST_TOKEN, sessionService, pairing },
+      {
+        selectorLifecycle,
+        captureLifecycle,
+        token: TEST_TOKEN,
+        sessionService,
+        pairing,
+        captureLaunched
+      },
       0
     )
     baseUrl = `http://127.0.0.1:${getCaptureServerPort()}`
@@ -1716,6 +1728,214 @@ describe('captureServer', () => {
       expect(preflight.status).toBe(204)
       expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe(COMPANION_ORIGIN)
       expect(preflight.headers.get('Access-Control-Allow-Headers')).toContain('X-Birdbrain-Token')
+    })
+  })
+
+  // The extension the app puts in a browser it launched (#2951). It takes no Capture itself, and
+  // hears of no Case but the Active Case.
+  describe('the extension in a launched browser', () => {
+    const PAGE_URL = 'https://example.com/page'
+    const overHttp = {
+      openSession: async (body: unknown) => {
+        const res = await fetch(`${baseUrl}${PAIRING_ROUTES.session}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: COMPANION_ORIGIN },
+          body: JSON.stringify(body)
+        })
+        return res.ok ? ((await res.json()) as SessionOpenAnswer) : null
+      }
+    }
+
+    async function launched() {
+      const handle = pairing.openLaunched()
+      const token = await openCompanionSession(overHttp, handle.pairing)
+      if (!token) throw new Error('The server refused the session')
+      const headers = { 'X-Birdbrain-Token': token, Origin: COMPANION_ORIGIN }
+      const send = (method: string, path: string, body?: unknown): Promise<Response> =>
+        fetch(`${baseUrl}${path}`, {
+          method,
+          headers: { ...headers, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+          ...(body ? { body: JSON.stringify(body) } : {})
+        })
+      const attach = (path: string, fields: Record<string, string>): Promise<Response> => {
+        const form = new FormData()
+        for (const [key, value] of Object.entries(fields)) form.append(key, value)
+        form.append('mhtml', new Blob(['<html>theirs</html>']), 'page.mhtml')
+        return fetch(`${baseUrl}${path}`, { method: 'POST', headers, body: form })
+      }
+      return { handle, send, attach }
+    }
+
+    function twoCases() {
+      const active = createCase({ name: 'Operation Nightjar' })
+      const other = createCase({ name: 'Operation Wren' })
+      sessionService.activateCase(active.id)
+      return { active, other }
+    }
+
+    it('may ask for these routes and no other', async () => {
+      const { send } = await launched()
+      const { routes } = createApp({
+        selectorLifecycle: createSelectorLifecycle({ emitRematched: () => {} }),
+        captureLifecycle
+      })
+      const open = new Set<string>()
+      for (const { method, path } of routes) {
+        // Pairing needs no token, so what a token may ask does not apply to it.
+        if (method === 'ALL' || Object.values<string>(PAIRING_ROUTES).includes(path)) continue
+        const res = await send(method, path.replace(/:\w+/g, 'any'))
+        const refused =
+          res.status === 403 &&
+          (await readJson(res)).error === 'Not available in a browser Birdbrain launched'
+        if (!refused) open.add(`${method} ${path}`)
+      }
+      expect([...open].sort()).toEqual([
+        'GET /api/cases',
+        'GET /api/selectors/active',
+        'GET /api/status',
+        'POST /api/captures/card',
+        'POST /api/captures/card/tag',
+        'POST /api/captures/lookup',
+        'POST /api/launched-browser/capture',
+        'POST /api/notes',
+        'POST /api/selectors',
+        'POST /api/session/stop',
+        'POST /api/tags/apply',
+        'POST /api/vpn-warning/check'
+      ])
+    })
+
+    it('reads the Active Case alone, and does not count as the browser the Operator paired', async () => {
+      const { active } = twoCases()
+      const { send, handle } = await launched()
+      const touch = vi.spyOn(sessionService, 'touchExtension')
+      expect(await readJson(await send('GET', '/api/status'))).toMatchObject({
+        paired: true,
+        launchedBrowser: true,
+        activeCase: { id: active.id },
+        cases: [{ id: active.id }]
+      })
+      expect(await readJson(await send('GET', '/api/cases'))).toEqual([
+        expect.objectContaining({ id: active.id })
+      ])
+      expect(touch).not.toHaveBeenCalled()
+      expect(await readJson(await serverGet('/api/cases'))).toHaveLength(2)
+      expect(await readJson(await serverGet('/api/status'))).not.toHaveProperty('launchedBrowser')
+
+      handle.end()
+      expect((await send('GET', '/api/cases')).status).toBe(401)
+    })
+
+    it('writes to the Active Case and to no other', async () => {
+      const { active, other } = twoCases()
+      const { send } = await launched()
+      const create = (caseId: string) =>
+        send('POST', '/api/selectors', { caseId, pattern: 'evil@example.com' })
+      expect((await create(active.id)).status).toBe(200)
+      expect(listSelectors(active.id)).toHaveLength(1)
+
+      const refused = await create(other.id)
+      expect(refused.status).toBe(400)
+      expect((await readJson(refused)).error).toBe(
+        'This is no longer the Active Case in Birdbrain.'
+      )
+      expect(listSelectors(other.id)).toHaveLength(0)
+      expect(
+        (await send('POST', '/api/captures/lookup', { caseId: other.id, url: PAGE_URL })).status
+      ).toBe(400)
+    })
+
+    it('attaches to a Capture the app holds, and never stores the one it sends', async () => {
+      const { active } = twoCases()
+      const { attach } = await launched()
+      const tag = { caseId: active.id, url: PAGE_URL, tagName: 'Evidence' }
+      const note = { caseId: active.id, url: PAGE_URL, noteTitle: 'Quote', noteText: 'words' }
+      expect((await attach('/api/tags/apply', tag)).status).toBe(422)
+      expect((await attach('/api/notes', note)).status).toBe(422)
+      expect(listCaptures(active.id)).toEqual([])
+
+      const { captureId } = await readJson(
+        await postCapture({ source: 'manual', caseId: active.id, url: PAGE_URL })
+      )
+      expect(await readJson(await attach('/api/tags/apply', tag))).toMatchObject({
+        captureId,
+        captured: false
+      })
+      expect(await readJson(await attach('/api/notes', note))).toMatchObject({ captureId })
+      expect(listCaptures(active.id)).toHaveLength(1)
+    })
+
+    describe('asking the app for a Capture', () => {
+      let ask: LaunchedCaptureRequest
+      const at = { targetId: 'TAB' }
+
+      beforeEach(() => {
+        captureLaunched.mockReset()
+        ask = { caseId: twoCases().active.id, targetId: 'TAB', scrollToLoad: true }
+      })
+
+      it('answers with the Capture that was stored', async () => {
+        const { send } = await launched()
+        const { captureId } = await readJson(
+          await postCapture({
+            source: 'manual',
+            caseId: ask.caseId,
+            url: PAGE_URL,
+            title: 'Example'
+          })
+        )
+        captureLaunched.mockResolvedValue({ state: 'captured', ...at, captureId, citation: 'N-1' })
+        const res = await send('POST', LAUNCHED_CAPTURE_ROUTE, ask)
+        expect(res.status).toBe(200)
+        expect(await res.json()).toEqual({ captureId, url: PAGE_URL, title: 'Example' })
+        expect(captureLaunched).toHaveBeenCalledExactlyOnceWith('TAB', { scrollToLoad: true })
+      })
+
+      // The page can read what the extension shows on it, so neither the Operator's rule nor a
+      // failure's own text goes out.
+      it.each([
+        [
+          { state: 'refused', ...at, message: 'Ignored by your rule a.test', unshown: 'rule' },
+          403,
+          'Ignored by one of your rules'
+        ],
+        [{ state: 'refused', ...at, message: 'Not visible.' }, 409, 'Not visible.'],
+        [
+          {
+            state: 'refused',
+            ...at,
+            message: 'Could not be stored: ENOSPC: /home/op/captures',
+            unshown: 'error'
+          },
+          500,
+          'The Capture failed. Birdbrain says why.'
+        ],
+        [
+          { state: 'failed', ...at, message: 'ENOSPC: /home/op/captures' },
+          500,
+          'The Capture failed. Birdbrain says why.'
+        ],
+        [
+          { state: 'captured', ...at, captureId: 'gone', citation: 'N-1' },
+          409,
+          'The Capture was deleted.'
+        ]
+      ] as const)('answers %o with %i', async (outcome, status, error) => {
+        const { send } = await launched()
+        captureLaunched.mockResolvedValue(outcome)
+        const res = await send('POST', LAUNCHED_CAPTURE_ROUTE, ask)
+        expect(res.status).toBe(status)
+        expect(await res.json()).toEqual({ error })
+      })
+
+      it('is refused to every other caller', async () => {
+        const res = await serverPost(LAUNCHED_CAPTURE_ROUTE, {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(ask)
+        })
+        expect(res.status).toBe(403)
+        expect(captureLaunched).not.toHaveBeenCalled()
+      })
     })
   })
 

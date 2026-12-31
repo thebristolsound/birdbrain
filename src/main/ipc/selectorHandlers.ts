@@ -42,6 +42,7 @@ type SelectorChannel =
   | 'selectors:bulkCreate'
   | 'selectors:update'
   | 'selectors:rescan'
+  | 'selectors:latestRescan'
   | 'selectors:delete'
   | 'selectors:listActive'
   | 'selectors:matchCounts'
@@ -85,6 +86,7 @@ export function selectorHandlers({
       return selectorLifecycle.updateSelector(params)
     },
     'selectors:rescan': (_, id) => selectorLifecycle.rescanSelector(id),
+    'selectors:latestRescan': (_, selectorId) => selectorRepo.getLatestSelectorRescan(selectorId),
     'selectors:delete': (_, id) => selectorRepo.deleteSelector(id),
     'selectors:listActive': () => {
       const { activeCaseId } = sessionService.snapshot()

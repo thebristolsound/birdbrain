@@ -39,6 +39,18 @@ export const selectorCaptureMatrixQueryOptions = (caseId: string) =>
     enabled: !!caseId
   })
 
+// The last rescan the Operator started of a selector as it stands (#1136), or null.
+export const selectorLatestRescanQueryOptions = (
+  caseId: string,
+  selectorId: string,
+  pattern: string,
+  isRegex: boolean
+) =>
+  queryOptions({
+    queryKey: queryKeys.selectorLatestRescan(caseId, selectorId, pattern, isRegex),
+    queryFn: () => birdbrain.selectors.latestRescan(selectorId)
+  })
+
 // Plain wrappers alongside the mutation hooks below, deliberately. Their call
 // sites (SignalsOverview, NewCaseWizard) drive their own
 // pending state and refresh explicitly, so routing them through
@@ -132,12 +144,17 @@ export function useSelectorsMutations(caseId: string, { toast }: { toast?: false
     meta: { action: 'create selectors', toast }
   })
 
-  // Operator-invoked backfill (#829). No invalidation here, deliberately: the
-  // resolve only means the pass was scheduled, so refetching now would read
-  // pre-rescan counts. The SELECTOR_REMATCHED event carries the refresh once
-  // rows are actually written, the same shape useRecaptureMutations.enqueue uses.
+  // Operator-invoked backfill (#829). The match counts are not refreshed here,
+  // deliberately: the resolve only means the pass was scheduled, so refetching
+  // now would read pre-rescan counts. The SELECTOR_REMATCHED event carries that
+  // refresh once rows are actually written, the same shape
+  // useRecaptureMutations.enqueue uses. The record of the rescan is written by
+  // now, unfinished, so the one read before it is out of date (#1136).
   const rescan = useMutation({
     mutationFn: (id: string) => birdbrain.selectors.rescan(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.selectorLatestRescans(caseId) })
+    },
     meta: { action: 'rescan selector', toast }
   })
 

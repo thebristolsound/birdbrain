@@ -1955,6 +1955,21 @@ export interface Selector {
   createdAt: string
 }
 
+// A rescan of a Selector that the Operator started (#1136), as the Signals screen shows it.
+// `finished` is null while the pass runs and stays null when it was cut short: by an error, by an
+// edit to the pattern, or by the app closing. Checked and skipped add up to the Captures the pass
+// listed, and `newMatches` leaves out a match that already existed.
+export interface SelectorRescan {
+  startedAt: string
+  finished: (SelectorRescanCounts & { endedAt: string }) | null
+}
+
+export interface SelectorRescanCounts {
+  capturesChecked: number
+  capturesSkipped: number
+  newMatches: number
+}
+
 export interface SelectorMatch {
   selectorId: string
   caseId: string

@@ -67,6 +67,10 @@ export const queryKeys = {
   selectorMatchCounts: (caseId: string) => ['selectors', 'matchCounts', caseId] as const,
   selectorCoverage: (caseId: string) => ['selectors', 'coverage', caseId] as const,
   selectorCaptureMatrix: (caseId: string) => ['selectors', 'captureMatrix', caseId] as const,
+  selectorLatestRescans: (caseId: string) => ['selectors', 'latestRescan', caseId] as const,
+  // Keyed by the pattern too: a record belongs to the pattern its rescan ran with (#1136).
+  selectorLatestRescan: (caseId: string, selectorId: string, pattern: string, isRegex: boolean) =>
+    ['selectors', 'latestRescan', caseId, selectorId, pattern, isRegex] as const,
   selectorMatchingCapturesAll: (caseId: string) =>
     ['selectors', 'matchingCaptures', caseId] as const,
   selectorMatchingCaptures: (caseId: string, selectorIds: string[]) =>

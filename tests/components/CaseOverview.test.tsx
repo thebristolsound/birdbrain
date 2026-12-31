@@ -617,6 +617,21 @@ describe('the to-do list (#41)', () => {
     expect(field.value).toBe(REGISTRAR)
   })
 
+  it('takes no typing while an add is being saved, which would be cleared with it', async () => {
+    const { todos, field } = await renderTodos()
+    const releaseList = holdNext(todos.list)
+    fireEvent.change(field, { target: { value: REGISTRAR } })
+    submit(field)
+    await waitFor(() => expect(todos.list).toHaveBeenCalledTimes(2))
+    await settle()
+    expect(field.value).toBe(REGISTRAR)
+    expect(field.readOnly).toBe(true)
+
+    releaseList()
+    await waitFor(() => expect(field.value).toBe(''))
+    await waitFor(() => expect(field.readOnly).toBe(false))
+  })
+
   it('does not carry typed text to another Case', async () => {
     const { openCase } = await renderTodos()
     const current = () =>
@@ -699,6 +714,8 @@ describe('the to-do list (#41)', () => {
     await settle()
     expect(input.isConnected).toBe(true)
     expect(input.value).toBe(MOORING)
+    // Typing now would be lost when the field closes.
+    expect(input.readOnly).toBe(true)
 
     releaseList()
     await waitFor(() => expect(button(`Edit ${MOORING}`)).toBeTruthy())

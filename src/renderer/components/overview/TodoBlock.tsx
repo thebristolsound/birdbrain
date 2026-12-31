@@ -36,6 +36,8 @@ export function TodoBlock({ caseId, todos }: TodoBlockProps) {
           ref={addRef}
           value={text}
           onChange={(e) => setText(e.target.value)}
+          // The field is cleared once the item is saved, and would take later typing with it.
+          readOnly={create.isPending}
           placeholder="Add a to-do item…"
           aria-label="Add a to-do item"
           className="w-full rounded-md border border-input bg-canvas px-2.5 py-[7px] font-body text-xs text-text-primary outline-none placeholder:text-text-faint focus:border-accent"
@@ -159,6 +161,8 @@ function TodoRow({ item, added, onDeleted }: TodoRowProps) {
             ref={inputRef}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
+            // The field closes once the text is saved, and would take later typing with it.
+            readOnly={edit.isPending}
             onBlur={() => void save()}
             onKeyDown={(e) => {
               if (e.key === 'Escape' && !edit.isPending) endEdit()

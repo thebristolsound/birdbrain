@@ -145,6 +145,8 @@ export function useServerStatus() {
       // three keys above had already moved.
       queryClient.invalidateQueries({ queryKey: queryKeys.selectorCaptureMatrix(caseId) })
       queryClient.invalidateQueries({ queryKey: queryKeys.captureMatchingSelectorsForCase(caseId) })
+      // The record of a rescan is complete once its pass ends (#1136).
+      queryClient.invalidateQueries({ queryKey: queryKeys.selectorLatestRescans(caseId) })
       // The dashboard's feed counts each Capture's matches (#675).
       queryClient.invalidateQueries({ queryKey: queryKeys.recentActivityAll })
     })

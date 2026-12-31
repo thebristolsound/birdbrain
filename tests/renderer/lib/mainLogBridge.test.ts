@@ -89,6 +89,13 @@ describe('mainLogBridge', () => {
     expect(toastFns.error).not.toHaveBeenCalled()
   })
 
+  it('does not toast a file not checked for a tool report, which the commit already says', async () => {
+    const { subscribeToMainLog } = await import('@renderer/lib/mainLogBridge')
+    subscribeToMainLog()
+    listener?.({ ...entry('warn'), source: 'exhibits', code: 'exhibits.report_unchecked' })
+    expect(toastFns.warning).not.toHaveBeenCalled()
+  })
+
   it('does not toast an exhibit id the startup backfill could not confirm', async () => {
     const { subscribeToMainLog } = await import('@renderer/lib/mainLogBridge')
     subscribeToMainLog()

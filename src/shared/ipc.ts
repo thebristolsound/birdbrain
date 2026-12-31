@@ -28,6 +28,7 @@ import type {
   StagingDiscardResult,
   StagingFile,
   StagingToolReportResult,
+  ToolReportRecording,
   DiagnosticsSnapshot,
   UndrawnCapture,
   UnreconciledDeletionReport,
@@ -62,6 +63,7 @@ import type {
   RecentActivityEvent,
   Selector,
   SelectorOrigin,
+  SelectorRescan,
   SessionRecord,
   Tag,
   UnreviewedCaptures,
@@ -253,6 +255,7 @@ export const IPC_CHANNELS = {
   SELECTORS_CREATE: 'selectors:create',
   SELECTORS_UPDATE: 'selectors:update',
   SELECTORS_RESCAN: 'selectors:rescan',
+  SELECTORS_LATEST_RESCAN: 'selectors:latestRescan',
   SELECTORS_DELETE: 'selectors:delete',
   SELECTORS_LIST_ACTIVE: 'selectors:listActive',
   SELECTORS_MATCH_COUNTS: 'selectors:matchCounts',
@@ -332,6 +335,8 @@ export const IPC_CHANNELS = {
   EXHIBITS_READ_EXIF: 'exhibits:readExif',
   // Read-only: a committed attachment read as a tool report (#2299).
   EXHIBITS_READ_TOOL_REPORT: 'exhibits:readToolReport',
+  // Reads it again in main, and stores and signs the list. The file's own bytes decide.
+  EXHIBITS_RECORD_TOOL_REPORT: 'exhibits:recordToolReport',
 
   // Manifest
   MANIFEST_SNAPSHOT: 'manifest:snapshot',
@@ -1629,6 +1634,9 @@ export interface IpcInvokeContract {
   // id; null means the selector id was unknown, so no pass was scheduled and no
   // event will ever arrive.
   'selectors:rescan': { args: [id: string]; result: string | null }
+  // The last rescan the Operator started that ran with the Selector's present pattern (#1136), or
+  // null when there is none.
+  'selectors:latestRescan': { args: [selectorId: string]; result: SelectorRescan | null }
   'selectors:delete': { args: [id: string]; result: boolean }
   'selectors:listActive': { args: []; result: ActiveCaseSelectors[] }
   'selectors:matchCounts': { args: [caseId: string]; result: Record<string, number> }
@@ -1825,6 +1833,10 @@ export interface IpcInvokeContract {
   'exhibits:readToolReport': {
     args: [caseId: string, exhibitId: string]
     result: ExhibitToolReportResult
+  }
+  'exhibits:recordToolReport': {
+    args: [caseId: string, exhibitId: string]
+    result: ToolReportRecording
   }
 
   'manifest:snapshot': { args: [caseId: string]; result: CaseManifestSnapshot }

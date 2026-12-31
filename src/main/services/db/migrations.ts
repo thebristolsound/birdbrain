@@ -2130,4 +2130,36 @@ export function runMigrations(db: Database.Database): void {
       db.pragma('user_version = 52')
     })()
   }
+
+  if (version < 53) {
+    db.transaction(() => {
+      // One row per rescan of a Selector that the Operator started (#1136), so that one which found
+      // nothing leaves a record. Written when the pass starts, with the pattern it runs with; the
+      // end time and the counts are set together when it ends, and stay NULL on a pass that was cut
+      // short. The table stays on this computer: no Case Archive, package or report reads it.
+      //
+      // IF NOT EXISTS, because a restored copy marked one version back runs this block again.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS selector_rescans (
+          id TEXT PRIMARY KEY,
+          selector_id TEXT NOT NULL REFERENCES selectors(id) ON DELETE CASCADE,
+          pattern TEXT NOT NULL,
+          is_regex INTEGER NOT NULL,
+          started_at TEXT NOT NULL,
+          ended_at TEXT,
+          captures_checked INTEGER,
+          captures_skipped INTEGER,
+          new_matches INTEGER,
+          CHECK (
+            (ended_at IS NULL) = (captures_checked IS NULL)
+            AND (ended_at IS NULL) = (captures_skipped IS NULL)
+            AND (ended_at IS NULL) = (new_matches IS NULL)
+          )
+        );
+        CREATE INDEX IF NOT EXISTS idx_selector_rescans_selector
+          ON selector_rescans(selector_id);
+      `)
+      db.pragma('user_version = 53')
+    })()
+  }
 }

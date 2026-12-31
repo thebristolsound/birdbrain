@@ -143,7 +143,7 @@ One unit of acquired evidence in a Case, anchored in the Manifest: a Capture, an
 _Avoid_: artifact, evidence file, item, attachment (as the general term).
 
 **Derived File**:
-A file Birdbrain computes from an Exhibit (its extracted text, thumbnail, EXIF data, document metadata), anchored to that Exhibit through a Derivation. Never evidence on its own.
+A file Birdbrain computes from an Exhibit (its extracted text, thumbnail, EXIF data, document metadata, the records of a tool report), anchored to that Exhibit through a Derivation. Never evidence on its own.
 _Avoid_: sidecar (as the general term), derivative, output.
 
 **Derivation**:
@@ -245,7 +245,7 @@ A user-defined text or regular-expression pattern that the Operator wants to fin
 _Avoid_: pattern, rule, keyword, signal.
 
 **Selector Lifecycle**:
-Operations that create, update, or delete a Selector and asynchronously reconcile its **persisted matches** against the Case's existing Captures. Owns chunking, capping, and FTS fallback uniformly across all entry points (IPC, Capture Server). On `update`, clears stale `selector_matches` rows and re-runs matching when the pattern or `isRegex` flag changes. On `rescan`, re-matches an unchanged Selector against every Capture in the Case; it adds matches and never clears. Every pass, the one at ingest included, checks any stored text that is not empty. It checks empty stored text only when the Capture is recorded as having had text to read and has no text hash, so a pattern such as `^$` matches a page whose text is empty. The other Captures with empty stored text are skipped: one with no text, one whose text is unknown because it predates migration 52 or came from another member without a signed text hash, and one whose text file is lost. Emits `selectors:rematched` when async work completes so UI consumers can refetch case-wide counts.
+Operations that create, update, or delete a Selector and asynchronously reconcile its **persisted matches** against the Case's existing Captures. Owns chunking, capping, and FTS fallback uniformly across all entry points (IPC, Capture Server). On `update`, clears stale `selector_matches` rows and re-runs matching when the pattern or `isRegex` flag changes. On `rescan`, re-matches an unchanged Selector against every Capture in the Case; it adds matches and never clears. Each `rescan`, and no other pass, writes a row in `selector_rescans`: the pattern it ran with when it starts, and its end time, Captures checked and skipped, and matches inserted when it ends. A row with no end time is a pass that is still running or was cut short. The table is local and never travels in a Case Archive. Every pass, the one at ingest included, checks any stored text that is not empty. It checks empty stored text only when the Capture is recorded as having had text to read and has no text hash, so a pattern such as `^$` matches a page whose text is empty. The other Captures with empty stored text are skipped: one with no text, one whose text is unknown because it predates migration 52 or came from another member without a signed text hash, and one whose text file is lost. Emits `selectors:rematched` when async work completes so UI consumers can refetch case-wide counts.
 _Avoid_: selector service, selector manager.
 
 **Persisted Match**:

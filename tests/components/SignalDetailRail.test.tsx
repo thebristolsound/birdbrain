@@ -3,10 +3,11 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ComponentProps, ReactNode } from 'react'
-import type { Capture, SelectorOrigin } from '@shared/types'
+import type { Capture, SelectorOrigin, SelectorRescan } from '@shared/types'
 import type { SelectorRematchedEvent } from '@shared/ipc'
 import { SignalDetailRail } from '@renderer/components/signals/SignalDetailRail'
 import type { Signal } from '@renderer/components/signals/signalsModel'
+import { formatCaptureTimestampFull } from '@renderer/lib/formatRelativeTime'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { exportIconSelector } from './exportIcon'
@@ -100,6 +101,7 @@ function renderRail(signal: Signal | null, overrides: Partial<Capture[]> = []) {
 // need to push that event themselves rather than wait on the mutation.
 let rematched: Array<(event: SelectorRematchedEvent) => void>
 let rescan: ReturnType<typeof vi.fn>
+let latestRescan: ReturnType<typeof vi.fn<(id: string) => Promise<SelectorRescan | null>>>
 
 function emitRematched(event: SelectorRematchedEvent): void {
   for (const handler of rematched) handler(event)
@@ -111,11 +113,13 @@ beforeEach(() => {
   useAppStore.getState().clearTagFilters()
   rematched = []
   rescan = vi.fn(async () => 'pass-1')
+  latestRescan = vi.fn(async () => null)
   fakeBridge({
     captures: { list: vi.fn(async () => captures), getContent: vi.fn(async () => null) },
     selectors: {
       matchingCaptures: vi.fn(async () => []),
-      rescan
+      rescan,
+      latestRescan
     },
     tags: { update: vi.fn(async () => tagSignal) },
     onSelectorRematched: (callback: (event: SelectorRematchedEvent) => void) => {
@@ -534,6 +538,127 @@ describe('SignalDetailRail rescan (#829)', () => {
     emit('pass-1', 'done')
 
     expect(label()).toBe('Rescan all captures')
+  })
+})
+
+describe('SignalDetailRail record of the last rescan (#1136)', () => {
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+  const line = () => screen.queryByTestId('signal-last-rescan')?.textContent
+  const shows = (text: string) => waitFor(() => expect(line()).toBe(text))
+  const lineTitle = () => screen.getByTestId('signal-last-rescan').title
+
+  const finished = (
+    counts: [checked: number, skipped: number, found: number],
+    endedAt = minutesAgo(5)
+  ): SelectorRescan => ({
+    startedAt: minutesAgo(9),
+    finished: {
+      endedAt,
+      capturesChecked: counts[0],
+      capturesSkipped: counts[1],
+      newMatches: counts[2]
+    }
+  })
+  const unfinished: SelectorRescan = { startedAt: minutesAgo(9), finished: null }
+
+  it.each<[counts: [number, number, number], text: string]>([
+    [[12, 0, 0], 'Last rescan 5 minutes ago: 12 captures checked, none new.'],
+    [[12, 3, 2], 'Last rescan 5 minutes ago: 12 captures checked, 3 skipped, 2 new matches.'],
+    [[1, 0, 1], 'Last rescan 5 minutes ago: 1 capture checked, 1 new match.'],
+    [[0, 0, 0], 'Last rescan 5 minutes ago: 0 captures checked, none new.']
+  ])('says what a finished rescan checked and found: %j', async (counts, text) => {
+    const endedAt = minutesAgo(5)
+    latestRescan.mockResolvedValue(finished(counts, endedAt))
+    renderRail(selectorSignal)
+    await shows(text)
+    expect(lineTitle()).toBe(formatCaptureTimestampFull(endedAt))
+    expect(latestRescan).toHaveBeenCalledWith('s1')
+  })
+
+  it('says when an unfinished rescan started, and that it did not finish', async () => {
+    latestRescan.mockResolvedValue(unfinished)
+    renderRail(selectorSignal)
+    await shows('Last rescan started 9 minutes ago, not finished.')
+    expect(lineTitle()).toBe(formatCaptureTimestampFull(unfinished.startedAt))
+  })
+
+  it('shows no line for a selector never rescanned', async () => {
+    renderRail(selectorSignal)
+    await waitFor(() => expect(latestRescan).toHaveBeenCalledOnce())
+    await act(async () => {})
+    expect(line()).toBeUndefined()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('shows no line for a tag, and asks for none', async () => {
+    renderRail(tagSignal)
+    await act(async () => {})
+    expect(line()).toBeUndefined()
+    expect(latestRescan).not.toHaveBeenCalled()
+  })
+
+  it('says that the read failed, and reads again on Retry', async () => {
+    latestRescan.mockRejectedValueOnce(new Error('database is locked'))
+    renderRail(selectorSignal)
+    await waitFor(() =>
+      expect(screen.getByTestId('read-failed').textContent).toContain(
+        'Failed to load the last rescan: database is locked'
+      )
+    )
+
+    latestRescan.mockResolvedValue(finished([12, 0, 0]))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await shows('Last rescan 5 minutes ago: 12 captures checked, none new.')
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  // The record read before the rescan is not the last one any more.
+  it('does not keep the earlier record when the read after a rescan fails', async () => {
+    latestRescan.mockResolvedValueOnce(finished([12, 0, 0]))
+    renderRail(selectorSignal)
+    await shows('Last rescan 5 minutes ago: 12 captures checked, none new.')
+
+    latestRescan.mockRejectedValue(new Error('database is locked'))
+    fireEvent.click(screen.getByTestId('signal-rescan'))
+
+    await waitFor(() => expect(screen.getByTestId('read-failed')).toBeTruthy())
+    expect(line()).toBeUndefined()
+  })
+
+  it('reads the record again once the rescan has started', async () => {
+    latestRescan.mockResolvedValueOnce(finished([12, 0, 0]))
+    const { rerenderWith } = renderRail(selectorSignal)
+    await shows('Last rescan 5 minutes ago: 12 captures checked, none new.')
+
+    latestRescan.mockResolvedValue(unfinished)
+    fireEvent.click(screen.getByTestId('signal-rescan'))
+    await shows('Last rescan started 9 minutes ago, not finished.')
+
+    // The Operator leaves during the pass, and comes back to the same record.
+    rerenderWith(tagSignal)
+    expect(line()).toBeUndefined()
+    rerenderWith(selectorSignal)
+    await shows('Last rescan started 9 minutes ago, not finished.')
+  })
+
+  it('does not carry one selector’s record to another, or to an edited pattern or mode', async () => {
+    latestRescan.mockImplementation(async (id) => (id === 's1' ? finished([12, 0, 0]) : null))
+    const { rerenderWith } = renderRail(selectorSignal)
+    await shows('Last rescan 5 minutes ago: 12 captures checked, none new.')
+
+    rerenderWith({ ...selectorSignal, id: 's2' })
+    expect(line()).toBeUndefined()
+
+    latestRescan.mockResolvedValue(null)
+    rerenderWith({ ...selectorSignal, sub: 'acme ltd' })
+    expect(line()).toBeUndefined()
+    await waitFor(() => expect(latestRescan).toHaveBeenCalledTimes(3))
+    expect(line()).toBeUndefined()
+
+    rerenderWith({ ...selectorSignal, isRegex: true })
+    expect(line()).toBeUndefined()
+    await waitFor(() => expect(latestRescan).toHaveBeenCalledTimes(4))
+    expect(line()).toBeUndefined()
   })
 })
 

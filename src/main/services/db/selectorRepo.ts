@@ -3,7 +3,9 @@ import type {
   Selector,
   ActiveCaseSelectors,
   MatchOrigin,
-  SelectorMatchExportRow
+  SelectorMatchExportRow,
+  SelectorRescan,
+  SelectorRescanCounts
 } from '@shared/types'
 import { isMatchOrigin, isSelectorOrigin } from '@shared/types'
 import type { CreateSelectorParams, UpdateSelectorParams } from '@shared/ipc'
@@ -192,28 +194,101 @@ export function matchSelectorsForCapture(
  * @internal - Used by selectorLifecycle.scheduleRetroactiveMatch and by
  * database tests that need to seed selector_matches rows. Renderer code
  * must go through the lifecycle, not this function.
+ *
+ * Returns how many rows it inserted; a match that already existed is not one.
  */
 export function matchSelectorAgainstCaptures(
   selectorId: string,
   captureTexts: Array<{ captureId: string; text: string }>,
   origin: MatchOrigin
-): void {
+): number {
   const sel = getSelector(selectorId)
-  if (!sel) return
+  if (!sel) return 0
 
   const d = getDb()
   const insertStmt = d.prepare(INSERT_MATCH)
   const matchedAt = new Date().toISOString()
 
+  let inserted = 0
   const run = d.transaction(() => {
     for (const { captureId, text } of captureTexts) {
       if (selectorMatchesText(sel, text)) {
-        insertStmt.run(selectorId, captureId, matchedAt, origin)
+        inserted += insertStmt.run(selectorId, captureId, matchedAt, origin).changes
       }
     }
   })
 
   run()
+  return inserted
+}
+
+// --- Selector Rescans ---
+
+/** @internal - Used only by the Selector Lifecycle, before a rescan's first chunk (#1136). */
+export function startSelectorRescan(passId: string, selector: Selector): void {
+  getDb()
+    .prepare(
+      `INSERT INTO selector_rescans (id, selector_id, pattern, is_regex, started_at)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .run(passId, selector.id, selector.pattern, selector.isRegex ? 1 : 0, new Date().toISOString())
+}
+
+/** @internal - Used only by the Selector Lifecycle, after a rescan's last chunk (#1136). */
+export function finishSelectorRescan(passId: string, counts: SelectorRescanCounts): void {
+  getDb()
+    .prepare(
+      `UPDATE selector_rescans
+       SET ended_at = ?, captures_checked = ?, captures_skipped = ?, new_matches = ?
+       WHERE id = ?`
+    )
+    .run(
+      new Date().toISOString(),
+      counts.capturesChecked,
+      counts.capturesSkipped,
+      counts.newMatches,
+      passId
+    )
+}
+
+/**
+ * The last rescan started of those that ran with the Selector's present pattern and mode: one
+ * from before an edit says nothing about the pattern on screen. By rowid, not by start time,
+ * because the clock can be set back.
+ */
+export function getLatestSelectorRescan(selectorId: string): SelectorRescan | null {
+  const row = getDb()
+    .prepare(
+      `SELECT r.started_at, r.ended_at, r.captures_checked, r.captures_skipped, r.new_matches
+       FROM selector_rescans r
+       JOIN selectors s ON s.id = r.selector_id
+       WHERE r.selector_id = ? AND r.pattern = s.pattern AND r.is_regex = s.is_regex
+       ORDER BY r.rowid DESC
+       LIMIT 1`
+    )
+    .get(selectorId) as
+    | {
+        started_at: string
+        ended_at: string | null
+        captures_checked: number
+        captures_skipped: number
+        new_matches: number
+      }
+    | undefined
+  if (!row) return null
+  return {
+    startedAt: row.started_at,
+    // The table's CHECK sets the counts with the end time, or none of them.
+    finished:
+      row.ended_at === null
+        ? null
+        : {
+            endedAt: row.ended_at,
+            capturesChecked: row.captures_checked,
+            capturesSkipped: row.captures_skipped,
+            newMatches: row.new_matches
+          }
+  }
 }
 
 /** `exceptCaptureIds`: Captures whose matches are left out of the counts. */

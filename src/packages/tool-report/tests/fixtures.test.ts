@@ -4,6 +4,7 @@ import type { Adapter } from '../index'
 import {
   MAIGRET,
   MAIGRET_RECORDS,
+  SIMILAR_RECORDS,
   SHERLOCK,
   SHERLOCK_RECORDS,
   fixture,
@@ -19,6 +20,10 @@ describe('the fixture files', () => {
     [
       'maigret-0.6.7-ndjson.json',
       '08ab025ea4ab40308f512d7717c2fdb7ab67ee34d7ec0aa8ab633ab3aec3f1a7'
+    ],
+    [
+      'maigret-0.6.7-similar-ndjson.json',
+      '82a1f8844d347e22f8032b25761814c80ed757fd06c8f0995142d84159b55d00'
     ],
     [
       'maigret-0.6.7-simple.json',
@@ -41,6 +46,15 @@ describe('the known-answer reads', () => {
       ok: true,
       adapter: MAIGRET,
       records: MAIGRET_RECORDS
+    })
+  })
+
+  // Maigret's own dossier of this run counts one account: it leaves the second line out.
+  it('marks the line of a search for similar names', () => {
+    expect(readToolReport(fixture('maigret-0.6.7-similar-ndjson.json'))).toEqual({
+      ok: true,
+      adapter: MAIGRET,
+      records: SIMILAR_RECORDS
     })
   })
 
@@ -85,11 +99,13 @@ describe('recognition', () => {
 describe('ambiguity', () => {
   const first: Adapter = {
     description: { id: 'probe-one', version: 1, tool: 'Probe', identifierKind: 'handle' },
-    read: () => [{ site: 'One', address: null, identifier: null, line: 1 }]
+    read: () => [{ site: 'One', address: null, identifier: null, similar: null, line: 1 }]
   }
   const second: Adapter = {
     description: { id: 'probe-two', version: 3, tool: 'Probe', identifierKind: 'mail-address' },
-    read: () => [{ site: 'Two', address: 'https://two.example/', identifier: 'two', line: 1 }]
+    read: () => [
+      { site: 'Two', address: 'https://two.example/', identifier: 'two', similar: null, line: 1 }
+    ]
   }
   const bytes = utf8('one file')
 
@@ -97,12 +113,14 @@ describe('ambiguity', () => {
     expect(readToolReport(bytes, [first])).toEqual({
       ok: true,
       adapter: { id: 'probe-one', version: 1, tool: 'Probe', identifierKind: 'handle' },
-      records: [{ site: 'One', address: null, identifier: null, line: 1 }]
+      records: [{ site: 'One', address: null, identifier: null, similar: null, line: 1 }]
     })
     expect(readToolReport(bytes, [second])).toEqual({
       ok: true,
       adapter: { id: 'probe-two', version: 3, tool: 'Probe', identifierKind: 'mail-address' },
-      records: [{ site: 'Two', address: 'https://two.example/', identifier: 'two', line: 1 }]
+      records: [
+        { site: 'Two', address: 'https://two.example/', identifier: 'two', similar: null, line: 1 }
+      ]
     })
   })
 

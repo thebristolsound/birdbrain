@@ -30,9 +30,8 @@ export function TodoBlock({ caseId, todos }: TodoBlockProps) {
       setAddedId(id)
     } catch {
       // Preserve the text on failure so the user can retry
-    } finally {
-      setSaving(false)
     }
+    setSaving(false)
   }
 
   return (
@@ -126,9 +125,8 @@ function TodoRow({ item, added, onDeleted }: TodoRowProps) {
       endEdit()
     } catch {
       // The notice of the failed mutation says so
-    } finally {
-      setSaving(false)
     }
+    setSaving(false)
   }
 
   async function handleDelete() {

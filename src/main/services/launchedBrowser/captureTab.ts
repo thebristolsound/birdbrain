@@ -15,6 +15,7 @@ import {
   NETWORK_IDLE_MS,
   scrollToLoadWith
 } from '@main/services/backgroundRenderer'
+import { BIRDBRAIN_NODES_SCRIPT, BirdbrainUiOnPage } from '@main/services/birdbrainUi'
 import type { CdpSession } from '@main/services/launchedBrowser/cdpClient'
 import type { CdpMethod, CdpParams } from '@main/services/launchedBrowser/commands'
 import type { CutRecording, TabRecording } from '@main/services/launchedBrowser/tabRecording'
@@ -102,6 +103,10 @@ export interface TabCaptureInput {
   // A passive Capture (#600): no PDF, recorded absent as `not-taken-passive`, and `PageNotRecorded`
   // at the cut for a page the recording does not cover. The caller passes no Scroll-to-load.
   passive?: boolean
+  // The browser can hold Birdbrain's extension (#2951), whose highlights, bar and messages the caller
+  // has had taken off the page. The page is read for them right before the cut and after the last
+  // read of it, and any found ends the Capture with `BirdbrainUiOnPage`.
+  checkBirdbrainUi?: boolean
   // Asked with the page's address, before any artifact is taken: a throw ends the Capture with that
   // error. It is asked again from the end of the wait for quiet to the cut, so it changes nothing.
   // Passive capture's scheduler passes one; a clicked Capture none.
@@ -246,6 +251,7 @@ async function recordOf(
  * the front. Throws `TabNotInFront`, before anything is taken, for a tab that stays hidden, or that a
  * passive Capture finds hidden, and for one hidden by the cut when its screenshot is not answered in
  * time; what `atCut` throws, and `PageNotRecorded` for a passive Capture, by the cut;
+ * `BirdbrainUiOnPage` when it was asked to check for Birdbrain's own interface and found some;
  * `CaptureAbandoned` when a new document committed before every artifact was taken, or when the
  * page's address changed between the cut and the last read of the page; any other throw means an
  * artifact the Capture cannot do without (the screenshot, MHTML, the text) failed, or may be wrong.
@@ -324,6 +330,13 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
     input.atCut?.(recording.pageUrl())
     if (input.passive && !recording.fromFirstRequest()) throw new PageNotRecorded()
   }
+  // An answer that is no number is not a clean page.
+  const expectNoBirdbrainUi = async (check = unchanged): Promise<void> => {
+    if (!input.checkBirdbrainUi) return
+    const nodes = await evaluate(BIRDBRAIN_NODES_SCRIPT, check)
+    check()
+    if (nodes !== 0) throw new BirdbrainUiOnPage()
+  }
   const isBehind = async (check = unchanged, ms = timings.artifactMs): Promise<boolean> => {
     try {
       return (await evaluate('document.visibilityState', check, ms)) === 'hidden'
@@ -387,6 +400,7 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
   takeable()
   // Again, because the Operator can open a tab in front while the page scrolls or goes quiet.
   const behind = await isBehind(takeable)
+  await expectNoBirdbrainUi(takeable)
 
   // The cut: nothing is sent between it and the first artifact command.
   const cut = recording.cut()
@@ -417,6 +431,7 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
   const text = typeof read?.text === 'string' ? read.text : undefined
   const title = typeof read?.title === 'string' ? read.title : ''
   unchanged()
+  await expectNoBirdbrainUi()
   // A passive Capture reads nothing more from the page. Its record can take seconds to collect, and a
   // view that changes meanwhile does not queue the page again.
   if (input.passive) heldTo = undefined

@@ -12,6 +12,7 @@ import {
   NETWORK_IDLE_MS,
   scrollToLoadWith
 } from '@main/services/backgroundRenderer'
+import { BIRDBRAIN_NODES_SCRIPT, BirdbrainUiOnPage } from '@main/services/birdbrainUi'
 import { readTab } from '@main/services/companionRelay'
 import { CaptureAbandoned } from '@main/services/launchedBrowser/captureTab'
 import { codedError, type CdpClient } from '@main/services/launchedBrowser/cdpClient'
@@ -62,22 +63,6 @@ export const FINISHED_LOADS_SCRIPT = `(() => {
     }).observe({ type: 'resource' })
   }
   return globalThis.birdbrainLoads
-})()`
-
-// What `removeInjectedBirdbrainUi` (extension/src/captureHygiene.ts) takes out, by the same
-// selectors (D6): nodes, and the Selector highlight, which is an entry in the page's registry of
-// highlights and no node. The unmarked one is a toast of an extension version from before the marker.
-export const BIRDBRAIN_NODES_SCRIPT = `(() => {
-  const marked = document.querySelectorAll(
-    'div[data-birdbrain-ui="capture-toast"], div[data-birdbrain-ui="selection-bar"], ' +
-      'mark.birdbrain-selector-highlight, style[data-birdbrain-highlight="true"], ' +
-      'div[id^="birdbrain-styles-"]'
-  )
-  const unmarked = Array.from(document.querySelectorAll('div#birdbrain-capture-toast')).filter(
-    (node) => node.shadowRoot && node.shadowRoot.querySelector('.toast')
-  )
-  const highlights = CSS.highlights.has('birdbrain-selector-highlight') ? 1 : 0
-  return marked.length + unmarked.length + highlights
 })()`
 
 export interface CompanionCaptureInput {
@@ -177,12 +162,7 @@ export async function captureThroughCompanion(
   // The address and title, once the page is shown to hold nothing of Birdbrain's (D6).
   const readCleanPage = async (): Promise<{ url: string; title: string }> => {
     const nodes = await evaluateTo('number', 'count of Birdbrain nodes', BIRDBRAIN_NODES_SCRIPT)
-    if (nodes !== 0) {
-      throw codedError(
-        "Birdbrain's own interface was still on the page, so the Capture was abandoned.",
-        'BIRDBRAIN_UI_ON_PAGE'
-      )
-    }
+    if (nodes !== 0) throw new BirdbrainUiOnPage()
     return onSamePage(() => readTab(client))
   }
 

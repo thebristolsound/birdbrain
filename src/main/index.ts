@@ -33,7 +33,11 @@ import { initStorage } from '@main/services/storage'
 import { seedDemoCaseIfNeeded } from '@main/services/demoCase'
 import { openPendingStorageFolder } from '@main/services/pendingStorageFolder'
 import { sweepPipelineSelfTestResidue } from '@main/services/pipelineSelfTest'
-import { syncPackagedExtension } from '@main/services/extensionPath'
+import {
+  extensionPathExists,
+  getExtensionPath,
+  syncPackagedExtension
+} from '@main/services/extensionPath'
 import {
   CaptureServerBindError,
   startCaptureServer,
@@ -1193,7 +1197,12 @@ if (!gotSingleInstanceLock) {
           register: (accelerator, onPress) => globalShortcut.register(accelerator, onPress),
           unregister: (accelerator) => globalShortcut.unregister(accelerator)
         },
-        emitPickTab: () => sendToAppWindows(IPC_CHANNELS.LAUNCHED_BROWSER_PICK_TAB, null)
+        emitPickTab: () => sendToAppWindows(IPC_CHANNELS.LAUNCHED_BROWSER_PICK_TAB, null),
+        // Right-click, Quote, Tag and highlights, by the extension this app ships (#2951).
+        companion: {
+          extensionPath: () => (extensionPathExists() ? getExtensionPath() : null),
+          pair: pairing.openLaunched
+        }
       })
 
       // Background recapture queue (#recapture). Renders pages in a hidden window
@@ -1315,7 +1324,14 @@ if (!gotSingleInstanceLock) {
       // the extension has into a case, so a window opened without it would
       // present as ready to capture while silently receiving nothing.
       await startCaptureServer(
-        { selectorLifecycle, captureLifecycle, sessionService, vpnWarning, pairing },
+        {
+          selectorLifecycle,
+          captureLifecycle,
+          sessionService,
+          vpnWarning,
+          pairing,
+          captureLaunched: launchedBrowserService.captureForCompanion
+        },
         resolveCaptureServerPort(process.env[CAPTURE_SERVER_PORT_OVERRIDE], !app.isPackaged)
       )
       startExtensionConnectionCheck()

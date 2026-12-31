@@ -13,6 +13,7 @@ import type { AddressInfo } from 'net'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
+  COMPANION_EXTENSION_ID,
   TRANSACTION_RECORD_RESOURCE_BYTES,
   TRANSACTION_RECORD_TOTAL_BYTES
 } from '@shared/constants'
@@ -1109,6 +1110,65 @@ describe('launchBrowser: extension targets (D14)', () => {
     })
     await settle()
     expect(warned).toEqual([])
+  })
+})
+
+describe("launchBrowser: Birdbrain's own extension (#2951)", () => {
+  const url = (path: string): string => `chrome-extension://${COMPANION_EXTENSION_ID}/${path}`
+
+  it('hands over each start of its worker before resuming it, and does not warn of it', async () => {
+    const warned: string[] = []
+    const workers: Array<{ sessionId: string; resumed: boolean }> = []
+    const { browser } = await launched({
+      egress: TOR,
+      hooks: {
+        onExtensionWarning: (id) => warned.push(id),
+        onExtensionWorker: ({ sessionId }) => {
+          const resume = `Runtime.runIfWaitingForDebugger@${sessionId}`
+          workers.push({ sessionId, resumed: browser.methods().includes(resume) })
+        }
+      }
+    })
+    const worker = targetInfo('w', 'service_worker', url('background.js'))
+    browser.event('Target.targetCreated', { targetInfo: worker })
+    const sessionId = browser.attach(worker)
+    browser.attach(
+      targetInfo('o', 'service_worker', `chrome-extension://${INSTALLED_EXTENSION}/sw.js`)
+    )
+    browser.attach(targetInfo('s', 'service_worker', 'https://a.test/sw.js'))
+    await settle()
+    expect(workers).toEqual([{ sessionId, resumed: false }])
+    expect(browser.methods()).toContain(`Runtime.runIfWaitingForDebugger@${sessionId}`)
+    expect(warned).toEqual([])
+  })
+
+  it('warns of it in a browser Birdbrain did not load it in', async () => {
+    const warned: string[] = []
+    const { browser } = await launched({
+      egress: TOR,
+      hooks: { onExtensionWarning: (id) => warned.push(id) }
+    })
+    browser.event('Target.targetCreated', {
+      targetInfo: targetInfo('w', 'service_worker', url('background.js'))
+    })
+    await settle()
+    expect(warned).toEqual([COMPANION_EXTENSION_ID])
+  })
+
+  it('leaves its popup out of the tab list, and keeps its options page', async () => {
+    const lists: string[][] = []
+    const { browser } = await launched({
+      hooks: { onTabsChanged: (tabs) => lists.push(tabs.map((tab) => tab.url)) }
+    })
+    browser.event('Target.targetCreated', {
+      targetInfo: targetInfo('p', 'page', url('popup.html'))
+    })
+    browser.event('Target.targetCreated', {
+      targetInfo: targetInfo('t', 'page', url('options.html'))
+    })
+    await settle()
+    expect(lists.flat()).toContain(url('options.html'))
+    expect(lists.flat()).not.toContain(url('popup.html'))
   })
 })
 

@@ -2,6 +2,7 @@ import { spawn as nodeSpawn, type SpawnOptions } from 'child_process'
 import { createServer } from 'net'
 import type { Readable, Writable } from 'stream'
 import {
+  COMPANION_EXTENSION_ID,
   TRANSACTION_RECORD_RESOURCE_BYTES,
   TRANSACTION_RECORD_TOTAL_BYTES
 } from '@shared/constants'
@@ -137,6 +138,9 @@ export interface LaunchHooks {
   onTargetUnwatched?: (target: TargetInfo, error: Error) => void
   // An extension other than the browser's own components, while the Egress is not Direct.
   onExtensionWarning?: (extensionId: string) => void
+  // The service worker of Birdbrain's own extension (#2951), before it is resumed, each time it
+  // starts. A caller that passes this loads that extension, so the warning above leaves it out.
+  onExtensionWorker?: (session: CdpSession) => void
   // The tab list, each time a tab opens, closes, or changes its title or URL.
   onTabsChanged?: (tabs: LaunchedBrowserTab[]) => void
 }
@@ -764,6 +768,9 @@ export async function launchBrowser(
     const { type, url } = targetInfo
     const recorded = ownerTab !== null ? RECORDED_UNDER_TAB.has(type) : type === 'page'
     if (!recorded) {
+      if (ownerTab === null && type === 'service_worker' && isCompanion(url)) {
+        hooks.onExtensionWorker?.(session)
+      }
       resume(session, targetInfo, waitingForDebugger, false).catch((error) =>
         reportFailure(targetInfo, error)
       )
@@ -793,6 +800,7 @@ export async function launchBrowser(
   function watchExtension({ targetInfo }: { targetInfo: TargetInfo }): void {
     const id = EXTENSION_URL.exec(targetInfo.url)?.[1]
     if (!id || COMPONENTS.has(id) || warned.has(id)) return
+    if (id === COMPANION_EXTENSION_ID && hooks.onExtensionWorker) return
     warned.add(id)
     hooks.onExtensionWarning?.(id)
   }
@@ -950,9 +958,15 @@ export async function launchBrowser(
   }
 }
 
-// A tab the panel lists: a page target, not one prerendered and not the browser's toolbar.
+function isCompanion(url: string): boolean {
+  return EXTENSION_URL.exec(url)?.[1] === COMPANION_EXTENSION_ID
+}
+
+// A tab the panel lists: a page target, not one prerendered, not the browser's toolbar and not the
+// extension's popup, which the browser reports as a page.
 function tabOf({ targetId, type, subtype, title, url }: TargetInfo): LaunchedBrowserTab | null {
   if (type !== 'page' || subtype !== undefined || TOOLBAR_URL.test(url)) return null
+  if (isCompanion(url) && new URL(url).pathname === '/popup.html') return null
   return { targetId, title: title.slice(0, TAB_TEXT_LIMIT), url: url.slice(0, TAB_TEXT_LIMIT) }
 }
 

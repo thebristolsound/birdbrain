@@ -160,7 +160,8 @@ export type LaunchedCaptureProgress =
   | { state: 'capturing'; targetId: string; title: string }
   | { state: 'captured'; targetId: string; captureId: string; citation: string }
   | { state: 'abandoned'; targetId: string }
-  | { state: 'refused' | 'failed'; targetId: string; message: string }
+  // `excluded` marks a refusal whose message quotes the Operator's own rule, which no page may read.
+  | { state: 'refused' | 'failed'; targetId: string; message: string; excluded?: true }
 
 // The capture shortcut (#1832, P17). Birdbrain cannot tell whether a desktop delivers it, so the
 // panel never shows it as working: `unknown` once registered, `failed` when Electron refused it.
@@ -191,6 +192,9 @@ export interface LaunchedBrowserSummary {
   version: string | null
   // Extensions that appeared while the Egress is not Direct (D14), by ID: the engine has no name.
   extensionWarnings: string[]
+  // Birdbrain's own extension did not load, or could not be paired (#2951), so right-click, Quote,
+  // Tag and highlights are missing in this browser. Captures work without it.
+  extensionMissing?: true
   // When the Capture Session the browser runs in started, from main's clock; null until the
   // browser is open.
   sessionStartedAt: number | null
@@ -1564,6 +1568,7 @@ export const LOG_CODES = [
   'launchedBrowser.egress_changed',
   'launchedBrowser.stop_failed',
   'launchedBrowser.profile_remove_failed',
+  'launchedBrowser.extension_failed',
   'launchedBrowser.target_setup_failed',
   'launchedBrowser.version_save_failed',
   'launchedBrowser.profiles_swept',

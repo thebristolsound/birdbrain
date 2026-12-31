@@ -90,11 +90,13 @@ const VERSION = {
 }
 
 describe('LAUNCHED_BROWSER_COMMANDS', () => {
-  it('lists exactly the commands the launcher, attaching, Egress checks, Captures and seeding send', () => {
+  it('lists exactly the commands the launcher, attaching, Egress checks, Captures, seeding and the extension send', () => {
     expect([...LAUNCHED_BROWSER_COMMANDS].sort()).toEqual([
       'Browser.close',
       'Browser.getVersion',
       'Browser.setPermission',
+      'Extensions.loadUnpacked',
+      'Extensions.uninstall',
       'Network.enable',
       'Network.getResponseBody',
       'Network.setCacheDisabled',

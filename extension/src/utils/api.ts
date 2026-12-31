@@ -7,6 +7,7 @@ import { CAPTURE_SERVER_BASE_URL } from '@shared/constants'
 import { extensionVersionOf } from '@shared/extensionVersion'
 import { protocolDiffers } from '@shared/companionPairing'
 import { ProtocolMismatchError, sessionToken } from '@extension/utils/pairing'
+import { LAUNCHED_CAPTURE_ROUTE, type LaunchedCaptureResult } from '@shared/launchedCompanion'
 import type {
   ActiveSelectorsResult,
   CaptureCardDetails,
@@ -18,6 +19,7 @@ import type {
   CaptureUploadSource,
   ExtensionNoteCreateResult,
   ExtensionTagApplyResult,
+  LaunchedCaptureRequest,
   SelectorCreateResult,
   SelectorMatchInfo,
   UrlLookup,
@@ -310,6 +312,13 @@ export async function sendMhtmlCapture(params: {
     method: 'POST',
     body: form
   })
+}
+
+/** In a browser the app launched, has the app take the Capture of a tab (#2951). */
+export async function captureLaunchedTab(
+  params: LaunchedCaptureRequest
+): Promise<LaunchedCaptureResult> {
+  return request(LAUNCHED_CAPTURE_ROUTE, { method: 'POST', body: JSON.stringify(params) })
 }
 
 export async function testCapturePipeline(): Promise<{

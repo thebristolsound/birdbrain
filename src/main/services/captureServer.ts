@@ -38,6 +38,7 @@ import {
   ExtensionTagApplySchema,
   SelectorCreateSchema,
   UrlLookupSchema,
+  LaunchedCaptureRequestSchema,
   VpnWarningAnswerRequestSchema,
   VpnWarningCheckRequestSchema,
   VpnWarningWithdrawRequestSchema,
@@ -70,8 +71,10 @@ import {
   SessionOpenSchema,
   type PairingService
 } from '@main/services/companionPairing'
+import type { LaunchedBrowserService } from '@main/services/launchedBrowser/service'
 import { createCompanionRelay, parseJson, type CompanionRelay } from '@main/services/companionRelay'
 import { COMPANION_PROTOCOL, PAIRING_ROUTES } from '@shared/companionPairing'
+import { LAUNCHED_CAPTURE_ROUTE, type LaunchedCaptureResult } from '@shared/launchedCompanion'
 import { RELAY_PROOF_HEADER, RELAY_ROUTES } from '@shared/companionRelay'
 
 import { CAPTURE_SERVER_PORT, COMPANION_EXTENSION_ID, NO_OPERATOR_NAME } from '@shared/constants'
@@ -94,6 +97,9 @@ export interface CaptureServerDeps {
   pairing?: PairingService
   // Drives a tab of a paired browser (#2379). A test passes one that breaks the rules.
   relay?: CompanionRelay
+  // Takes a Capture in the launched browser for the extension there (#2951). Without it that
+  // extension's Captures are refused.
+  captureLaunched?: LaunchedBrowserService['captureForCompanion']
 }
 
 let server: Server | null = null
@@ -140,6 +146,25 @@ const TOKENLESS_REQUESTS: ReadonlySet<string> = new Set([
   'GET /api/status',
   'HEAD /api/status',
   ...Object.values(PAIRING_ROUTES).map((path) => `POST ${path}`)
+])
+
+// All that the extension in a launched browser may ask (#2951). It has no Case but the one the
+// browser was launched into, and it takes no Capture itself: `/api/captures` and the relay are left
+// out, and the two routes that attach to a Capture store none for it.
+const LAUNCHED_REQUESTS: ReadonlySet<string> = new Set([
+  'GET /api/status',
+  'HEAD /api/status',
+  'GET /api/cases',
+  'GET /api/selectors/active',
+  'POST /api/selectors',
+  'POST /api/captures/lookup',
+  'POST /api/captures/card',
+  'POST /api/captures/card/tag',
+  'POST /api/tags/apply',
+  'POST /api/notes',
+  'POST /api/vpn-warning/check',
+  'POST /api/session/stop',
+  `POST ${LAUNCHED_CAPTURE_ROUTE}`
 ])
 
 const PAIRING_BODY_LIMIT = 4 * 1024
@@ -240,19 +265,37 @@ export function createApp(deps: CaptureServerDeps): Hono {
     })
   )
 
+  type Caller = 'app' | 'companion' | 'launched'
+
   // Two tokens are good: the app's own, which its self-test reads from memory and
   // the end-to-end tests from its file, and the one a paired extension's open session derived.
-  const callerOf = (c: Context): 'app' | 'companion' | null => {
+  // `launched` is the extension the app put in the browser it launched.
+  const callerOf = (c: Context): Caller | null => {
     const token = c.req.header('X-Birdbrain-Token')
     if (token === requiredToken) return 'app'
+    if (pairing.authenticateLaunched(token)) return 'launched'
     return pairing.authenticate(token) ? 'companion' : null
   }
 
   // Require a token on every request not listed above. CORS has answered a preflight by now. Hono
   // runs this only for routes registered below it, so register every route after this block (#817).
   app.use('*', async (c, next) => {
-    const tokenless = TOKENLESS_REQUESTS.has(`${c.req.method} ${c.req.path}`)
-    if (!tokenless && !callerOf(c)) return c.json({ error: 'Unauthorized' }, 401)
+    const request = `${c.req.method} ${c.req.path}`
+    const caller = callerOf(c)
+    if (!caller && !TOKENLESS_REQUESTS.has(request)) return c.json({ error: 'Unauthorized' }, 401)
+    if (caller === 'launched') {
+      if (!LAUNCHED_REQUESTS.has(request)) {
+        return c.json({ error: 'Not available in a browser Birdbrain launched' }, 403)
+      }
+      // The form routes hold the Case to the Active Case themselves.
+      if (c.req.header('Content-Type')?.includes('json')) {
+        const body = (await c.req.json().catch(() => null)) as { caseId?: unknown } | null
+        const { activeCaseId } = sessionService.snapshot()
+        if (body?.caseId !== undefined && body.caseId !== activeCaseId) {
+          return c.json({ error: 'This is no longer the Active Case in Birdbrain.' }, 400)
+        }
+      }
+    }
     await next()
   })
 
@@ -308,6 +351,14 @@ export function createApp(deps: CaptureServerDeps): Hono {
     })
   }
 
+  // The extension in a launched browser hears of no Case but the one the browser was launched into.
+  const casesFor = (caller: Caller | null): ReturnType<typeof caseRepo.listCases> => {
+    if (caller !== 'launched') return caseRepo.listCases()
+    const { activeCaseId } = sessionService.snapshot()
+    const active = activeCaseId ? caseRepo.getCase(activeCaseId) : undefined
+    return active ? [active] : []
+  }
+
   // Status endpoint — also tracks extension connection
   app.get('/api/status', (c) => {
     const caller = callerOf(c)
@@ -343,11 +394,12 @@ export function createApp(deps: CaptureServerDeps): Hono {
     const session = sessionService.snapshot()
     const activeCase = session.activeCaseId ? caseRepo.getCase(session.activeCaseId) : null
     const settings = getSettings()
-    const allCases = includeCases ? caseRepo.listCases() : null
+    const allCases = includeCases ? casesFor(caller) : null
     const status: CaptureServerStatus = {
       running: true,
       paired: true,
       protocol: COMPANION_PROTOCOL,
+      ...(caller === 'launched' ? { launchedBrowser: true } : {}),
       activeCase: activeCase ? { id: activeCase.id, name: activeCase.name } : null,
       sessionActive: session.sessionActive,
       captureCount: session.captureCount,
@@ -372,7 +424,7 @@ export function createApp(deps: CaptureServerDeps): Hono {
 
   // List cases
   app.get('/api/cases', (c) => {
-    const cases = caseRepo.listCases()
+    const cases = casesFor(callerOf(c))
     return c.json(
       cases.map(
         (cs) =>
@@ -498,6 +550,33 @@ export function createApp(deps: CaptureServerDeps): Hono {
     }
   )
 
+  // A Capture of a tab of the launched browser, for the extension there (#2951). The app takes it as
+  // it takes one clicked in its own panel, and the answer waits for it to be stored.
+  app.post(LAUNCHED_CAPTURE_ROUTE, zValidator('json', LaunchedCaptureRequestSchema), async (c) => {
+    const { targetId, scrollToLoad } = c.req.valid('json')
+    if (callerOf(c) !== 'launched' || !deps.captureLaunched) {
+      return c.json({ error: 'Only a browser Birdbrain launched can ask for this' }, 403)
+    }
+    const outcome = await deps.captureLaunched(targetId, { scrollToLoad })
+    if (outcome.state === 'captured') {
+      const capture = captureRepo.getCapture(outcome.captureId)
+      if (!capture) return c.json({ error: 'The Capture was deleted.' }, 409)
+      const { id: captureId, url, title } = capture
+      return c.json({ captureId, url, title } satisfies LaunchedCaptureResult)
+    }
+    // The extension shows this answer on the page, and a page may not read the Operator's rule, or
+    // what a failure's text can hold, such as a path on this computer.
+    if (outcome.state === 'refused') {
+      return outcome.excluded
+        ? c.json({ error: 'Ignored by one of your rules' }, 403)
+        : c.json({ error: outcome.message }, 409)
+    }
+    if (outcome.state === 'failed') {
+      return c.json({ error: 'The Capture failed. Birdbrain says why.' }, 500)
+    }
+    return c.json({ error: 'The page changed during the Capture. Try again.' }, 409)
+  })
+
   // List active selectors for the active case only
   app.get('/api/selectors/active', (c) => {
     const { activeCaseId } = sessionService.snapshot()
@@ -622,7 +701,8 @@ export function createApp(deps: CaptureServerDeps): Hono {
       return { ok: true, captureId: existing.id, captured: false, screenshotStatus: 'none' }
     }
 
-    const mhtmlField = input.mhtml
+    // The extension in a launched browser asks the app for the Capture first.
+    const mhtmlField = callerOf(c) === 'launched' ? undefined : input.mhtml
     if (!mhtmlField) {
       return fail(c.json({ error: 'The Capture of this page was deleted. Try again.' }, 422))
     }

@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react'
 import { PAIRING_CODE_LENGTH } from '@shared/companionPairing'
-import { pairWithApp, readPairing, type PairingOutcome } from '@extension/utils/pairing'
+import {
+  pairWithApp,
+  readPairing,
+  type Pairing,
+  type PairingOutcome
+} from '@extension/utils/pairing'
 
 const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 
@@ -75,22 +80,35 @@ function CodeForm({ onPaired }: { onPaired: () => void }) {
 
 /** `refused` is a running app that does not know this browser, whatever is stored here. */
 export function PairingSection({ refused, onPaired }: { refused: boolean; onPaired: () => void }) {
-  const [pairedAt, setPairedAt] = useState<string | null>(null)
+  const [pairing, setPairing] = useState<Pairing | null>(null)
   const [again, setAgain] = useState(false)
 
   // Read again when `refused` changes, which it does once a new pairing is accepted.
   useEffect(() => {
-    void readPairing().then((stored) => setPairedAt(stored?.pairedAt ?? null))
+    void readPairing().then(setPairing)
   }, [refused, again])
 
-  const paired = pairedAt !== null && !refused
+  // The app paired this browser itself, so a code has no use here (#2951).
+  if (pairing?.launched) {
+    return (
+      <section className="border-b border-border px-4 py-[14px]">
+        <h2 className="text-xs font-semibold text-text-primary">Pair with Birdbrain</h2>
+        <p className="mt-2 text-[11px] text-text-secondary">
+          Birdbrain opened this browser and paired with it. The pairing ends when the browser
+          closes.
+        </p>
+      </section>
+    )
+  }
+
+  const paired = pairing !== null && !refused
   return (
     <section className="border-b border-border px-4 py-[14px]">
       <h2 className="text-xs font-semibold text-text-primary">Pair with Birdbrain</h2>
       {paired && (
         <div className="mt-2 flex items-center justify-between gap-3">
           <p className="text-[11px] text-text-secondary">
-            Paired with Birdbrain on this computer since {DATE.format(new Date(pairedAt))}
+            Paired with Birdbrain on this computer since {DATE.format(new Date(pairing.pairedAt))}
           </p>
           {!again && (
             <button

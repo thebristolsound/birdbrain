@@ -215,6 +215,11 @@ export interface CaptureServerStatus {
    * it.
    */
   operatorNameSaved?: boolean
+  /**
+   * The caller is the extension in a browser the app launched (#2951): it asks the app for every
+   * Capture and takes none itself. Absent anywhere else.
+   */
+  launchedBrowser?: true
 }
 
 /** Whether a screenshot accompanied the capture, and whether it was kept. */
@@ -336,6 +341,16 @@ export const UrlLookupSchema = z.object({
 })
 
 export type UrlLookup = z.infer<typeof UrlLookupSchema>
+
+// POST LAUNCHED_CAPTURE_ROUTE (@shared/launchedCompanion). `targetId` is the browser's own name for
+// the tab, which the extension and the app's debugging connection share.
+export const LaunchedCaptureRequestSchema = z.object({
+  caseId: z.string().min(1),
+  targetId: z.string().min(1).max(100),
+  scrollToLoad: z.boolean()
+})
+
+export type LaunchedCaptureRequest = z.infer<typeof LaunchedCaptureRequestSchema>
 
 /** POST /api/captures/lookup — success body. */
 export interface UrlLookupResult {

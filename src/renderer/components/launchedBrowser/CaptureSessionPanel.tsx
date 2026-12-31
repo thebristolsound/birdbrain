@@ -282,6 +282,11 @@ function BrowserBody({
           <ExtensionWarning count={extensionWarnings.length} egress={egressText} />
         </div>
       )}
+      {browser.extensionMissing && kind === 'open' && (
+        <div className={pad}>
+          <ExtensionMissing />
+        </div>
+      )}
       {routeLine && (
         <div className={cn('border-b border-border', pad)}>
           <RouteChangeNote line={routeLine} />
@@ -427,6 +432,22 @@ function ExtensionWarning({ count, egress }: { count: number; egress: string | n
         <InfoTip text={tip} />
       </div>
       <div className="text-text-muted">It could change how traffic leaves this browser.</div>
+    </div>
+  )
+}
+
+// Birdbrain's own extension (#2951). The browser and its Captures work without it.
+function ExtensionMissing() {
+  return (
+    <div
+      role="status"
+      className="rounded border border-l-[3px] border-border border-l-warning-fg bg-card px-2.5 py-[7px]"
+    >
+      <div className="font-semibold text-text-primary">Birdbrain&apos;s extension did not load</div>
+      <div className="text-text-muted">
+        This browser has no right-click menu, Quote, Tag or Selector highlights. Captures still
+        work. To try again, close the browser and launch it again.
+      </div>
     </div>
   )
 }

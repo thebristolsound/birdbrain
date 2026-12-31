@@ -160,8 +160,9 @@ export type LaunchedCaptureProgress =
   | { state: 'capturing'; targetId: string; title: string }
   | { state: 'captured'; targetId: string; captureId: string; citation: string }
   | { state: 'abandoned'; targetId: string }
-  // `excluded` marks a refusal whose message quotes the Operator's own rule, which no page may read.
-  | { state: 'refused' | 'failed'; targetId: string; message: string; excluded?: true }
+  // `unshown` marks a refusal whose message no page may read: it quotes the Operator's own rule, or
+  // an error's text, which can hold a path on this computer.
+  | { state: 'refused' | 'failed'; targetId: string; message: string; unshown?: 'rule' | 'error' }
 
 // The capture shortcut (#1832, P17). Birdbrain cannot tell whether a desktop delivers it, so the
 // panel never shows it as working: `unknown` once registered, `failed` when Electron refused it.

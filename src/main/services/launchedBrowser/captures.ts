@@ -148,9 +148,9 @@ const REQUEST_BODIES =
   'headers declare one; the inventory counts the withheld bodies.'
 
 const EXTENSION =
-  "Birdbrain's own extension was loaded in this browser. It is asked to take its Selector " +
-  'highlights, selection bar and messages off the page before each Capture. Birdbrain found none ' +
-  'of them on the page right before the first artifact, or after the last read of the page.'
+  "Birdbrain's own extension was loaded in this browser. Birdbrain looked on the page for the " +
+  "extension's Selector highlights, selection bar and messages right before the first artifact and " +
+  'after the last read of the page, and found none.'
 
 const REFUSAL_MESSAGES: Readonly<Record<LaunchedTabRefusal, string>> = {
   private: 'Private windows are not captured.',
@@ -185,7 +185,8 @@ function refusedBy(targetId: string, refusal: AdmissionRefusal): LaunchedCapture
     state: 'refused',
     targetId,
     message: refusalMessage(refusal),
-    ...(refusal.kind === 'excluded' ? { excluded: true as const } : {})
+    ...(refusal.kind === 'excluded' ? { unshown: 'rule' as const } : {}),
+    ...(refusal.kind === 'failed' ? { unshown: 'error' as const } : {})
   }
 }
 
@@ -400,11 +401,9 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
     if (!companion) return take(input)
     try {
       await companion.clearPage(input.tabId)
+      if (!companion.loaded()) return await take(input)
       const { writer } = input
-      const warcinfo = companion.loaded()
-        ? { ...writer.warcinfo, 'browser-extension': EXTENSION }
-        : writer.warcinfo
-      // Checked without the extension too: one the Operator took out leaves what it drew behind.
+      const warcinfo = { ...writer.warcinfo, 'browser-extension': EXTENSION }
       return await take({ ...input, checkBirdbrainUi: true, writer: { ...writer, warcinfo } })
     } finally {
       companion.releasePage(input.tabId)

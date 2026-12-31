@@ -524,10 +524,10 @@ describe('captureTab', () => {
       return before
     }
 
-    it('reads the page before the first artifact and after the last read of it', async () => {
+    it('reads the page before the first artifact, after its text and after the PDF', async () => {
       const { page, input } = setUp()
       loadDocument(page)
-      const before = countsNodes(page, [0, 0])
+      const before = countsNodes(page, [0, 0, 0])
       await captureTab(input({ checkBirdbrainUi: true }))
       expect(before).toEqual([
         ['Page.createIsolatedWorld'],
@@ -536,8 +536,33 @@ describe('captureTab', () => {
           'Page.getLayoutMetrics',
           'Page.captureScreenshot',
           'Page.captureSnapshot'
+        ],
+        [
+          'Page.createIsolatedWorld',
+          'Page.getLayoutMetrics',
+          'Page.captureScreenshot',
+          'Page.captureSnapshot',
+          'Page.printToPDF'
         ]
       ])
+    })
+
+    it('reads a page twice for a passive Capture, which prints none', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      const before = countsNodes(page, [0, 0])
+      await captureTab(input({ checkBirdbrainUi: true, passive: true }))
+      expect(before).toHaveLength(2)
+    })
+
+    it('abandons the Capture when it finds some once the PDF is made', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      countsNodes(page, [0, 0, 1])
+      await expect(captureTab(input({ checkBirdbrainUi: true }))).rejects.toMatchObject({
+        code: 'BIRDBRAIN_UI_ON_PAGE'
+      })
+      expect(page.sent).toContain('Page.printToPDF')
     })
 
     it.each([

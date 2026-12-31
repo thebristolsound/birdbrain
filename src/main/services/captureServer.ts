@@ -567,11 +567,10 @@ export function createApp(deps: CaptureServerDeps): Hono {
     // The extension shows this answer on the page, and a page may not read the Operator's rule, or
     // what a failure's text can hold, such as a path on this computer.
     if (outcome.state === 'refused') {
-      return outcome.excluded
-        ? c.json({ error: 'Ignored by one of your rules' }, 403)
-        : c.json({ error: outcome.message }, 409)
+      if (outcome.unshown === 'rule') return c.json({ error: 'Ignored by one of your rules' }, 403)
+      if (!outcome.unshown) return c.json({ error: outcome.message }, 409)
     }
-    if (outcome.state === 'failed') {
+    if (outcome.state === 'refused' || outcome.state === 'failed') {
       return c.json({ error: 'The Capture failed. Birdbrain says why.' }, 500)
     }
     return c.json({ error: 'The page changed during the Capture. Try again.' }, 409)

@@ -5,6 +5,7 @@ import { createServer, type Server } from 'http'
 import type { AddressInfo } from 'net'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { inflateSync } from 'zlib'
 import sharp from 'sharp'
 import { BIRDBRAIN_NODES_SCRIPT } from '@main/services/birdbrainUi'
 import {
@@ -25,6 +26,7 @@ import {
   createLaunchedCaptures,
   type LaunchedCaptures
 } from '@main/services/launchedBrowser/captures'
+import { captureTab } from '@main/services/launchedBrowser/captureTab'
 import type { CdpSession } from '@main/services/launchedBrowser/cdpClient'
 import {
   createLaunchedCompanion,
@@ -39,6 +41,7 @@ import { initSettings, updateSettings } from '@main/services/settings'
 import { ensureCaseDir, initStorage } from '@main/services/storage'
 import { CAPTURE_SERVER_PORT } from '@shared/constants'
 import { readWarc } from '../../../../src/packages/transaction-record/warcReader'
+import { writeTransactionRecord } from '../../../../src/packages/transaction-record/writer'
 import {
   buildSuiteLaunchArgs,
   PINNED_BROWSER,
@@ -89,6 +92,19 @@ function partsOf(mhtml: Buffer): string[] {
   return parts
 }
 
+// What the PDF draws: each compressed stream's content, without the date and ids around them.
+function drawingsOf(pdf: Buffer): string[] {
+  const drawings: string[] = []
+  for (let at = pdf.indexOf('stream\n'); at !== -1; at = pdf.indexOf('stream\n', at)) {
+    const end = pdf.indexOf('endstream', at)
+    const isEnd = pdf.toString('latin1', at - 3, at) === 'end'
+    if (!isEnd) drawings.push(inflateSync(pdf.subarray(at + 7, end)).toString('latin1'))
+    at = isEnd ? at + 7 : end + 9
+  }
+  expect(drawings.length).toBeGreaterThan(0)
+  return drawings
+}
+
 describe.skipIf(skipReason !== null)(
   `Birdbrain's extension in a launched browser, Chrome for Testing ${PINNED_VERSION}` +
     (skipReason ? ` (skipped: ${skipReason})` : ''),
@@ -102,6 +118,8 @@ describe.skipIf(skipReason !== null)(
     let pairing: PairingService
     let open: Opened | null = null
     const admitted: Admitted[] = []
+    // Runs as the next Capture's Transaction Record is written, between the page's text and its PDF.
+    let duringRecord: (() => Promise<unknown>) | null = null
 
     interface Opened {
       browser: LaunchedBrowser
@@ -161,6 +179,14 @@ describe.skipIf(skipReason !== null)(
         citationOf: () => '',
         onChange: () => {},
         log,
+        capture: async (input) =>
+          captureTab({
+            ...input,
+            write: async (writing) => {
+              await duringRecord?.()
+              return writeTransactionRecord(writing)
+            }
+          }),
         ...(companion
           ? {
               companion: {
@@ -335,7 +361,8 @@ describe.skipIf(skipReason !== null)(
       expect(taken.textContent).toBe(reference.textContent)
       expect(reference.textContent).toContain(SELECTOR)
       const without = { ...taken.inventory, transactionRecord: null }
-      if (taken.route === 'launched') {
+      if (taken.route === 'launched' && reference.route === 'launched') {
+        expect(drawingsOf(taken.pdf!)).toEqual(drawingsOf(reference.pdf!))
         expect(without).toEqual({ ...reference.inventory, transactionRecord: null })
       }
       expect(warcinfoOf(taken)).toMatch(/^browser-extension: Birdbrain's own extension was loaded/m)
@@ -374,6 +401,34 @@ describe.skipIf(skipReason !== null)(
       expect(opened.drawn).toHaveLength(1)
       expect(opened.drawn[0]).toBeGreaterThan(before)
       await highlighted(opened)
+    }, 60_000)
+
+    it('stores nothing when a highlight comes back between the page and its PDF', async () => {
+      const opened = await launch()
+      await visit(opened)
+      await highlighted(opened)
+      const from = admitted.length
+      let drawn = 0
+      duringRecord = async () => {
+        await inWorker(
+          opened,
+          `chrome.tabs.query({ active: true }).then(([tab]) => chrome.tabs.sendMessage(tab.id, {
+             type: 'CHECK_SELECTORS',
+             selectors: ${JSON.stringify([{ caseId, caseName: '', selectors: listSelectors(caseId) }])}
+           }))`
+        )
+        drawn = await drawnOn(opened)
+      }
+      const { targetId } = opened.browser.firstTab
+      const outcome = await opened.captures
+        .capture(targetId, { scrollToLoad: false })
+        .finally(() => (duringRecord = null))
+      expect(drawn).toBeGreaterThan(0)
+      expect(outcome).toMatchObject({
+        state: 'failed',
+        message: expect.stringContaining("still held Birdbrain's own interface")
+      })
+      expect(admitted).toHaveLength(from)
     }, 60_000)
 
     it('takes a passive Capture of a page with a highlight on it as one without', async () => {

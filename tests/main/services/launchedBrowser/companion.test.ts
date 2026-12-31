@@ -41,7 +41,8 @@ function setUp({
   extensionPath = '/app/extension' as string | null,
   id = COMPANION_EXTENSION_ID,
   worker = fakeWorker('worker-1') as ReturnType<typeof fakeWorker> | null,
-  load = undefined as (() => unknown) | undefined
+  load = undefined as (() => unknown) | undefined,
+  uninstall = undefined as (() => unknown) | undefined
 } = {}) {
   const sent: Array<[string, object]> = []
   let detached: ((params: { sessionId: string }) => void) | undefined
@@ -60,6 +61,7 @@ function setUp({
   const client = {
     send: async (method: string, params: object) => {
       sent.push([method, params])
+      if (method === 'Extensions.uninstall') uninstall?.()
       if (method !== 'Extensions.loadUnpacked') return {}
       load?.()
       if (worker) companion.onWorker(worker.session)
@@ -154,6 +156,18 @@ describe('the extension in a launched browser', () => {
     // A Capture then asks it nothing.
     await h.companion.clearPage('TAB')
     expect(h.worker?.calls().some((call) => call.includes('clear')) ?? false).toBe(false)
+  })
+
+  it('is still in the browser, for the record, when it is missing and could not be taken out', async () => {
+    const h = setUp({
+      worker: null,
+      uninstall: () => {
+        throw new Error('Method not available')
+      }
+    })
+    await h.companion.start(h.client)
+    expect(h.companion.missing()).toBe(true)
+    expect(h.companion.loaded()).toBe(true)
   })
 
   it('has a Capture that starts early wait until it is paired, then clears that page', async () => {

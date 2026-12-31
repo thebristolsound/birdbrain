@@ -758,7 +758,7 @@ describe('why a clicked Capture stored nothing', () => {
       state: 'refused',
       targetId: 'first-tab',
       message: 'Ignored by your rule a.test',
-      excluded: true
+      unshown: 'rule'
     })
     expect(h.capture).not.toHaveBeenCalled()
   })
@@ -779,6 +779,20 @@ describe('why a clicked Capture stored nothing', () => {
         message
       }
     )
+  })
+
+  // The extension shows a refusal on the page, and an error's text can hold a path on this computer.
+  it('marks what a failed save says as not for the page', async () => {
+    const error = new Error("ENOSPC: no space left on device, open '/home/op/captures/x.mhtml'")
+    const h = harness({ admit: async () => ({ ok: false, refusal: { kind: 'failed', error } }) })
+    await h.open()
+    await h.loadFirstTab()
+    expect(progressOf(await h.service.capture('first-tab', { scrollToLoad: false }))).toEqual({
+      state: 'refused',
+      targetId: 'first-tab',
+      message: `Could not be stored: ${error.message}`,
+      unshown: 'error'
+    })
   })
 
   it('reports an artifact that failed, and the tab that has closed', async () => {

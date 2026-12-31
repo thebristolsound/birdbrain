@@ -104,8 +104,8 @@ export interface TabCaptureInput {
   // at the cut for a page the recording does not cover. The caller passes no Scroll-to-load.
   passive?: boolean
   // The browser can hold Birdbrain's extension (#2951), whose highlights, bar and messages the caller
-  // has had taken off the page. The page is read for them right before the cut and after the last
-  // read of it, and any found ends the Capture with `BirdbrainUiOnPage`.
+  // has had taken off the page. The page is read for them right before the cut, after its text and
+  // again after a PDF, and any found ends the Capture with `BirdbrainUiOnPage`.
   checkBirdbrainUi?: boolean
   // Asked with the page's address, before any artifact is taken: a throw ends the Capture with that
   // error. It is asked again from the end of the wait for quiet to the cut, so it changes nothing.
@@ -457,6 +457,8 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
         }
       })
   unchanged()
+  // The record took up to seconds to write before the print, long enough for something to be drawn.
+  if (pdf.present) await expectNoBirdbrainUi()
   if (openAtCut.some(({ answered }) => answered)) {
     throw new Error(
       'The browser answered an earlier screenshot of this tab during this Capture, so its picture ' +

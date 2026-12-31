@@ -1895,11 +1895,21 @@ describe('captureServer', () => {
       // failure's own text goes out.
       it.each([
         [
-          { state: 'refused', ...at, message: 'Ignored by your rule a.test', excluded: true },
+          { state: 'refused', ...at, message: 'Ignored by your rule a.test', unshown: 'rule' },
           403,
           'Ignored by one of your rules'
         ],
         [{ state: 'refused', ...at, message: 'Not visible.' }, 409, 'Not visible.'],
+        [
+          {
+            state: 'refused',
+            ...at,
+            message: 'Could not be stored: ENOSPC: /home/op/captures',
+            unshown: 'error'
+          },
+          500,
+          'The Capture failed. Birdbrain says why.'
+        ],
         [
           { state: 'failed', ...at, message: 'ENOSPC: /home/op/captures' },
           500,

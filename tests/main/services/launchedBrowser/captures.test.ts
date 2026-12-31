@@ -198,9 +198,9 @@ describe("a Capture in a browser that holds Birdbrain's extension", () => {
     expect(steps).toEqual([`clear ${TAB}`, 'take', `release ${TAB}`])
     expect(inputs[0]).toMatchObject({ checkBirdbrainUi: true, scrollToLoad: true })
     expect(inputs[0].writer.warcinfo?.['browser-extension']).toBe(
-      "Birdbrain's own extension was loaded in this browser. It is asked to take its Selector " +
-        'highlights, selection bar and messages off the page before each Capture. Birdbrain found ' +
-        'none of them on the page right before the first artifact, or after the last read of the page.'
+      "Birdbrain's own extension was loaded in this browser. Birdbrain looked on the page for the " +
+        "extension's Selector highlights, selection bar and messages right before the first artifact " +
+        'and after the last read of the page, and found none.'
     )
   })
 
@@ -225,11 +225,11 @@ describe("a Capture in a browser that holds Birdbrain's extension", () => {
     expect(steps).toEqual([`clear ${TAB}`, `release ${TAB}`, `clear ${TAB}`, `release ${TAB}`])
   })
 
-  it('names no extension in the record when it never ran, and still has the page checked', async () => {
+  it('checks no page and names no extension in the record when the browser never held it', async () => {
     const { captures, inputs } = open({ loaded: false })
     await captures.capture(TAB, { scrollToLoad: false })
     expect(inputs[0].writer.warcinfo).not.toHaveProperty('browser-extension')
-    expect(inputs[0].checkBirdbrainUi).toBe(true)
+    expect(inputs[0].checkBirdbrainUi).toBeUndefined()
   })
 })
 

@@ -62,9 +62,10 @@ Selector highlights. A launched browser had none of them. The rule above, that n
 decides which bytes become evidence, does not change. The app takes every Capture in a launched
 browser, a click in the extension included, and the Capture Server refuses a Capture that the
 extension there took itself. Before each Capture, passive ones included, the app has the extension
-take what it drew off the page. The app then reads the page itself, right before the first artifact
-and after the last read of the page, and abandons the Capture when it finds anything of
-Birdbrain's. The Transaction Record's `warcinfo` says that the extension was in the browser. The
+take what it drew off the page. The app then reads the page itself, right before the first artifact,
+after the page's text and again after the PDF, and abandons the Capture when it finds anything of
+Birdbrain's. A page can therefore stop its own Capture with an element marked as Birdbrain's. The
+Transaction Record's `warcinfo` says that the extension was in the browser. The
 app loads it with the command `Extensions.loadUnpacked` and no switch, and pairs it without a code
 for that one launch. The cost is that a site can tell: a page can read the highlights while they
 are shown, and see the bar and the messages in its DOM.

@@ -64,7 +64,7 @@ export function createLaunchedCompanion(deps: LaunchedCompanionDeps): LaunchedCo
   let worker: CdpSession | null = null
   let ready = false
   let failed = false
-  let everReady = false
+  let inBrowser = false
   let disposed = false
   let started: Promise<void> = Promise.resolve()
 
@@ -102,7 +102,6 @@ export function createLaunchedCompanion(deps: LaunchedCompanionDeps): LaunchedCo
     }
     if (worker !== session || disposed) return
     ready = true
-    everReady = true
     settle(false)
   }
 
@@ -134,12 +133,18 @@ export function createLaunchedCompanion(deps: LaunchedCompanionDeps): LaunchedCo
       ready = false
     })
     const { id } = await client.send('Extensions.loadUnpacked', { path: extensionPath })
+    inBrowser = true
     try {
       await untilReady(id)
     } catch (error) {
       // One left in the browser unpaired would offer to pair by a code, and then take Captures of its
       // own there.
-      await client.send('Extensions.uninstall', { id }).catch(() => {})
+      await client.send('Extensions.uninstall', { id }).then(
+        () => {
+          inBrowser = false
+        },
+        () => {}
+      )
       throw error
     }
   }
@@ -177,7 +182,7 @@ export function createLaunchedCompanion(deps: LaunchedCompanionDeps): LaunchedCo
       started = load(client).catch((error: unknown) => settle(true, error))
       return started
     },
-    loaded: () => everReady,
+    loaded: () => inBrowser,
     missing: () => failed,
     clearPage,
     releasePage: (targetId) => {

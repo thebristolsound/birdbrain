@@ -63,11 +63,16 @@ export function createTag(params: CreateTagParams): Tag {
   return withTransaction(() => {
     if (findTagIdByNameExact(params.name)) throw new TagNameTakenError(params.name)
     // A tag this installation deleted in a Shared Case keeps its name on its
-    // tombstone, and the per-author name index would refuse a second row with
-    // it. Naming it again restores that tag, with the colour now asked for.
+    // tombstone. Naming it again restores that tag, with the colour now asked
+    // for: a member on a release from before migration 55 refuses a second row
+    // of one author with that name. Several tombstones can hold the name: an
+    // archive import adds one, and so does a tag renamed to the name of a
+    // deleted tag and then deleted. The one held longest is restored.
     const tombstone = getDb()
       .prepare(
-        'SELECT id FROM tags WHERE author_installation_id IS NULL AND name = ? AND deleted_at IS NOT NULL'
+        `SELECT id FROM tags
+          WHERE author_installation_id IS NULL AND name = ? AND deleted_at IS NOT NULL
+          ORDER BY rowid LIMIT 1`
       )
       .get(params.name) as { id: string } | undefined
     if (tombstone) {
@@ -221,8 +226,8 @@ export function getTagCountsForCaptures(captureIds: string[]): Record<string, nu
  * source, in one transaction. Only this installation's rows move, because
  * only their author can sign the rows that result (#1512): another member's
  * applications of the source stay theirs, and another member's tag cannot be
- * the source at all. Both tags must already exist, so the per-author name
- * index is never in play and no write precedes the lookups (#811).
+ * the source at all. Both tags must already exist, so the name index is never
+ * in play and no write precedes the lookups (#811).
  *
  * The self-merge guard is load-bearing, not defensive: without it the
  * re-point would no-op and the delete would destroy the tag and every link
@@ -284,10 +289,10 @@ export function removeTagFromCapture(params: CaptureTagParams): void {
 }
 
 /**
- * Create-or-reuse by name (#391, ruling R15). `tags.name` is unique per author
- * and `createTag` is create-only, so a caller that names an existing local tag
- * gets a TagNameTakenError rather than the tag it asked for (#811). Both
- * lookups read this installation's tags only, the ones `createTag` refuses.
+ * Create-or-reuse by name (#391, ruling R15). `tags.name` is unique among this
+ * installation's own live tags (migration 55) and `createTag` is create-only,
+ * so a caller that names one of them gets a TagNameTakenError rather than the
+ * tag it asked for (#811). Both lookups read those tags only.
  *
  * The exact-name lookup runs before the case-insensitive one for the reason
  * PR #835's review gave for the extension path: `Evidence` and `evidence` can
@@ -585,9 +590,10 @@ export function deleteUnusedTags(tagIds: string[]): number {
   return removed
 }
 
-// `author` is an installation id, or null for this installation. Each author's
-// names are unique on their own (migration 39), so a lookup reads one author's
-// live tags; the predicate is the one `idx_tags_author_name` indexes.
+// `author` is an installation id, or null for this installation. A lookup reads
+// one author's live tags. `idx_tags_author_name` keeps the exact name unique
+// among this installation's (migration 55); another member's copy here can hold
+// a name twice until the rename of one of the two arrives.
 export function findTagIdByNameExact(
   name: string,
   author: string | null = null
@@ -638,6 +644,14 @@ export function importTagRows(rows: Record<string, unknown>[]): void {
   }
 }
 
+// The import can map two archived tags to one, and then two applications of one
+// author on one record share a key. INSERT OR IGNORE keeps the first of them, so
+// the live ones come first: a deleted one must not take a tag off the record.
+function liveRowsFirst(rows: Record<string, unknown>[]): Record<string, unknown>[] {
+  const isDeleted = (row: Record<string, unknown>): boolean => (row.deleted_at ?? null) !== null
+  return [...rows.filter((row) => !isDeleted(row)), ...rows.filter(isDeleted)]
+}
+
 // Reads `capture_id` because that is the key every .birdbrain payload carries
 // (see collectCaptureTagsForCase); writes `exhibit_id`, which is the same id.
 // Must run AFTER importCaptureRows: each application must name an Exhibit
@@ -650,7 +664,7 @@ export function importCaptureTagRows(rows: Record<string, unknown>[], ctx: Impor
      ) VALUES (?, ?, ?, ?, ?, ?)`
   )
   const inCase = importedRowCheck('exhibits', ctx, 'An archived tag application')
-  for (const ct of rows) {
+  for (const ct of liveRowsFirst(rows)) {
     const exhibitId = ctx.mapId(ct.capture_id as string)
     assertLiveReference('exhibit_tags', { exhibit_id: exhibitId }, 'An archived tag application')
     inCase(exhibitId, 'Exhibit')
@@ -667,7 +681,7 @@ export function importNoteTagRows(rows: Record<string, unknown>[], ctx: ImportCt
      ) VALUES (?, ?, ?, ?, ?, ?)`
   )
   const inCase = importedRowCheck('notes', ctx, 'An archived tag application')
-  for (const nt of rows) {
+  for (const nt of liveRowsFirst(rows)) {
     const noteId = ctx.mapId(nt.note_id as string)
     inCase(noteId, 'Note')
     insert.run(noteId, ctx.mapTag(nt.tag_id as string), ...syncColumnValues(nt))

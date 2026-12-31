@@ -51,6 +51,7 @@ import { getSettings } from '@main/services/settings'
 import { getInstallationId } from '@main/services/installationId'
 import { getPublicKeyPem } from '@main/services/signingKey'
 import { safeCasePath } from '@main/services/sharing/blobAcceptance'
+import { signLocalRow } from '@main/services/sharing/workingRows'
 import {
   appendManifestEntry,
   createArtifactAccumulator,
@@ -1413,24 +1414,44 @@ function insertImportedRows(
   // names already seen earlier in this same archive batch (an archive can carry
   // Foo and foo — neither is persisted, so only pendingByName catches them).
   // Only a tag of the same author merges, so two members' `Evidence` tags stay
-  // two rows, as they were in the source Case.
+  // two rows, as they were in the source Case. A deleted tag never merges:
+  // another member's live application stays on it, and would put the live tag on
+  // that record. It keeps a row of its own. One with no author takes a new id even
+  // where the archived one is free, since it reads as this installation's row
+  // here: under that id it would refuse the exporter's row, should a sync bring it.
+  // A live tag of another author whose id is taken becomes this installation's
+  // own, and merges as one. Only its author could sign it under a new id, and
+  // that author holds no tag of that id, so an application of it in a Shared Case
+  // would reach a member without its tag and roll back every row of the session.
+  // Its archived applications keep the authors who made them.
   const tagIdMap: Record<string, string> = {}
   const tagRowsToInsert: Record<string, unknown>[] = []
+  const ownTagsWithNewId: string[] = []
   const pendingByName = new Map<string, string>()
   for (const tag of data.tags) {
     const oldId = tag.id as string
     const name = tag.name as string
-    const author = (tag.author_installation_id as string | null | undefined) ?? null
-    const normalized = JSON.stringify([author ?? '', name.toLowerCase()])
-    const hit = tagRepo.findTagIdByNameInsensitive(name, author) ?? pendingByName.get(normalized)
+    const deleted = (tag.deleted_at ?? null) !== null
+    const idTaken = tagRepo.tagIdExists(oldId)
+    const pendingKey = (by: string | null): string => JSON.stringify([by ?? '', name.toLowerCase()])
+    const liveTagOf = (by: string | null): string | undefined =>
+      tagRepo.findTagIdByNameInsensitive(name, by) ?? pendingByName.get(pendingKey(by))
+    let author = (tag.author_installation_id as string | null | undefined) ?? null
+    let hit = deleted ? undefined : liveTagOf(author)
+    if (!hit && !deleted && idTaken && author !== null) {
+      author = null
+      hit = liveTagOf(author)
+    }
     if (hit) {
       tagIdMap[oldId] = hit
       continue
     }
-    const newId = tagRepo.tagIdExists(oldId) ? randomUUID() : oldId
-    tagRowsToInsert.push({ ...tag, id: newId })
+    const needsNewId = (deleted && author === null) || idTaken
+    const newId = needsNewId ? randomUUID() : oldId
+    if (needsNewId && author === null) ownTagsWithNewId.push(newId)
+    tagRowsToInsert.push({ ...tag, id: newId, author_installation_id: author })
     tagIdMap[oldId] = newId
-    pendingByName.set(normalized, newId)
+    if (!deleted) pendingByName.set(pendingKey(author), newId)
   }
   const mapTag = (id: string): string => tagIdMap[id] ?? id
 
@@ -1460,6 +1481,10 @@ function insertImportedRows(
 
   caseRepo.importCaseRow(data.case, ctx)
   tagRepo.importTagRows(tagRowsToInsert)
+  // The archived signature covers the old id, and a member refuses a tag whose signature does not
+  // match, with every row that came with it. No other installation holds the new id, so this one
+  // signs the tag as its own, one that was another author's among them.
+  for (const id of ownTagsWithNewId) signLocalRow('tags', { id })
   // Exhibit rows travel verbatim from schema 6 so the source's numbers survive
   // (X18, X30). Before the Captures on purpose: `importCaptureRows` backfills a
   // row for any Capture still without one, which numbers an older archive's

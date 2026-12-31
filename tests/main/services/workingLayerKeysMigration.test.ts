@@ -178,13 +178,15 @@ describe('migration v39 (per-author working-layer keys)', () => {
     expect(rows('annotation_pins')).toEqual([])
   })
 
-  it('makes a tag name unique per author, with the same case rule', () => {
+  // Migration 55 replaced this block's name index: only this installation's own live tags have
+  // unique names now (liveTagNamesMigration.test.ts).
+  it('keeps a tag name unique for this installation only, with the same case rule', () => {
     // A raw INSERT, since createTag refuses a taken name before the index (#811).
     expect(() =>
       getDb().prepare("INSERT INTO tags (id, name) VALUES ('local-again', 'Evidence')").run()
     ).toThrow(/UNIQUE/)
     insertRemoteTag('remote-evidence', 'Evidence')
-    expect(() => insertRemoteTag('remote-again', 'Evidence')).toThrow(/UNIQUE/)
+    insertRemoteTag('remote-again', 'Evidence')
     insertRemoteTag('remote-lower', 'evidence')
     expect(
       (
@@ -192,7 +194,7 @@ describe('migration v39 (per-author working-layer keys)', () => {
           n: number
         }
       ).n
-    ).toBe(4)
+    ).toBe(5)
   })
 
   it('looks a name up among this installation’s tags only', () => {

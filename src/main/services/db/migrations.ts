@@ -2183,4 +2183,25 @@ export function runMigrations(db: Database.Database): void {
       db.pragma('user_version = 54')
     })()
   }
+
+  if (version < 55) {
+    db.transaction(() => {
+      // A tag name is unique among this installation's own live tags, and no longer among every
+      // author's rows and deleted rows. Another member's rows arrive one by one in version order,
+      // and a tag that member renamed can reach this copy after a new tag with the old name, or
+      // through another Case; v39's index refused the new tag, and with it every row of the
+      // session. A deleted tag of a Shared Case keeps its row, which refused a Case Archive import
+      // that brought a tag of that name.
+      //
+      // The old index refused every pair this one refuses, so no v54 database holds one. The index
+      // is dropped and made again, because a restored copy marked one version back runs this block
+      // again.
+      db.exec(`
+        DROP INDEX IF EXISTS idx_tags_author_name;
+        CREATE UNIQUE INDEX idx_tags_author_name
+          ON tags(name) WHERE author_installation_id IS NULL AND deleted_at IS NULL;
+      `)
+      db.pragma('user_version = 55')
+    })()
+  }
 }

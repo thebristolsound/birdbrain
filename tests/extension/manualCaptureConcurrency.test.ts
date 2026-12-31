@@ -71,6 +71,9 @@ const executeScriptCalls: Array<{
   func: () => unknown
   args?: unknown[]
 }> = []
+// What the page answers when its text is read. A test sets it to run the injected function over a
+// page of its own, or to fail the read.
+let readPageText: (func: () => unknown) => Promise<unknown> = async () => 'page text'
 // One pending saveAsMHTML callback per in-flight capture, in start order —
 // resolving one lets that capture finish while the other stays mid-frame
 const mhtmlCallbacks: Array<(blob: Blob) => void> = []
@@ -236,7 +239,7 @@ beforeAll(async () => {
     scripting: {
       executeScript: (details: { target: { tabId: number }; func: () => unknown }) => {
         executeScriptCalls.push(details)
-        return Promise.resolve([{ result: 'page text' }])
+        return readPageText(details.func).then((result) => [{ result }])
       }
     },
     action: {
@@ -710,6 +713,44 @@ describe('capture card acquisition boundary', () => {
       status: 'skipped',
       message: 'Capture stopped. Nothing saved.'
     })
+  })
+})
+
+// Text the page has not is not text that is empty (#2164): the app must be able to tell them apart.
+describe('the page text a manual capture sends (#2164)', () => {
+  const overPage = (body: unknown) => async (func: () => unknown) => {
+    vi.stubGlobal('document', { body })
+    try {
+      return func()
+    } finally {
+      vi.stubGlobal('document', undefined)
+    }
+  }
+
+  afterEach(() => {
+    readPageText = async () => 'page text'
+  })
+
+  it.each([
+    { page: 'has text', read: overPage({ innerText: 'Order 12' }), sent: 'Order 12' },
+    { page: 'has a body with no text', read: overPage({ innerText: '' }), sent: '' },
+    { page: 'has no body', read: overPage(null), sent: undefined },
+    {
+      page: 'cannot be read',
+      read: () => Promise.reject(new Error('Cannot access contents of the page')),
+      sent: undefined
+    }
+  ])('sends $sent for a page that $page', async ({ read, sent }) => {
+    readPageText = read
+    const archive = mhtmlCallbacks.length
+    const upload = uploadResolvers.length
+    dispatch({ type: 'MANUAL_CAPTURE', tabId: TAB.id, caseId: 'case-a' })
+    await flush()
+    mhtmlCallbacks[archive](new Blob(['mhtml-text']))
+    await flush()
+    uploadResolvers[upload](UPLOAD_RESULT)
+    await flush()
+    expect(vi.mocked(sendMhtmlCapture).mock.lastCall?.[0].textContent).toBe(sent)
   })
 })
 

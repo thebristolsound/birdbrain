@@ -13,8 +13,9 @@ import type { TabRecording } from '@main/services/launchedBrowser/tabRecording'
 // The live Selector check (#2423; spec, "Selector matching and passive capture"). After a
 // main-frame document commits in a recorded tab, goes quiet and has loaded, the engine reads the
 // page's text in an isolated world, and the extraction process tests the Active Case's enabled
-// Selectors against it with the ingest rule. A result belongs to the navigation it was read from.
-// The check writes nothing: Persisted Matches still come only from ingest.
+// Selectors against it with the ingest rule, except that a page with no body is checked as empty
+// text, where ingest skips it (#2164). A result belongs to the navigation it was read from. The
+// check writes nothing: Persisted Matches still come only from ingest.
 //
 // Checks reach the extraction process one at a time, and a tab is read only when its turn comes,
 // so a burst of page loads puts at most one check ahead of a stored Capture's extraction, and a
@@ -31,10 +32,11 @@ export const SELECTOR_CHECK_TIMINGS = {
 
 const WORLD_NAME = 'birdbrain-selector-check'
 
-// The text a clicked Capture stores (captureTab.ts), read once the document has loaded and only
-// while the page's own address is one the exclusion screen passed: null while it loads, false
-// once it is elsewhere. The addresses enter as a JSON array, which is a JavaScript literal, so no
-// character of one can change what the expression does.
+// The text a clicked Capture stores (captureTab.ts), or "" for a page with no body, where that
+// Capture has no text. It is read once the document has loaded and only while the page's own
+// address is one the exclusion screen passed: null while it loads, false once it is elsewhere.
+// The addresses enter as a JSON array, which is a JavaScript literal, so no character of one can
+// change what the expression does.
 function readTextExpression(addresses: readonly string[]): string {
   return (
     `${JSON.stringify(addresses)}.includes(location.href) ? (document.readyState === ` +

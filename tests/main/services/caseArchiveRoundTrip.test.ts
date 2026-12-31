@@ -137,6 +137,7 @@ describe('case archive round-trip fidelity (repo bulk ops)', () => {
       hash: 'h1',
       timestamp: '2026-01-01T00:00:00Z',
       textContent: 'alpha text',
+      textRead: true,
       format: 'mhtml',
       mhtmlPath: `${c.id}/cap1.mhtml`,
       sizeBytes: 111,
@@ -152,6 +153,7 @@ describe('case archive round-trip fidelity (repo bulk ops)', () => {
       hash: 'h2',
       timestamp: '2026-01-02T00:00:00Z',
       textContent: 'bravo text',
+      textRead: false,
       format: 'mhtml',
       method: 'background',
       supersedesCaptureId: cap1.id,
@@ -351,6 +353,7 @@ describe('case archive round-trip fidelity (repo bulk ops)', () => {
     expect(imported2.supersedes_capture_id).toBe(mapId(cap1.id)) // REMAPPED, not copied
     expect(imported2.method).toBe('background') // non-default survived
     expect(imported2.consent_suppression).toBe('filter-list')
+    expect(imported2.text_read).toBe(0) // a stored 0 stays apart from null (#2164)
     expect(imported2).toMatchObject(engineColumns)
     expect(imported2).toMatchObject({
       persona_id: 'persona-exporter', // copied, not remapped
@@ -367,6 +370,7 @@ describe('case archive round-trip fidelity (repo bulk ops)', () => {
     const source1 = src.captures.find((r) => r.id === cap1.id) as Row
     expect(source1.last_verified_status).toBe('verified')
     const imported1 = collectCapturesForCase(NEW_CASE).find((r) => r.id === mapId(cap1.id)) as Row
+    expect(imported1.text_read).toBe(1)
     expect(imported1.last_verified_at).toBeNull()
     expect(imported1.last_verified_hash).toBeNull()
     expect(imported1.last_verified_status).toBeNull()

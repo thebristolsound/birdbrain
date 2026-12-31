@@ -24,6 +24,10 @@ import {
 import { PinShape } from '@renderer/components/captures/annotation/shapes/PinShape'
 import { PinWarningBadge } from '@renderer/components/captures/annotation/shapes/PinWarningBadge'
 import { pinsUnderRedaction } from '@renderer/components/captures/annotation/pinWarning'
+import {
+  REDACTION_TEXT,
+  type RedactionScope
+} from '@renderer/components/captures/annotation/redactionScope'
 import { isPin } from '@renderer/components/captures/annotation/pinGeometry'
 import { ShapeSlot } from '@renderer/components/captures/annotation/ShapeSlot'
 import {
@@ -75,6 +79,8 @@ interface Props {
   editable?: boolean
   // The report's look: every mark in the order the report prints it, Redactions solid black.
   preview?: boolean
+  // Which export hides what a Redaction covers, for the words on the canvas.
+  redactionScope?: RedactionScope
   tool?: AnnotationTool
   color?: string
   strokeWidth?: number
@@ -202,6 +208,7 @@ export function AnnotationCanvas(props: Props) {
     onShapeChange,
     editable = false,
     preview = false,
+    redactionScope = 'report',
     tool = 'select',
     color = '#ef4444',
     strokeWidth = 3,
@@ -922,6 +929,7 @@ export function AnnotationCanvas(props: Props) {
           appear={s.id === appearingId}
           printed={preview}
           tagged={member === undefined}
+          scope={redactionScope}
         />
       )
     }
@@ -1055,6 +1063,7 @@ export function AnnotationCanvas(props: Props) {
                   scale={scale}
                   imageWidth={imageWidth}
                   imageHeight={imageHeight}
+                  text={REDACTION_TEXT[redactionScope].pinWarning}
                 />
               </Group>
             ))}
@@ -1088,6 +1097,7 @@ export function AnnotationCanvas(props: Props) {
               scale={scale}
               imageWidth={imageWidth}
               imageHeight={imageHeight}
+              text={REDACTION_TEXT[redactionScope].pinWarning}
             />
           </ShapeSlot>
         ))}

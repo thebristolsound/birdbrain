@@ -56,6 +56,9 @@ let mhtmlFails = false
 let archivesGone = 0
 // Makes captureVisibleTab reject, as Chrome does when it refuses the visible-area frame.
 let viewportRefused = false
+// What the page answers when its text is read, given the injected function.
+const PAGE_TEXT = async (): Promise<unknown> => 'page text'
+let readPageText: (func: () => unknown) => Promise<unknown> = PAGE_TEXT
 const FULL_PAGE_SHOT = { screenshot: 'data:image/png;base64,AAAA' }
 let fullPageResponse: Record<string, unknown> = FULL_PAGE_SHOT
 // What chrome.tabs.get answers once the frames are in — the navigation cases
@@ -229,7 +232,8 @@ beforeAll(async () => {
       }
     },
     scripting: {
-      executeScript: () => Promise.resolve([{ result: 'page text' }])
+      executeScript: ({ func }: { func: () => unknown }) =>
+        readPageText(func).then((result) => [{ result }])
     },
     action: {
       setIcon: () => Promise.resolve(),
@@ -261,6 +265,7 @@ beforeEach(() => {
   archivesGone = 0
   mhtmlFails = false
   viewportRefused = false
+  readPageText = PAGE_TEXT
   fullPageResponse = FULL_PAGE_SHOT
   tabAfterFrames = TAB
   tabGetQueue = []
@@ -385,6 +390,35 @@ describe('SELECTION_ACTION: tag and quote ride the #392 attach endpoints', () =>
     expect(call.payload.mhtml).toBeInstanceOf(Blob)
     expect(call.payload.screenshot).toBeInstanceOf(Blob)
     expect(call.payload.title).toBe('Example')
+  })
+
+  const overPage = (body: unknown) => async (func: () => unknown) => {
+    vi.stubGlobal('document', { body })
+    try {
+      return func()
+    } finally {
+      vi.stubGlobal('document', undefined)
+    }
+  }
+
+  it.each([
+    { page: 'has text', read: overPage({ innerText: 'Order 12' }), sent: 'Order 12' },
+    { page: 'has a body with no text', read: overPage({ innerText: '' }), sent: '' },
+    { page: 'has no body', read: overPage(null), sent: undefined },
+    {
+      page: 'cannot be read',
+      read: () => Promise.reject(new Error('Cannot access contents of the page')),
+      sent: undefined
+    }
+  ])('attaches $sent as the text of a page that $page (#2164)', async ({ read, sent }) => {
+    readPageText = read
+    const response = (await dispatchWithResponse({
+      type: 'SELECTION_ACTION',
+      action: 'tag',
+      text: 'evil@example.com'
+    })) as SelectionActionResponse
+    expect(response.ok).toBe(true)
+    expect(vi.mocked(applyTagToUrl).mock.calls[0][0].payload.textContent).toBe(sent)
   })
 
   it('takes both archives before the screenshot starts when the first cannot be read', async () => {

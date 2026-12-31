@@ -119,6 +119,8 @@ export interface InsertCaptureParams {
   screenshotPath?: string
   headers?: string
   textContent?: string
+  // Whether the page had text to read, '' included (#2164). Absent when the writer cannot say.
+  textRead?: boolean
   format?: 'html' | 'mhtml'
   mhtmlPath?: string
   screenshotHash?: string
@@ -213,7 +215,8 @@ export const CAPTURE_COLUMNS: ReadonlyArray<{ column: string; default: unknown }
   { column: 'linked_from_content_hash', default: null },
   { column: 'link_href', default: null },
   { column: 'persona_id', default: null },
-  { column: 'persona_label', default: null }
+  { column: 'persona_label', default: null },
+  { column: 'text_read', default: null }
 ]
 
 const ARTIFACT_PATH_COLUMNS = new Set(['html_path', 'screenshot_path', 'mhtml_path'])
@@ -266,6 +269,7 @@ export const insertCapture = function (params: InsertCaptureParams & { id?: stri
     trusted_time_status: null,
     screenshot_hash: params.screenshotHash ?? null,
     text_hash: params.textHash ?? null,
+    text_read: params.textRead === undefined ? null : params.textRead ? 1 : 0,
     tls_cert_chain: params.tlsCertChain ?? null,
     method: params.method ?? null,
     supersedes_capture_id: params.supersedesCaptureId ?? null,
@@ -562,6 +566,7 @@ function rowToCapture(row: Record<string, unknown>): Capture {
     mhtmlPath: (row.mhtml_path as string) || undefined,
     screenshotHash: (row.screenshot_hash as string) || undefined,
     textHash: (row.text_hash as string) || undefined,
+    textRead: row.text_read === 1 ? true : row.text_read === 0 ? false : undefined,
     tlsCertChain: parseTlsCertChain(row.tls_cert_chain),
     transactionRecordHash: parseMirroredHash(row.transaction_record_hash),
     pdfHash: parseMirroredHash(row.pdf_hash),
@@ -608,7 +613,8 @@ export function collectCaptureFavoritesForCase(caseId: string): Record<string, u
 // Rows come from a (possibly old-epoch) archive: missing keys fall back to the
 // drift-tested CAPTURE_COLUMNS defaults. id/case_id/supersedes_capture_id/
 // duplicate_of_capture_id/linked_from_capture_id are remapped, the verification
-// result is cleared; every capture gets a capture_texts row via ctx.getText.
+// result is cleared, and a `text_read` other than 0 or 1 becomes null; every capture gets a
+// capture_texts row via ctx.getText.
 export function importCaptureRows(rows: Record<string, unknown>[], ctx: ImportCtx): void {
   const d = getDb()
   const insertCap = d.prepare(CAPTURE_INSERT_SQL)
@@ -640,6 +646,10 @@ export function importCaptureRows(rows: Record<string, unknown>[], ctx: ImportCt
         }
         if (c.column === 'linked_from_capture_id') {
           return cap.linked_from_capture_id ? ctx.mapId(cap.linked_from_capture_id as string) : null
+        }
+        // Unknown unless the archive says 0 or 1: Selector matching reads this column.
+        if (c.column === 'text_read') {
+          return cap.text_read === 0 || cap.text_read === 1 ? cap.text_read : null
         }
         return cap[c.column] ?? c.default ?? null
       })

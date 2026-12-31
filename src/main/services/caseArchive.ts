@@ -218,7 +218,11 @@ import type {
 // carry a Mention of type `exhibit`. A Birdbrain from before it rejects the
 // type in parseNoteDoc and abandons the import with a schema error, as at 3, so
 // the gate refuses and asks for an update.
-export const CASE_ARCHIVE_SCHEMA_VERSION = 19
+// 20 since whether a Capture's text was read (#2164, schema v52): data.json's captures carry
+// `text_read`. A Birdbrain from before it drops the column without an error, so a Capture whose
+// text is known to be empty becomes one whose text is unknown, which Selector matching skips. The
+// gate refuses instead. An archive written before this bump imports with the column NULL.
+export const CASE_ARCHIVE_SCHEMA_VERSION = 20
 
 export interface CaseArchiveData {
   case: Record<string, unknown>

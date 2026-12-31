@@ -64,7 +64,10 @@ When a token comes first, the report, the Certification, the PDF header, and the
 standalone verifier state the latest time that a token ahead of the capture's
 manifest entry gives, the TSA identity when the token names one, and the number of
 the entry that holds the token. That token can belong to any exhibit in the same
-chain, including a deleted one or one that the export leaves out.
+chain, including a deleted one or one that the export leaves out. Tokens of several
+known services over one manifest entry count as one, with the earliest of their
+times, so that one fast clock does not set the limit. When those times differ by
+more than five minutes, all four state each time and no single limit.
 
 What the limit shows, and what it does not:
 
@@ -513,10 +516,12 @@ capture's content hash, and reads from the token the TSA
 identity and stamped time. The **canonical**, court-facing verification is stock
 `openssl ts -verify` against the TSA chain (decision D5 / #113); Birdbrain never
 hand-rolls CMS signature cryptography. The `verify.sh` script in an evidence
-package runs that check when the package encloses the TSA's root certificate,
-as it does when the default TSA is the one set at export. This keeps the
-authoritative check in a
-ubiquitous, independently-audited tool rather than in Birdbrain's own code.
+package runs that check on each token it needs that names a service whose root
+certificate the package encloses. A package encloses the root of each service
+Birdbrain knows that a token in its chains names, whichever TSA is set at export.
+The versions from v1.0.1-beta.22 to v1.0.1-beta.27 went by the TSA set at export
+instead. This keeps the authoritative check in a ubiquitous, independently-audited
+tool rather than in Birdbrain's own code.
 
 ### What the documents in older packages overstate
 
@@ -572,24 +577,40 @@ attests, in the order of each chain. On macOS, use `shasum -a 256` in place of
 `sha256sum`.
 
 ```sh
+value_size() { # leaves in $size the length of the value in $row, header included
+  size=${row#*hl=}; size=${size%% cons:*}
+  size="${size%% *}+${size##*[ =]}"
+  case "$size" in *[!0-9+]* | +* | *+) return 1 ;; esac
+  size=$(($size))
+}
 parse_der() { # output file, asn1parse arguments
   parsed_to=$1; shift
   openssl asn1parse -inform DER "$@" >"$parsed_to" 2>/dev/null && return
-  read -r extent <"$parsed_to" || return 1
-  extent=${extent#*hl=}; extent=${extent%% cons:*}
-  extent="${extent%% *}+${extent##*[ =]}"
-  case "$extent" in *[!0-9+]* | +* | *+) return 1 ;; esac
-  openssl asn1parse -inform DER "$@" -length "$(($extent))" >"$parsed_to" 2>/dev/null
+  IFS= read -r row <"$parsed_to" && value_size || return 1
+  openssl asn1parse -inform DER "$@" -length "$size" >"$parsed_to" 2>/dev/null
+}
+first_rows() { # asn1parse output, how the value in each of its first rows begins: leaves the last in $row
+  parsed_from=$1; shift
+  while [ "$#" -gt 0 ]; do
+    IFS= read -r row || return 1
+    case "${row#*: }" in $1*) shift ;; *) return 1 ;; esac
+  done <"$parsed_from"
 }
 token_imprint() { # token file, scratch file
-  parse_der "$2" -in "$1" || return 1
-  octets=$(grep -m1 "OCTET STRING" "$2") || return 1
-  offset=${octets%%:*}
-  parse_der "$2" -in "$1" -strparse "${offset##* }" || return 1
-  octets=$(grep -m1 "OCTET STRING" "$2") || return 1
-  octets=${octets#*:*:}
-  case "${octets%%:*}" in *"[HEX DUMP]") ;; *) return 1 ;; esac
-  printf "%s\n" "${octets#*:}" | tr A-F a-f
+  parse_der "$2" -in "$1" &&
+    first_rows "$2" SEQUENCE 'OBJECT*:pkcs7-signedData' 'cont ? 0 ]' SEQUENCE INTEGER SET &&
+    value_size || return 1
+  # The signed content follows that set. What stands after the token may end this in an error.
+  offset=${row%%:*}; offset=$((${offset##* } + size))
+  openssl asn1parse -inform DER -in "$1" -offset "$offset" >"$2" 2>/dev/null || :
+  first_rows "$2" SEQUENCE 'OBJECT*:id-smime-ct-TSTInfo' 'cont ? 0 ]' 'OCTET STRING' || return 1
+  row=${row%%:*}
+  parse_der "$2" -in "$1" -strparse "$((offset + ${row##* }))" || return 1
+  set -- "$2" SEQUENCE INTEGER OBJECT SEQUENCE SEQUENCE OBJECT
+  first_rows "$@" 'OCTET STRING' || first_rows "$@" NULL 'OCTET STRING' || return 1
+  octets=${row#*:*:}
+  case "${octets%%:*}" in *'[HEX DUMP]') ;; *) return 1 ;; esac
+  printf '%s\n' "${octets#*:}" | tr A-F a-f
 }
 hash=<contentHash>
 chains=$(mktemp)
@@ -645,12 +666,15 @@ openssl ts -verify -digest <contentHash> -in timestamps/<token>.tst -token_in \
   -CAfile tsa-root.pem -untrusted tsa-intermediates.pem
 ```
 
-If `tsa-root.pem` is absent, the package encloses no anchor. Birdbrain encloses
-one only when its default authority is the one set at export. If `evidence.json`
-still lists the file, it is missing from this copy, and step 1 of `VERIFY.md`
-fails. Either way, obtain the root of the authority that signed the token yourself
-and pass it as `-CAfile`; step 6c of `VERIFY.md` shows how to read which authority
-that is. Until you do, this check is incomplete, not failed. Never use
+If `tsa-root.pem` is absent, the package encloses no anchor. These versions
+enclosed one only when the default authority was the one set at export. If
+`evidence.json` still lists the file, it is missing from this copy, and step 1 of
+`VERIFY.md` fails. Either way, obtain the root of the authority that signed the
+token yourself and pass it as `-CAfile`; step 6c of `VERIFY.md` shows how to read
+which authority that is. Until you do, this check is incomplete, not failed. A
+token that names another service than the one the enclosed root belongs to is also
+not fully checked, whatever OpenSSL prints for the enclosed root, until you have
+that service's own root. Never use
 `tsa-intermediates.pem` as `-CAfile`: those certificates came out of the tokens
 you are checking, so they prove nothing.
 

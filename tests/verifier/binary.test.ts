@@ -432,8 +432,9 @@ describe.skipIf(!HAS_VERIFIER_BINARY)('built verifier binary', () => {
     const proc = spawnSync(binaryPath, [receiptDir], { encoding: 'utf-8' })
     expect(proc.status, proc.stdout + proc.stderr).toBe(0)
     expect(proc.stdout).toContain('RESULT: PASS')
+    expect(proc.stdout).toContain(`[PASS] merge ${mergeIndex} receipt timestamp — rfc3161 at `)
     expect(proc.stdout).toContain(
-      `[PASS] merge ${mergeIndex} receipt timestamp — rfc3161 per ${RECEIPT_TSA} at `
+      `; the token names ${RECEIPT_TSA}, which this verifier does not confirm — the token at index `
     )
     rmSync(receiptDir, { recursive: true, force: true })
   })

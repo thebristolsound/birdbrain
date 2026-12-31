@@ -53,6 +53,8 @@ export interface ReceiptPackageOptions {
   // The receipt stamp's signature is rewritten, so the exporter's chain breaks
   // at that line.
   breakAtReceipt?: boolean
+  // More receipt stamps over the same `merge` (#587), after the first.
+  moreReceipts?: Array<{ tsaDnsName: string; genTime: Date }>
   // The Owner's chain goes on with a `timestamping` entry and a chain anchor
   // (#586): an entry stamp over that entry, which is no `merge`. Written as
   // `sound`, or with one fault: over a hash its chain does not have, with no
@@ -151,7 +153,12 @@ const mergeEntry = (
   schemaVersion: 4
 })
 
-const receiptEntry = (entryHash: string, imprint: string | null, by: typeof OWNER) => ({
+const receiptEntry = (
+  entryHash: string,
+  imprint: string | null,
+  by: typeof OWNER,
+  stated = { genTime: RECEIPT_TIME, tsaDnsName: RECEIPT_TSA }
+) => ({
   type: 'timestamp',
   caseId: RECEIPT_CASE_ID,
   captureContentHash: entryHash,
@@ -160,11 +167,7 @@ const receiptEntry = (entryHash: string, imprint: string | null, by: typeof OWNE
   ...(imprint === null
     ? {}
     : {
-        tsaToken: buildSyntheticToken({
-          contentHash: imprint,
-          genTime: RECEIPT_TIME,
-          tsaDnsName: RECEIPT_TSA
-        }).toString('base64')
+        tsaToken: buildSyntheticToken({ contentHash: imprint, ...stated }).toString('base64')
       }),
   ...by,
   schemaVersion: 4
@@ -233,6 +236,9 @@ export function writeReceiptPackage(
       options.breakAtReceipt ? signEntryHash('d'.repeat(64)) : undefined
     )
     result.receiptIndex = owner.head.index
+    for (const stated of options.moreReceipts ?? []) {
+      owner.append(receiptEntry(mergeHash, mergeHash, OWNER, stated))
+    }
   }
   if (options.anchor) {
     const hash = owner.append(timestampingEntry(true, OWNER))

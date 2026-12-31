@@ -250,6 +250,22 @@ describe('buildPdfMetadataRows — the time limit of a Capture with no token (#7
     )
   })
 
+  // #587
+  it('names every token where the services that stamped one entry differ', () => {
+    const { stampedAt } = LIMIT
+    const later = { stampedAt: '2026-08-17T10:00:04.000Z', tsaName: 'DigiCert', stampIndex: 3 }
+    const row = trustedTimeRow(
+      undefined,
+      { trustedTime: 'none' },
+      { ...LIMIT, group: { targetIndex: 1, times: [LIMIT, later] } }
+    )
+
+    expect(row).toContain(`freetsa.org states ${stampedAt}`)
+    expect(row).toContain(`DigiCert states ${later.stampedAt}`)
+    expect(row).not.toContain('signed no earlier than')
+    expect(row).toContain('The tokens are not in this PDF')
+  })
+
   it('is not printed for a stamped Capture', () => {
     const stamped: TrustedTimeResult = {
       trustedTime: 'rfc3161',

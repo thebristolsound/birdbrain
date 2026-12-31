@@ -74,6 +74,7 @@ import { followByHand, type HandReading } from '../../helpers/imprintByHand'
 import { HAS_JQ } from '../../helpers/jq'
 import { HAS_OPENSSL } from '../../helpers/openssl'
 import { createLocalTsa, type LocalTsa } from '../../helpers/localTsa'
+import { disposeStandIns, standInServices } from '../../helpers/standInServices'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 import { extractRunbookBlocks, runRunbookBlocks } from '../../helpers/runbookBlocks'
 import { runVerifyScript } from '../../helpers/verifyScript'
@@ -101,22 +102,14 @@ vi.mock('@main/services/tlsCertChain', async (importOriginal) => {
   return { ...actual, fetchCertChain: vi.fn(async () => null) }
 })
 
-// The receipt stamp tests (#1515) replace the bundled DigiCert root with a
-// throwaway local TSA's, as verifyRunbookExecution.test.ts does, so the
-// package encloses the root its receipt token chains to. Empty until those
-// tests set it, so every other test exports exactly as before.
-const localRoot = vi.hoisted(() => ({ pem: '' }))
-
-vi.mock('@main/services/tsaTrust', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@main/services/tsaTrust')>()
-  return {
-    ...actual,
-    getTsaTrustBundle: (tsaUrl: string) =>
-      localRoot.pem === ''
-        ? actual.getTsaTrustBundle(tsaUrl)
-        : { pem: localRoot.pem, bundled: true }
-  }
+// The receipt stamp tests (#1515) need tokens over hashes they control, so local
+// authorities stand in for the listed services, as in verifyRunbookExecution.test.ts.
+vi.mock('@shared/verify/tsaServices', async (importOriginal) => {
+  const { withStandInRoots } = await import('../../helpers/standInServices')
+  return withStandInRoots(await importOriginal())
 })
+
+afterAll(disposeStandIns)
 
 interface KeyPair {
   publicKey: string
@@ -2070,13 +2063,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
     let tsa: LocalTsa
 
     beforeAll(() => {
-      tsa = createLocalTsa()
-      localRoot.pem = tsa.rootPem
-    })
-
-    afterAll(() => {
-      tsa?.dispose()
-      localRoot.pem = ''
+      tsa = standInServices().digicert
     })
 
     /** Adds a document holding `content` to `chain`, and its author's own stamp over it. */
@@ -2109,7 +2096,9 @@ describe('Shared Case export, import and fork (#1511)', () => {
 
     /** The imprint block of a document, run by hand over `hash` in the package. */
     function byHand(text: string, dir: string, hash: string) {
-      const blocks = extractRunbookBlocks(text).filter(({ code }) => code.includes('asn1parse'))
+      const blocks = extractRunbookBlocks(text).filter(({ code }) =>
+        code.includes('token_imprint() {')
+      )
       expect(blocks).toHaveLength(1)
       const code = blocks[0].code.split('<contentHash>').join(hash)
       const { status, stdout } = spawnSync('sh', ['-c', code], { cwd: dir, encoding: 'utf-8' })
@@ -2313,20 +2302,29 @@ describe('Shared Case export, import and fork (#1511)', () => {
   // so the anchor is the root it chains to (see helpers/localTsa.ts).
   describe('receipt stamps (#1515)', () => {
     const RUNS = HAS_OPENSSL && HAS_JQ
+    // Stands in for DigiCert.
     let tsa: LocalTsa | null = null
+    // Names no listed service.
     let otherTsa: LocalTsa | null = null
+    // Signs as DigiCert under a root of its own, as a forger would.
+    let forger: LocalTsa | null = null
+    const UNLISTED =
+      'the token names "O=Birdbrain Test,CN=Birdbrain Test TSA Root", and this package encloses ' +
+      'no root for that service'
 
     beforeAll(() => {
       if (!RUNS) return
-      tsa = createLocalTsa()
+      tsa = standInServices().digicert
       otherTsa = createLocalTsa()
-      localRoot.pem = tsa.rootPem
+      forger = createLocalTsa({
+        subject: '/O=DigiCert, Inc./CN=Forger',
+        issuer: '/O=DigiCert, Inc.'
+      })
     })
 
     afterAll(() => {
-      tsa?.dispose()
       otherTsa?.dispose()
-      localRoot.pem = ''
+      forger?.dispose()
     })
 
     // A receipt stamp over `hash`: `token` null leaves the entry tokenless.
@@ -2387,8 +2385,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
 
     const peerChain = memberChainPath(PEER_ID)
 
-    // The package with its enclosed anchor removed, from the index too, as an
-    // export under a non-default authority leaves it.
+    // The package with its enclosed root removed, from the index too.
     function withoutAnchor(dir: string): void {
       rmSync(join(dir, 'tsa-root.pem'), { force: true })
       const path = join(dir, 'evidence.json')
@@ -2420,12 +2417,13 @@ describe('Shared Case export, import and fork (#1511)', () => {
 
     // #2084: runs the receipt block under the harness, and under plain sh and
     // bash, which have no errexit and no pipefail, so a failure must leave the
-    // block as its own status. Each run prints `lines`; only `passes` exits 0.
+    // block as its own status. Each run prints `lines` and exits with `status`.
     function expectReceiptBlock(
       zip: Map<string, Buffer>,
       dir: string,
-      { passes, lines }: { passes: boolean; lines: string[] }
+      { status, lines }: { status: 0 | 1 | 3; lines: string[] }
     ): void {
+      const passes = status === 0
       const blocks = receiptBlocks(zip)
       expect(blocks).toHaveLength(1)
       const [block] = blocks
@@ -2436,8 +2434,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
         const plain = spawnSync(shell, ['-c', block.code], { cwd: dir, encoding: 'utf-8' })
         expect(plain.error).toBeUndefined()
         expect(plain.stdout.trim().split('\n'), shell).toEqual(lines)
-        if (passes) expect(plain.status, `${shell}: ${plain.stderr}`).toBe(0)
-        else expect(plain.status, shell).toBeGreaterThan(0)
+        expect(plain.status, `${shell}: ${plain.stderr}`).toBe(status)
       }
     }
 
@@ -2462,8 +2459,8 @@ describe('Shared Case export, import and fork (#1511)', () => {
 
       expect(runRunbookBlocks(receiptBlocks(zip), { cwd: dir }).stderr).toBe('')
       expectReceiptBlock(zip, dir, {
-        passes: true,
-        lines: ['receipt OK: merge #3 of manifest.jsonl']
+        status: 0,
+        lines: ['receipt OK: merge #3 of manifest.jsonl, DigiCert, tsa-root.pem']
       })
     })
 
@@ -2480,8 +2477,11 @@ describe('Shared Case export, import and fork (#1511)', () => {
       )
       expect(run.output).toContain('2 of its 2 token(s) over chain entries verified. One')
       expectReceiptBlock(zip, dir, {
-        passes: true,
-        lines: ['receipt OK: merge #3 of manifest.jsonl', `receipt OK: merge #1 of ${peerChain}`]
+        status: 0,
+        lines: [
+          'receipt OK: merge #3 of manifest.jsonl, DigiCert, tsa-root.pem',
+          `receipt OK: merge #1 of ${peerChain}, DigiCert, tsa-root.pem`
+        ]
       })
     })
 
@@ -2508,7 +2508,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
       )
       expect(run.output).not.toContain('merge entry 3')
       expectReceiptBlock(zip, dir, {
-        passes: false,
+        status: 1,
         lines: [`STAMP NAMES NO ENTRY: entry 2 of ${peerChain}`]
       })
     })
@@ -2525,7 +2525,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
           'so nothing states what it attests'
       ])
       expectReceiptBlock(zip, dir, {
-        passes: false,
+        status: 1,
         lines: ['STAMP NAMES NO ENTRY: entry 4 of manifest.jsonl']
       })
     })
@@ -2563,29 +2563,77 @@ describe('Shared Case export, import and fork (#1511)', () => {
         const lines = conformance.scriptOutput
         expect(lines).toContain(
           `merge entry 3: receipt timestamp entry 4 verifies to tsa-root.pem over the Entry Hash ` +
-            `${owner.hashes[3]} - a receipt of what its chain's writer held, not a trusted time ` +
+            `${owner.hashes[3]} (DigiCert) - a receipt of what its chain's writer held, not a trusted time ` +
             'for any Exhibit'
         )
         expect(lines).toContain(
           `entry 1 of ${PEER_ID}: chain anchor entry 2 verifies to tsa-root.pem over the ` +
-            `Entry Hash ${peer.hashes[1]} - a time by which the chain up to that entry existed, ` +
+            `Entry Hash ${peer.hashes[1]} (DigiCert) - a time by which the chain up to that entry existed, ` +
             'not a trusted time for any Exhibit'
         )
         expect(lines).toContain('2 of its 2 token(s) over chain entries verified. One')
         expect(lines).not.toContain('over merge entries')
         expectReceiptBlock(zip, dir, {
-          passes: true,
+          status: 0,
           lines: [
-            'receipt OK: merge #3 of manifest.jsonl',
-            `chain anchor OK: entry #1 of ${peerChain}`
+            'receipt OK: merge #3 of manifest.jsonl, DigiCert, tsa-root.pem',
+            `chain anchor OK: entry #1 of ${peerChain}, DigiCert, tsa-root.pem`
           ]
         })
       })
 
-      it.skipIf(!RUNS)('fails an anchor from another authority, naming its entry', async () => {
+      it.skipIf(!RUNS)('does not fully check an anchor of an unlisted service', async () => {
         const { peer } = peerAnchor(() => otherTsa!)
         const { dir, zip } = await exportPackage()
         // Structurally sound: the binary's check is the imprint, not the signer.
+        expect(failures(dir)).toEqual([])
+        const run = runVerifyScript(dir)
+        expect(run.status, run.output).toBe(3)
+        expect(run.output).toContain(
+          `INCOMPLETE [step 6] entry 1 of ${PEER_ID}: chain anchor entry 2: not fully checked: ` +
+            UNLISTED
+        )
+        const lines = [
+          'receipt OK: merge #3 of manifest.jsonl, DigiCert, tsa-root.pem',
+          `NOT FULLY CHECKED: entry #1 of ${peerChain}, entry 2: ${UNLISTED}`
+        ]
+        expectReceiptBlock(zip, dir, { status: 3, lines })
+
+        // `own_root`, as VERIFY.md says to set it, settles that token and changes no other.
+        const root = join(tempDir, 'own-root.pem')
+        const [block] = receiptBlocks(zip)
+        const withRoot = (issuer: LocalTsa) => {
+          writeFileSync(root, issuer.rootPem)
+          const code = block.code.replace('\nown_root=\n', `\nown_root=${root}\n`)
+          expect(code).not.toBe(block.code)
+          const { status, stdout } = spawnSync('sh', ['-c', code], { cwd: dir, encoding: 'utf-8' })
+          return { status, lines: stdout.trim().split('\n') }
+        }
+        expect(withRoot(otherTsa!)).toEqual({
+          status: 0,
+          lines: [lines[0], `chain anchor OK: entry #1 of ${peerChain}, your own root, ${root}`]
+        })
+        expect(withRoot(forger!)).toEqual({
+          status: 1,
+          lines: [lines[0], `CHAIN ANCHOR FAIL: entry #1 of ${peerChain}`]
+        })
+
+        // The recipe below the block, run as printed, takes the token from its chain.
+        const recipe = /`(jq -r '[^`]*subject == "entry"[^`]*<entryIndex>[^`]*' <chain>)`/.exec(
+          zip.get('VERIFY.md')!.toString('utf-8')
+        )![1]
+        const decode = `${recipe} | openssl base64 -d -A`
+          .replace('<entryIndex>', '2')
+          .replace('<chain>', peerChain)
+        const token = JSON.parse(peer.lines[2]) as { tsaToken: string }
+        expect(execFileSync('sh', ['-c', decode], { cwd: dir }).toString('base64')).toBe(
+          token.tsaToken
+        )
+      })
+
+      it.skipIf(!RUNS)('fails an anchor that names a listed service falsely', async () => {
+        peerAnchor(() => forger!)
+        const { dir, zip } = await exportPackage()
         expect(failures(dir)).toEqual([])
         const run = runVerifyScript(dir)
         expect(run.status, run.output).toBe(1)
@@ -2594,34 +2642,12 @@ describe('Shared Case export, import and fork (#1511)', () => {
             'tsa-root.pem'
         )
         expectReceiptBlock(zip, dir, {
-          passes: false,
+          status: 1,
           lines: [
-            'receipt OK: merge #3 of manifest.jsonl',
+            'receipt OK: merge #3 of manifest.jsonl, DigiCert, tsa-root.pem',
             `CHAIN ANCHOR FAIL: entry #1 of ${peerChain}`
           ]
         })
-
-        // The recipe VERIFY.md states below the block, run as printed: the token verifies to
-        // its own authority's root, and to no other.
-        const recipe = /`(jq -r '[^`]*<entryHash>[^`]*' <chain>)`/.exec(
-          zip.get('VERIFY.md')!.toString('utf-8')
-        )![1]
-        const token = join(tempDir, 'anchor.tst')
-        const decode = `${recipe} | openssl base64 -d -A`
-          .replace('<entryHash>', peer.hashes[1])
-          .replace('<chain>', peerChain)
-        writeFileSync(token, execFileSync('sh', ['-c', decode], { cwd: dir }))
-        const verifiesTo = (issuer: LocalTsa): boolean => {
-          const root = join(tempDir, 'root.pem')
-          writeFileSync(root, issuer.rootPem)
-          const over = ['-digest', peer.hashes[1], '-in', token, '-token_in']
-          const chain = ['-CAfile', root, '-untrusted', 'tsa-intermediates.pem']
-          return (
-            spawnSync('openssl', ['ts', '-verify', ...over, ...chain], { cwd: dir }).status === 0
-          )
-        }
-        expect(verifiesTo(otherTsa!)).toBe(true)
-        expect(verifiesTo(tsa!)).toBe(false)
       })
 
       it.skipIf(!RUNS)('fails an anchor that carries no token', async () => {
@@ -2633,9 +2659,9 @@ describe('Shared Case export, import and fork (#1511)', () => {
           `FAIL [step 6] entry 1 of ${PEER_ID}: its chain anchor entry 2 carries no token`
         ])
         expectReceiptBlock(zip, dir, {
-          passes: false,
+          status: 1,
           lines: [
-            'receipt OK: merge #3 of manifest.jsonl',
+            'receipt OK: merge #3 of manifest.jsonl, DigiCert, tsa-root.pem',
             `STAMP HAS NO TOKEN: entry 2 of ${peerChain}`
           ]
         })
@@ -2699,48 +2725,73 @@ describe('Shared Case export, import and fork (#1511)', () => {
     )
 
     it.skipIf(!RUNS)(
-      'counts the receipt among the tokens left unverified without an anchor',
+      'fails the missing root of a receipt token and leaves the token not fully checked',
       async () => {
         receiptReplica(() => tsa!)
         const { dir } = await exportPackage()
         withoutAnchor(dir)
 
         const run = runVerifyScript(dir)
-        expect(run.status, run.output).toBe(3)
+        expect(run.status, run.output).toBe(1)
         expect(run.output).toContain(
-          'INCOMPLETE [step 6] 1 signed token(s) were not verified: no anchor is enclosed for ' +
-            'this script to name'
+          'INCOMPLETE [step 6] merge entry 3: receipt timestamp entry 4: not fully checked: the ' +
+            'token names DigiCert, and this package holds no tsa-root.pem that can be used'
         )
+        expect(failLines(run.output)).toEqual([
+          'FAIL [step 6] tsa-root.pem is missing: Birdbrain encloses it whenever a token names ' +
+            'DigiCert'
+        ])
         expect(run.output).not.toContain('merge entry 3: receipt timestamp entry 4 verifies')
       }
     )
 
-    it.skipIf(!RUNS)('fails a receipt token from another authority, naming the merge', async () => {
+    it.skipIf(!RUNS)('does not fully check a receipt token of an unlisted service', async () => {
       receiptReplica(() => otherTsa!)
       const { dir, zip } = await exportPackage()
       // Structurally sound: the binary's check is the imprint, not the signer.
       expect(failures(dir)).toEqual([])
+      expect(zip.has('tsa-root.pem')).toBe(false)
+
+      const run = runVerifyScript(dir)
+      expect(run.status, run.output).toBe(3)
+      expect(run.output).toContain(
+        `INCOMPLETE [step 6] merge entry 3: receipt timestamp entry 4: not fully checked: ${UNLISTED}`
+      )
+      // The member's chain, read after the Owner's, holds no receipt.
+      expect(zip.has(peerChain)).toBe(true)
+      expect(receiptsIn(zip, peerChain)).toEqual([])
+      expectReceiptBlock(zip, dir, {
+        status: 3,
+        lines: [`NOT FULLY CHECKED: merge #3 of manifest.jsonl, entry 4: ${UNLISTED}`]
+      })
+    })
+
+    it.skipIf(!RUNS)('fails a receipt token that names a listed service falsely', async () => {
+      receiptReplica(() => forger!)
+      const { dir, zip } = await exportPackage()
+      expect(failures(dir)).toEqual([])
+      expect(zip.has('tsa-root.pem')).toBe(true)
 
       const run = runVerifyScript(dir)
       expect(run.status, run.output).toBe(1)
       expect(run.output).toContain(
         'FAIL [step 6] merge entry 3: receipt timestamp entry 4 does not verify to tsa-root.pem'
       )
-      // The member's chain, read after the Owner's, holds no receipt.
-      expect(zip.has(peerChain)).toBe(true)
-      expect(receiptsIn(zip, peerChain)).toEqual([])
       expectReceiptBlock(zip, dir, {
-        passes: false,
+        status: 1,
         lines: ['RECEIPT FAIL: merge #3 of manifest.jsonl']
       })
     })
 
     it.skipIf(!RUNS)('fails a receipt token from the anchor over another hash', async () => {
-      receiptReplica(() => tsa!, { imprint: 'c'.repeat(64) })
+      const { owner } = receiptReplica(() => tsa!, { imprint: 'c'.repeat(64) })
       const { dir, zip } = await exportPackage()
       expectReceiptBlock(zip, dir, {
-        passes: false,
-        lines: ['RECEIPT FAIL: merge #3 of manifest.jsonl']
+        status: 1,
+        lines: [
+          'RECEIPT FAIL: merge #3 of manifest.jsonl, the token attests another hash than ' +
+            owner.hashes[3]
+        ]
       })
     })
 
@@ -2749,13 +2800,13 @@ describe('Shared Case export, import and fork (#1511)', () => {
     it.skipIf(!RUNS)(
       "fails the Owner's receipt when a member chain read after it verifies",
       async () => {
-        peerReceipt(receiptReplica(() => otherTsa!))
+        peerReceipt(receiptReplica(() => forger!))
         const { dir, zip } = await exportPackage()
         expectReceiptBlock(zip, dir, {
-          passes: false,
+          status: 1,
           lines: [
             'RECEIPT FAIL: merge #3 of manifest.jsonl',
-            `receipt OK: merge #1 of ${peerChain}`
+            `receipt OK: merge #1 of ${peerChain}, DigiCert, tsa-root.pem`
           ]
         })
       }
@@ -2768,9 +2819,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
       async () => {
         ownerReplica((owner) => {
           const { heads } = JSON.parse(owner.lines[3]) as { heads: unknown[] }
-          owner.append(
-            receiptStamp(owner.hashes[3], otherTsa!.issueToken(owner.hashes[3]), LOCAL())
-          )
+          owner.append(receiptStamp(owner.hashes[3], forger!.issueToken(owner.hashes[3]), LOCAL()))
           owner.append({
             type: 'merge',
             caseId,
@@ -2784,10 +2833,10 @@ describe('Shared Case export, import and fork (#1511)', () => {
         const { dir, zip } = await exportPackage()
         expect(receiptsIn(zip, 'manifest.jsonl')).toHaveLength(2)
         expectReceiptBlock(zip, dir, {
-          passes: false,
+          status: 1,
           lines: [
             'RECEIPT FAIL: merge #3 of manifest.jsonl',
-            'receipt OK: merge #5 of manifest.jsonl'
+            'receipt OK: merge #5 of manifest.jsonl, DigiCert, tsa-root.pem'
           ]
         })
       }

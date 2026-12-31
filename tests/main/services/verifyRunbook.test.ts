@@ -7,6 +7,7 @@ import { KEY_COMPARISON, VERIFY_RECIPES } from '@main/services/verifyProcedure'
 import { buildVerifyRunbook } from '@main/services/verifyRunbook'
 import { VERIFY_SCRIPT } from '@main/services/verifyScript'
 import { GITHUB_RELEASES_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
+import { KNOWN_TSA_SERVICES } from '@shared/verify/tsaServices'
 import { extractRunbookBlocks } from '../../helpers/runbookBlocks'
 
 // ADR-0023: the package names the manifest schema version it needs and where a
@@ -123,8 +124,9 @@ describe('buildVerifyRunbook', () => {
   // verifyRunbookExecution.test.ts run, is stated directly below it.
   it('states below the receipt block that it fails on a bad receipt or an unread chain', () => {
     expect(belowBlock(render(3), 'receipt=$(mktemp)')).toBe(
-      'The block exits non-zero on any `RECEIPT FAIL`, `CHAIN ANCHOR FAIL`, `STAMP NAMES NO ENTRY` ' +
-        'or `STAMP HAS NO TOKEN`, in any chain it reads. It also exits non-zero on ' +
+      'The block exits 1 on any `RECEIPT FAIL`, `CHAIN ANCHOR FAIL`, `ROOT FAIL`, ' +
+        '`STAMP NAMES NO ENTRY` or `STAMP HAS NO TOKEN`, in any chain it reads. It exits 3 when ' +
+        'nothing failed and it printed `NOT FULLY CHECKED`. It also exits 1 on ' +
         '`CHAIN UNREADABLE`, for a chain `jq` fails on, and on `CHAIN MISSING OR EMPTY`, when ' +
         '`manifest.jsonl` is missing or holds no JSON object.'
     )
@@ -144,10 +146,10 @@ describe('buildVerifyRunbook', () => {
       // A comment, or a `case` pattern, which is matched against text and never against files.
       const unquoted = code
         .split('\n')
-        .filter((line) => !/^ *#|\bcase\b|;;$/.test(line))
+        .filter((line) => !/^ *#|\bcase\b|;;$|^[^()]*\)$/.test(line))
         .join('\n')
-        .replace(/'[^']*'/g, '')
         .replace(/\$\{[^}]*\}/g, '')
+        .replace(/'[^']*'|"[^"]*"/g, '')
       expect(unquoted).not.toContain('*')
     }
   })
@@ -361,30 +363,47 @@ describe('what the verification documents say a check proves', () => {
     expect(runbook).not.toMatch(/not\*\* evidence that this package was altered/)
   })
 
-  it('says in step 6b that a token from another authority fails against the enclosed root', () => {
+  // #587: what the reader makes of each result, and that a name in a token proves nothing.
+  it('says in step 6b what the three results mean and how to settle the third', () => {
     expect(runbook).toContain(
-      'The enclosed `tsa-root.pem` is the root of the authority that was set in Birdbrain at ' +
-        'export. A Case can also hold tokens from another authority, from an import, from another ' +
-        'member of a Shared Case, or from before the setting changed. Such a token does not chain ' +
-        'to the enclosed root, so this command does not verify it, and `verify.sh` prints `FAIL` ' +
-        'for it when this step requires the token, even when nobody altered the package. Read the ' +
-        "authority from the token as step 6c shows, obtain that authority's own root, check it as " +
-        'in step 6a, and run the command again with that root as `-CAfile`. Until the token ' +
-        'verifies to a root you checked, the failure stands: a forged token gives the same result.'
+      '**Three results.** A token that verifies to the enclosed root of the service it names ' +
+        'passes. A token that names a service whose root is enclosed, and does not verify to it, ' +
+        'fails, and so does a token whose own signature does not hold. A token that names any ' +
+        'other service is not fully checked. That is no pass and no sign of tampering. The name is ' +
+        "the token's own statement: a forged token can name a service this package has no root " +
+        "for, and so get this result instead of a failure. To settle it, obtain that service's " +
+        'root, set `own_root` to it and run the block again. A root shows only that this service ' +
+        'signed. Use it only if you have a reason outside this package to trust the service, and ' +
+        'never take the root or its address from the package.'
+    )
+    expect(runbook).toContain(
+      'A token whose signer is named by a key identifier, and not by issuer and serial number, is ' +
+        'one that `openssl ts` cannot check against any root.'
     )
   })
 
-  // The step 6b words on another authority's token, for the tokens that have no `.tst` file.
-  it('says below the stamp block that a token from another authority fails there too', () => {
+  it('lists in step 6a each known service, its file and its fingerprint, and claims no use', () => {
+    for (const { name, rootFile, rootSha256 } of KNOWN_TSA_SERVICES) {
+      expect(runbook).toContain(`| ${name} | \`${rootFile}\` | \`${rootSha256}\` |`)
+    }
     expect(runbook).toContain(
-      'A token from another authority does not chain to the enclosed root here either: the block ' +
-        'prints `RECEIPT FAIL` or `CHAIN ANCHOR FAIL` for it, even when nobody altered the ' +
-        'package. It prints the same for each token it reads when `tsa-root.pem` is absent.'
+      "Birdbrain's tools can check timestamps of the services in this table. A service listed " +
+        'here did not necessarily sign a token in this package. When a file is absent, no token ' +
+        'in the chains names that service, or the file is missing from this copy; step 1 fails ' +
+        'if `evidence.json` still lists it.'
+    )
+  })
+
+  // The same three results, for the tokens that have no `.tst` file.
+  it('says below the stamp block that the three results hold there, and compares no times', () => {
+    expect(runbook).toContain(
+      'The three results above hold here as well. For a token that names no service of step 6a ' +
+        'the block prints `NOT FULLY CHECKED`, even when nobody altered the package, and a ' +
+        'forged token can give that same result.'
     )
     expect(runbook).toContain(
-      "obtain that authority's own root, check it as in step 6a, and run the `openssl ts -verify` " +
-        'command of step 6b over `<entryHash>` with that root as `-CAfile`. Until the token ' +
-        'verifies to a root you checked, the failure stands: a forged token gives the same result.'
+      'A chain can hold several tokens over one entry, from one service or from several. The ' +
+        'block checks each, and it does not compare the times they state.'
     )
     expect(runbook).toContain(
       'a chain anchor whose token verifies to a root you checked shows that the entry it names, ' +
@@ -405,25 +424,20 @@ describe('what the verification documents say a check proves', () => {
     expect(runbook).not.toContain('says nothing about the entries after')
   })
 
-  it('says below the time-limit block that a token from another authority fails there too', () => {
+  it('says below the time-limit block that the three results hold there too', () => {
     expect(runbook).toContain(
-      'A token from another authority does not chain to the enclosed root here either: the block ' +
-        'prints `TIME LIMIT FAIL` for it, even when nobody altered the package. It prints the ' +
-        'same for every token when `tsa-root.pem` is absent.'
-    )
-    expect(runbook).toContain(
-      "obtain that authority's own root, check it as in step 6a, and run the block above again " +
-        'with that root as `-CAfile`. Until the token verifies to a root you checked, the ' +
-        'failure stands: a forged token gives the same result.'
+      'The three results of step 6b hold here as well. A token that names no service of step 6a ' +
+        'is not fully checked, the block prints no time for it, and a forged token can give that ' +
+        'same result, so do not rely on the limit.'
     )
   })
 
   it('says in verify.sh what exit 0 means for a timestamp over a chain entry', () => {
     expect(prose(VERIFY_SCRIPT.replace(/\n# /g, ' '))).toContain(
       'exit 0 says nothing of its time. Exit 0 also means that every timestamp over a chain ' +
-        'entry names an earlier entry of its own chain, and that its token verifies to the ' +
-        "enclosed root over that entry's entryHash. Such a token bounds when the chain up to that " +
-        'entry existed, and is no trusted time for a capture.'
+        'entry names an earlier entry of its own chain, and that its token verifies over that ' +
+        "entry's entryHash to the enclosed root of the service it names. Such a token bounds when " +
+        'the chain up to that entry existed, and is no trusted time for a capture.'
     )
   })
 
@@ -431,8 +445,9 @@ describe('what the verification documents say a check proves', () => {
     expect(runbook).toContain(
       'naming the step that failed — 2 if it could not start, for example because a tool it ' +
         'needs or `manifest.jsonl` is missing, and 3 (`INCOMPLETE`) if a check could not be run ' +
-        'at all, which this package can cause by enclosing no root of a timestamp authority, by ' +
-        'listing a file whose path the script cannot hash as Birdbrain does, though another ' +
+        'at all, which this package can cause by holding a token that step 6 requires and that ' +
+        'names no service whose root is enclosed (a forged timestamp gives this same result, so ' +
+        'do not rely on its time), by listing a file whose path the script cannot hash as Birdbrain does, though another ' +
         'check can fail on such a path (see **The Package Hash** below), or, in a Shared Case ' +
         'package,'
     )
@@ -440,9 +455,12 @@ describe('what the verification documents say a check proves', () => {
       'A skipped check is never folded into its `PASS`. Exit 2 is not a pass: a package with no ' +
         '`manifest.jsonl` fails verification.'
     )
-    expect(runbook).toContain(
-      "(enclosed only when Birdbrain's default authority was the one set at export)"
-    )
+    for (const { name } of KNOWN_TSA_SERVICES) {
+      expect(runbook).toContain(
+        `A copy of the self-signed root of ${name}, enclosed when a token in the chains names ` +
+          'that service. It becomes an anchor only once step 6a checks its fingerprint'
+      )
+    }
     expect(runbook).not.toContain('non-default')
     expect(VERIFY_SCRIPT).not.toContain('non-default')
   })

@@ -98,6 +98,7 @@ const COMPANION_FILES = [
   'certification.html',
   'signing-public-key.pem',
   'tsa-root.pem',
+  'tsa-root-freetsa.pem',
   'tsa-intermediates.pem',
   'VERIFY.md',
   'verify.sh',

@@ -210,7 +210,7 @@ chain (X25), as every type added since schema 3 has.
   the package path of the chain holding the anchor. Like `timestampTokenPaths`, it is an
   untrusted locator: the verifier uses it to find files and binds each file's bytes to the
   signed `tsaToken` in the chain.
-- The index shape changes, so `EVIDENCE_INDEX_SCHEMA_VERSION` goes from 2 to 3, as the
+- The index shape changes, so `EVIDENCE_INDEX_SCHEMA_VERSION` goes from 3 to 4, as the
   comment beside it in `src/shared/schemas.ts` requires. The frozen export-entry era cutoff
   beside it stays at 2.
 - The content-token filters in `src/shared/verify/evidencePackage.ts` already exclude

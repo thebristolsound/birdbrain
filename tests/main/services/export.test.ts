@@ -1203,7 +1203,9 @@ describe('export', () => {
     expect(entries.has('manifest.jsonl')).toBe(true)
     expect(entries.has('report.html')).toBe(true)
     expect(entries.has('signing-public-key.pem')).toBe(true)
+    // The token names DigiCert, so its root is enclosed, whatever hash it attests (#587).
     expect(entries.has('tsa-root.pem')).toBe(true)
+    expect(entries.has('tsa-root-freetsa.pem')).toBe(false)
     expect(entries.has('tsa-intermediates.pem')).toBe(true)
     expect(entries.has(`pages/${capture.id}.mhtml`)).toBe(true)
     expect(entries.has(`timestamps/${capture.id}.tst`)).toBe(false)
@@ -4083,11 +4085,16 @@ describe('export', () => {
 
   // #798: a Capture with no token was signed no earlier than the latest token ahead of it.
   describe('the time limit of a Capture with no token', () => {
-    const stamp = (hash: string, genTime = '2026-04-05T12:01:00.000Z'): void => {
+    const stamp = (
+      hash: string,
+      genTime = '2026-04-05T12:01:00.000Z',
+      tsaDnsName = 'tsa.example.com',
+      extra: { subject?: 'entry' } = {}
+    ): void => {
       const token = buildSyntheticToken({
         contentHash: hash,
         genTime: new Date(genTime),
-        tsaDnsName: 'tsa.example.com'
+        tsaDnsName
       })
       appendManifestEntry(join(tempDir, 'captures', caseId), {
         type: 'timestamp',
@@ -4098,7 +4105,8 @@ describe('export', () => {
         tsaToken: token.toString('base64'),
         operatorId: 'op',
         operatorName: 'Test Operator',
-        toolVersion: '0.1.0'
+        toolVersion: '0.1.0',
+        ...extra
       })
     }
     const sentence = (index: number, time = '2026-04-05T12:01:00Z'): string =>
@@ -4194,6 +4202,32 @@ describe('export', () => {
         sentence(1),
         sentence(5, '2026-04-05T12:05:00Z')
       ])
+    })
+
+    // #587: no single time counts where two services differ by more than five minutes.
+    it('states each time in both documents where two services differ over one entry', async () => {
+      await ingest(caseId, '<html>first</html>', 'https://example.com/s', 'First')
+      const [line] = readFileSync(
+        join(tempDir, 'captures', caseId, 'manifest.jsonl'),
+        'utf-8'
+      ).split('\n')
+      const { entryHash } = JSON.parse(line) as { entryHash: string }
+      const over = { subject: 'entry' } as const
+      stamp(entryHash, '2026-04-05T12:01:00.000Z', 'timestamp.digicert.example', over)
+      stamp(entryHash, '2026-04-05T13:01:00.000Z', 'freetsa.example', over)
+      await ingest(caseId, '<html>after</html>', 'https://example.com/a', 'After')
+
+      const { report, certification } = await exported('limit-differs.zip')
+
+      const each =
+        "2 services state different times for Manifest Entry #0, which this Capture's Manifest " +
+        'Entry follows: timestamp.digicert.example states 2026-04-05T12:01:00Z in the token of ' +
+        'Manifest Entry #1, freetsa.example states 2026-04-05T13:01:00Z in the token of Manifest ' +
+        'Entry #2.'
+      expect(sheetOf(report, 'After').replaceAll('&#39;', "'")).toContain(each)
+      expect(sheetOf(report, 'After')).toContain('signature on those tokens; VERIFY.md step 6d')
+      expect(certification.replaceAll('&#39;', "'")).toContain(each)
+      expect(limitsIn(report)).toEqual([])
     })
 
     it('tells apart two Captures with one Content Hash', async () => {
@@ -4980,7 +5014,8 @@ describe('export', () => {
     expect(html).toContain('the figure is not a finding of failure')
   })
 
-  it('requires an independently obtained trust anchor for a non-default TSA', async () => {
+  // #587: the authority in Settings is who gets asked next, so it decides no root and no alert.
+  it('encloses no root and shows no alert for a non-default TSA that stamped nothing', async () => {
     updateSettings({ tsaUrl: 'https://tsa.example.org/timestamp' })
     await ingest(caseId, '<html>tsa</html>')
     const outputPath = join(tempDir, 'custom-tsa.zip')
@@ -5002,10 +5037,7 @@ describe('export', () => {
     )
 
     const html = readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
-    expect(html).toContain('No trust anchor is bundled for the configured authority')
-    expect(html.replace(/\s+/g, ' ')).toContain(
-      'A different authority was configured when the package was built, so no root file is bundled'
-    )
+    expect(html).not.toContain('Some timestamps are not fully checked')
     expect(html).not.toContain('configured for this case')
     expect(html).toContain('trust anchor you obtain independently')
     // Must not tell a reviewer that chaining to the bundled file proves anything.
@@ -5050,13 +5082,10 @@ describe('export', () => {
     expect(html).toContain('https://tsa.example.org/timestamp')
     // The document may not both deny and assert that an authority is configured.
     expect(html).not.toContain('None — trusted timestamping is switched off')
-    expect(html).toContain('No trust anchor is bundled for the configured authority')
-    expect(html.replace(/\s+/g, ' ')).toContain(
-      'A different authority was configured when the package was built, so no root file is bundled'
-    )
+    expect(html).not.toContain('Some timestamps are not fully checked')
     expect(html).not.toContain('configured for this case')
-    // The cover states configuration, not who signed a retained token, so neither
-    // the step nor the alert may take the issuer from it — and the issuer the
+    // The cover states configuration, not who signed a retained token, so the
+    // step may not take the issuer from it — and the issuer the
     // tokens name is a self-assertion until the independent anchor validates it.
     expect(html).not.toContain('from the authority named on the cover')
     expect(html).toContain('from the authority that issued the tokens')
@@ -5474,9 +5503,9 @@ describe('export', () => {
           'hash the canonical, path-sorted artifact list in <code>evidence.json</code> and compare ' +
           'it to the package hash in that entry. <code>VERIFY.md</code> and <code>verify.sh</code> ' +
           'can stop before this check in a package that they have already failed, and they cannot ' +
-          'make it where the path of a file holds a control character, U+007F or U+FFFD. Neither ' +
-          'then reports a pass. A package built before export entries existed has none, and its ' +
-          'index is bound to no signed statement.</p>'
+          'make it where the path of a file holds U+007F or U+FFFD. Neither then reports a pass. ' +
+          'A package built before export entries existed has none, and its index is bound to no ' +
+          'signed statement.</p>'
       )
     })
 
@@ -6577,7 +6606,7 @@ describe('export', () => {
         }>
         artifacts: Array<{ path: string }>
       }
-      expect(evidence.schemaVersion).toBe(2)
+      expect(evidence.schemaVersion).toBe(3)
       expect(evidence.exhibits.map((e) => e.kind)).toEqual([
         'capture',
         'attachment',
@@ -6656,9 +6685,8 @@ describe('export', () => {
 
     it('names a package outside the index sheet only when the export is one (#2224)', async () => {
       // Every branch that speaks of a package: a selection leaving out other kinds, a chain
-      // capture the case does not hold, an archive.org reference, burned annotations, an
-      // authority with no bundled root, and a run with and without verification.
-      updateSettings({ tsaUrl: 'https://tsa.example.org/timestamp' })
+      // capture the case does not hold, an archive.org reference, burned annotations, a token
+      // of a service with no enclosed root, and a run with and without verification.
       saveAnnotations({
         captureId: fixture.captureId,
         shapes: [{ kind: 'redact', id: 'r', x: 4, y: 4, w: 8, h: 8, mode: 'solid' }],
@@ -6679,7 +6707,8 @@ describe('export', () => {
           checkedAt: '2026-04-06T09:00:00.000Z'
         })
       }
-      appendManifestEntry(join(tempDir, 'captures', fixture.caseId), {
+      const caseDir = join(tempDir, 'captures', fixture.caseId)
+      const { entryHash } = appendManifestEntry(caseDir, {
         type: 'capture',
         captureId: 'orphan-capture-id',
         caseId: fixture.caseId,
@@ -6687,6 +6716,21 @@ describe('export', () => {
         timestamp: '2026-04-05T12:00:00.000Z',
         contentHash: createHash('sha256').update('orphan').digest('hex'),
         sizeBytes: 0,
+        operatorId: 'op',
+        operatorName: 'Test Operator',
+        toolVersion: '0.1.0'
+      })
+      appendManifestEntry(caseDir, {
+        type: 'timestamp',
+        subject: 'entry',
+        caseId: fixture.caseId,
+        captureContentHash: entryHash,
+        timestamp: '2026-04-05T12:01:00.000Z',
+        tsaToken: buildSyntheticToken({
+          contentHash: entryHash,
+          genTime: new Date('2026-04-05T12:01:00.000Z'),
+          tsaDnsName: 'tsa.example.org'
+        }).toString('base64'),
         operatorId: 'op',
         operatorName: 'Test Operator',
         toolVersion: '0.1.0'
@@ -6731,8 +6775,7 @@ describe('export', () => {
         'report.html, certification.html and VERIFY.md are documents with no signed entry of ' +
           'their own.',
         'An exhibit absent from the package',
-        'configured when the package was built',
-        'A different authority was configured when the package was built',
+        'At least one token names no service whose root this package encloses.',
         'I have not altered the captures, the manifest or the packaged artifacts'
       ]
 
@@ -6758,10 +6801,10 @@ describe('export', () => {
         const label = `verification ${auditTrail ? 'run' : 'not run'}`
         for (const sentence of packageSentences) expect(report, label).toContain(sentence)
         assertTrustWording(report, label)
-        // The unsigned documents are named before the alert on the missing trust anchor.
+        // The unsigned documents are named before the alert on the token no root settles.
         const unsignedDocuments = report.indexOf('documents with no signed entry of their own')
         const trustAnchorAlert = report.indexOf(
-          'No trust anchor is bundled for the configured authority'
+          'Some timestamps are not fully checked by this package alone'
         )
         expect(unsignedDocuments, label).toBeGreaterThan(-1)
         expect(trustAnchorAlert, label).toBeGreaterThan(-1)

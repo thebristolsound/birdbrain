@@ -82,15 +82,16 @@ import type {
 } from '@main/services/manifest'
 import { writeStoredZip } from '@main/services/zip'
 import { documentFile, readPackageFile } from '@main/services/packageFile'
-import { getTsaTrustBundle } from '@main/services/tsaTrust'
 import {
   buildTrustedTimeIndexFromEntries,
   entryTimeLimitsFromEntries,
   extractTimestampTokenCertificatesPem,
+  listedServicesIn,
   SHARED_CASE_SCHEMA_VERSION,
   verifyManifestChainText
 } from '@shared/verify'
 import type { EntryTimeLimit, SharedCaseMember } from '@shared/verify'
+import { KNOWN_TSA_SERVICES } from '@shared/verify/tsaServices'
 import { PACKAGE_ROOT_FILES } from '../../packages/evidence-package-layout/index'
 import {
   decidePackageContents,
@@ -1338,7 +1339,8 @@ async function writeExport(
     captureEngineByCaptureId: new Map(),
     linkSourceByCaptureId: new Map(),
     unreconciledChainCaptureIds: [],
-    tsaTrustAnchorBundled: getTsaTrustBundle(settings.tsaUrl).bundled,
+    // Resolved from the manifest snapshot below, never from the authority in Settings.
+    tsaTrust: { roots: [], unlistedToken: false, unlistedRequiredToken: false },
     // Pinned archive.org references (#401), from one read of the whole Case
     // (#872) scoped to the exported Captures, so a pin on a capture outside the
     // selection does not appear in a package that does not contain the exhibit
@@ -1648,6 +1650,11 @@ async function writeExport(
         }
       ]
     })
+  )
+
+  data.tsaTrust = resolveTsaTrust(
+    caseEntries,
+    contents.timestampTokens.map(({ content }) => Buffer.concat([...content.chunks()]))
   )
 
   // Resolved from the snapshot above and nowhere else — see resolveExportTrustedTime.
@@ -2277,6 +2284,52 @@ function signingKeyRanges(
   return ranges
 }
 
+/**
+ * Which roots a package encloses and what the report says of the rest (#587). A
+ * listed root is enclosed when a token in the chains names its service, in any
+ * chain, over an Exhibit or an entry, a deleted Capture's token included. The
+ * authority in Settings plays no part: it says who is asked next, not who signed.
+ */
+export function resolveTsaTrust(
+  caseEntries: Record<string, unknown>[],
+  enclosedTokens: Buffer[]
+): ReportData['tsaTrust'] {
+  const named = new Set<string>()
+  let unlistedToken = false
+  let unlistedRequiredToken = enclosedTokens.some((token) => listedServicesIn(token).length === 0)
+  for (const { subject, tsaToken } of caseEntries.filter(isTimestampEntry)) {
+    if (typeof tsaToken !== 'string') continue
+    const services = listedServicesIn(Buffer.from(tsaToken, 'base64'))
+    services.forEach(({ name }) => named.add(name))
+    if (services.length > 0) continue
+    unlistedToken = true
+    if (subject === 'entry') unlistedRequiredToken = true
+  }
+  return {
+    roots: KNOWN_TSA_SERVICES.filter(({ name }) => named.has(name)),
+    unlistedToken,
+    unlistedRequiredToken
+  }
+}
+
+function tsaTrustNote({ roots, unlistedToken }: ReportData['tsaTrust']): string | null {
+  const sentences = [
+    ...(roots.length > 0
+      ? [
+          'Each enclosed root is a convenience copy. Compare its SHA-256 fingerprint with the ' +
+            'value the service publishes before you rely on it.'
+        ]
+      : []),
+    ...(unlistedToken
+      ? [
+          'At least one token names a service whose root this package does not enclose. Obtain ' +
+            'that root yourself, from a source outside this package.'
+        ]
+      : [])
+  ]
+  return sentences.length > 0 ? sentences.join(' ') : null
+}
+
 function buildEvidenceZip(
   caseId: string,
   data: ExportData,
@@ -2432,9 +2485,10 @@ function buildEvidenceZip(
   // bundle that mixes the token-carried cross-signed root with the self-signed
   // one makes `openssl ts -verify -CAfile` resolve the wrong root and fail, and
   // leaves ambiguous which certificate the verifier is being asked to trust.
-  const tsaTrust = getTsaTrustBundle(data.tsaUrl)
+  const { roots } = data.tsaTrust
   add(PACKAGE_ROOT_FILES.tsaIntermediates, [...timestampTokenCertPems].join('\n') + '\n')
-  if (tsaTrust.bundled) add(PACKAGE_ROOT_FILES.tsaRoot, tsaTrust.pem)
+  for (const { rootFile, rootPem } of roots) add(rootFile, rootPem)
+  const digicertRoot = roots.find(({ rootFile }) => rootFile === PACKAGE_ROOT_FILES.tsaRoot)
 
   // Every enclosed file, in the order the contents decision gives: each
   // Capture's own files, then each other Exhibit's file and Derived Files
@@ -2531,7 +2585,8 @@ function buildEvidenceZip(
   })
 
   const evidence = {
-    // 2: the additive `exhibits` list below, and the package's era (#853).
+    // 3 added `verificationMaterials.tsaRoots` (#587), 2 the additive `exhibits`
+    // list below, and the package's era (#853).
     // Every evidence-class zip is sealed with export-entry.json, so this
     // version is also the index's statement that one was written — which is
     // what lets the verifier read its absence as a stripped file.
@@ -2566,7 +2621,7 @@ function buildEvidenceZip(
       // Captures the chain still claims but the package does not contain (#580).
       unreconciledChainCaptureCount: data.unreconciledChainCaptureIds.length,
       unreconciledChainCaptureIds: data.unreconciledChainCaptureIds,
-      tsaTrustAnchorNote: tsaTrust.note ?? null
+      tsaTrustAnchorNote: tsaTrustNote(data.tsaTrust)
     },
     verificationMaterials: {
       manifestPath: PACKAGE_ROOT_FILES.manifest,
@@ -2576,10 +2631,18 @@ function buildEvidenceZip(
       // after this index is built, and the verifier reads it by its fixed name.
       exportEntryPath: PACKAGE_ROOT_FILES.exportEntry,
       signingPublicKeyPath: PACKAGE_ROOT_FILES.signingPublicKey,
-      tsaRootPath: tsaTrust.bundled ? PACKAGE_ROOT_FILES.tsaRoot : null,
-      tsaRootSha256: tsaTrust.rootSha256 ?? null,
+      // `tsa-root.pem` alone, for a reader of an earlier index. `tsaRoots` has them all.
+      tsaRootPath: digicertRoot?.rootFile ?? null,
+      tsaRootSha256: digicertRoot?.rootSha256 ?? null,
+      // Informational: every tool takes the file names and the fingerprints from its
+      // own list, never from this one.
+      tsaRoots: roots.map(({ name, rootFile, rootSha256 }) => ({
+        service: name,
+        path: rootFile,
+        sha256: rootSha256
+      })),
       tsaIntermediatesPath: PACKAGE_ROOT_FILES.tsaIntermediates,
-      tsaCaChainBundled: tsaTrust.bundled,
+      tsaCaChainBundled: roots.length > 0,
       reportPath: PACKAGE_ROOT_FILES.report
     },
     // Informational like every index field: the verifier re-derives the roster

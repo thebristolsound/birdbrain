@@ -1028,18 +1028,13 @@ describe('timestampWorker', () => {
 
       const { merges, unbound } = receiptStampsFromEntries(entries)
       expect(unbound).toEqual([])
-      expect(merges).toEqual([
-        {
-          mergeIndex,
-          entryHash: MERGE_ENTRY_HASH,
-          stamp: {
-            index: 2,
-            trustedTime: 'rfc3161',
-            tsaName: 'DigiCert SHA256 RSA4096 Timestamp Responder 2026 1',
-            stampedAt: '2026-10-17T03:57:17.000Z'
-          }
-        }
-      ])
+      const stamp = {
+        index: 2,
+        trustedTime: 'rfc3161',
+        tsaName: 'DigiCert SHA256 RSA4096 Timestamp Responder 2026 1',
+        stampedAt: '2026-10-17T03:57:17.000Z'
+      }
+      expect(merges).toEqual([{ mergeIndex, entryHash: MERGE_ENTRY_HASH, stamp, stamps: [stamp] }])
       // The receipt vouches for no content: the capture stays pending.
       expect(buildTrustedTimeIndexFromEntries(entries).get(KAT_CONTENT_HASH)).toEqual({
         trustedTime: 'pending'

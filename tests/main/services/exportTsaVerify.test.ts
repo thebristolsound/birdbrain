@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { execFileSync } from 'child_process'
+import { spawnSync } from 'child_process'
 import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
 import { initDatabase, closeDatabase } from '@main/services/db/core'
@@ -16,10 +16,15 @@ import { generateReport } from '@main/services/export'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { HAS_OPENSSL } from '../../helpers/openssl'
-import { DIGICERT_TRUSTED_ROOT_G4_SHA256 } from '@main/services/tsaTrust'
+import { HAS_JQ } from '../../helpers/jq'
+import { extractRunbookBlocks } from '../../helpers/runbookBlocks'
+import { runVerifyScript } from '../../helpers/verifyScript'
+import { verifyEvidencePackage } from '@shared/verify/evidencePackage'
+import { KNOWN_TSA_SERVICES } from '@shared/verify/tsaServices'
 import type { ExportOptions } from '@shared/types'
 
 const FIXTURES = join(process.cwd(), 'tests/fixtures/timestamp')
+const [DIGICERT, FREETSA] = KNOWN_TSA_SERVICES
 
 // Read stored (uncompressed) ZIP local-file entries — same minimal reader the
 // sibling export test uses, kept self-contained here.
@@ -46,7 +51,7 @@ function readStoredZipEntries(path: string): Map<string, Buffer> {
   return entries
 }
 
-async function ingest(caseId: string, payload: string) {
+async function ingest(caseId: string, payload: string | Buffer) {
   const stream = Readable.from([Buffer.from(payload)])
   return ingestMhtmlCapture({
     caseId,
@@ -54,7 +59,7 @@ async function ingest(caseId: string, payload: string) {
     title: 'Evidence Page',
     timestamp: '2026-04-05T12:00:00.000Z',
     stream: stream as unknown as ReadableStream<Uint8Array>,
-    textContent: payload,
+    textContent: String(payload),
     headers: {},
     browserVersion: '',
     userAgent: '',
@@ -67,9 +72,9 @@ async function ingest(caseId: string, payload: string) {
 }
 
 // G2 (epic #146): prove the SHIPPED evidence bundle — not just the raw fixture —
-// chains to the DigiCert trust anchor under `openssl ts -verify`. The export
-// path is seeded with the REAL DigiCert token so the produced `timestamps/<id>.tst`
-// and `tsa-ca-chain.pem` are cryptographically genuine.
+// chains to its service's root under `openssl ts -verify`. The export path is seeded
+// with a REAL token so the produced `timestamps/<id>.tst` and
+// `tsa-intermediates.pem` are cryptographically genuine.
 describe('exported evidence bundle verifies under openssl ts -verify', () => {
   let tempDir: string
   let caseId: string
@@ -97,14 +102,65 @@ describe('exported evidence bundle verifies under openssl ts -verify', () => {
     rmSync(tempDir, { recursive: true, force: true })
   })
 
+  const OPTIONS = {
+    format: 'zip',
+    include: {
+      captures: true,
+      screenshots: false,
+      auditTrail: true,
+      notes: false,
+      annotations: 'none'
+    },
+    exportClass: 'evidence'
+  } as const
+
+  const stamp = (imprint: string, token: Buffer, timestamp: string): void => {
+    appendManifestEntry(join(tempDir, 'captures', caseId), {
+      type: 'timestamp',
+      caseId,
+      captureContentHash: imprint,
+      timestamp,
+      tsaToken: token.toString('base64'),
+      operatorId: 'op',
+      operatorName: 'Test Operator',
+      toolVersion: '0.1.0'
+    })
+  }
+
+  /** Exports the Case and unpacks it. */
+  const exported = async (): Promise<{ dir: string; entries: Map<string, Buffer> }> => {
+    const outputPath = join(tempDir, 'evidence.zip')
+    await generateReport(caseId, { ...OPTIONS, outputPath } as ExportOptions, captureLifecycle)
+    const entries = readStoredZipEntries(outputPath)
+    const dir = join(tempDir, 'package')
+    for (const [name, data] of entries) {
+      mkdirSync(dirname(join(dir, name)), { recursive: true })
+      writeFileSync(join(dir, name), data)
+    }
+    return { dir, entries }
+  }
+
+  // Runs the blocks out of the shipped runbook rather than restating them, so a runbook
+  // that cannot be executed as written (#578) fails here and not in front of a reader.
+  const runBlock = (entries: Map<string, Buffer>, dir: string, marker: string, name = '') => {
+    const runbook = entries.get('VERIFY.md')!.toString('utf-8')
+    const blocks = extractRunbookBlocks(runbook).filter(({ code }) => code.includes(marker))
+    expect(blocks, marker).toHaveLength(1)
+    const [imprint, id] = name.split(' ')
+    const code = blocks[0].code.replace('<contentHash>', imprint).replace('<token>', id)
+    return spawnSync('sh', ['-c', code], { cwd: dir, encoding: 'utf-8' })
+  }
+
+  const certBlocks = (pem: Buffer) => pem.toString('utf-8').match(/BEGIN CERTIFICATE/g) ?? []
+
   it.skipIf(!HAS_OPENSSL)(
-    'openssl verifies the exported .tst with exactly the command VERIFY.md documents',
+    'openssl verifies the exported DigiCert token with exactly the blocks VERIFY.md documents',
     async () => {
       // The fixture token stamps the digest in content-hash.txt, whose preimage
       // was never kept, so no bytes this test can ingest hash to it. Since the
       // packager encloses a token only where the imprint binds the exhibit
       // (#1108), the capture is recorded as holding exactly that digest — the
-      // only way a genuine commercial token reaches the package, which is what
+      // only way that commercial token reaches the package, which is what
       // this test needs to run the documented command against what shipped.
       const { capture } = await ingest(caseId, '<html><body>Packaged evidence</body></html>')
       const token = readFileSync(join(FIXTURES, 'digicert-token.der'))
@@ -112,98 +168,62 @@ describe('exported evidence bundle verifies under openssl ts -verify', () => {
       updateCaptureHash(capture.id, imprint)
       // Two timestamp entries for one token: the intermediates file must still
       // carry each certificate once (#579).
-      for (const timestamp of ['2026-04-05T12:01:00.000Z', '2026-04-05T12:02:00.000Z']) {
-        appendManifestEntry(join(tempDir, 'captures', caseId), {
-          type: 'timestamp',
-          caseId,
-          captureContentHash: imprint,
-          timestamp,
-          tsaToken: token.toString('base64'),
-          operatorId: 'op',
-          operatorName: 'Test Operator',
-          toolVersion: '0.1.0'
-        })
-      }
+      stamp(imprint, token, '2026-04-05T12:01:00.000Z')
+      stamp(imprint, token, '2026-04-05T12:02:00.000Z')
 
-      const outputPath = join(tempDir, 'evidence.zip')
-      const options: ExportOptions = {
-        format: 'zip',
-        include: {
-          captures: true,
-          screenshots: false,
-          auditTrail: true,
-          notes: false,
-          annotations: 'none'
-        },
-        exportClass: 'evidence',
-        outputPath
-      }
-      await generateReport(caseId, options, captureLifecycle)
-
-      const entries = readStoredZipEntries(outputPath)
-      const tst = entries.get(`timestamps/${capture.id}.tst`)
-      const root = entries.get('tsa-root.pem')
-      const intermediates = entries.get('tsa-intermediates.pem')
-      const runbook = entries.get('VERIFY.md')?.toString('utf-8') ?? ''
-      expect(tst).toBeDefined()
-      expect(root).toBeDefined()
-      expect(intermediates).toBeDefined()
-
-      const certBlocks = (pem: Buffer) => pem.toString('utf-8').match(/BEGIN CERTIFICATE/g) ?? []
-      expect(certBlocks(root!)).toHaveLength(1)
+      const { dir, entries } = await exported()
+      expect(entries.has('tsa-root-freetsa.pem')).toBe(false)
+      expect(certBlocks(entries.get('tsa-root.pem')!)).toHaveLength(1)
       const embedded = readFileSync(join(FIXTURES, 'embedded-chain.pem'))
-      expect(certBlocks(intermediates!)).toHaveLength(certBlocks(embedded).length)
+      expect(certBlocks(entries.get('tsa-intermediates.pem')!)).toHaveLength(
+        certBlocks(embedded).length
+      )
 
-      // Extract the shipped artifacts to disk for openssl.
-      const dir = mkdtempSync(join(tmpdir(), 'bb-bundle-'))
-      writeFileSync(join(dir, 'tsa-root.pem'), root!)
-      writeFileSync(join(dir, 'tsa-intermediates.pem'), intermediates!)
-      mkdirSync(join(dir, 'timestamps'))
-      writeFileSync(join(dir, 'timestamps', `${capture.id}.tst`), tst!)
+      const checked = runBlock(entries, dir, 'TOKEN OK', `${imprint} ${capture.id}`)
+      expect(checked.stdout, checked.stderr).toBe('TOKEN OK: DigiCert, tsa-root.pem\n')
+      expect(checked.status).toBe(0)
 
-      try {
-        // Lift the step-6 command out of the shipped runbook rather than
-        // restating it, so a runbook that cannot be executed as written (#578)
-        // fails here instead of in front of a third party.
-        const documented = runbook.match(/^openssl ts -verify [^\n]*\\\n[^\n]*$/m)?.[0]
-        expect(documented).toBeDefined()
-        const argv = documented!
-          .replace(/\\\n/g, ' ')
-          .split(/\s+/)
-          .slice(1)
-          .map((arg) => arg.replace('<contentHash>', imprint).replace('<token>', capture.id))
-        expect(argv).toContain('-token_in')
-        expect(argv).toEqual(expect.arrayContaining(['-CAfile', 'tsa-root.pem']))
-        expect(argv).toEqual(expect.arrayContaining(['-untrusted', 'tsa-intermediates.pem']))
-        const out = execFileSync('openssl', argv, {
-          cwd: dir,
-          encoding: 'utf-8',
-          stdio: ['ignore', 'pipe', 'pipe']
-        })
-        expect(out).toContain('Verification: OK')
+      const roots = runBlock(entries, dir, 'subject and issuer must be identical')
+      const [file, subject, issuer, fingerprint] = roots.stdout.trim().split('\n')
+      expect(roots.status).toBe(0)
+      expect(file).toBe('tsa-root.pem')
+      expect(subject.replace(/^subject=/, '')).toBe(issuer.replace(/^issuer=/, ''))
+      expect(fingerprint.split('=')[1]).toBe(DIGICERT.rootSha256)
+    }
+  )
 
-        // The step-6a anchor check, also as documented.
-        const fp = execFileSync(
-          'openssl',
-          [
-            'x509',
-            '-in',
-            'tsa-root.pem',
-            '-noout',
-            '-subject',
-            '-issuer',
-            '-fingerprint',
-            '-sha256'
-          ],
-          { cwd: dir, encoding: 'utf-8' }
-        )
-        const [subject, issuer, fingerprint] = fp.trim().split('\n')
-        expect(subject.replace(/^subject=/, '')).toBe(issuer.replace(/^issuer=/, ''))
-        expect(fingerprint).toContain(DIGICERT_TRUSTED_ROOT_G4_SHA256)
-        expect(runbook).toContain(DIGICERT_TRUSTED_ROOT_G4_SHA256)
-      } finally {
-        rmSync(dir, { recursive: true, force: true })
-      }
+  // The bytes behind this token were kept, so the whole package is genuine (#587).
+  it.skipIf(!HAS_OPENSSL || !HAS_JQ)(
+    'verify.sh passes a package whose only token is a genuine one of FreeTSA',
+    async () => {
+      const { capture } = await ingest(caseId, readFileSync(join(FIXTURES, 'freetsa-data.bin')))
+      const token = readFileSync(join(FIXTURES, 'freetsa-token.der'))
+      stamp(capture.hash, token, '2026-12-30T17:43:10.000Z')
+
+      const { dir, entries } = await exported()
+      expect(entries.has('tsa-root.pem')).toBe(false)
+      expect(entries.get('tsa-root-freetsa.pem')!.toString('utf-8')).toBe(FREETSA.rootPem)
+      const index = JSON.parse(entries.get('evidence.json')!.toString('utf-8'))
+      expect(index.schemaVersion).toBe(3)
+      expect(index.verificationMaterials).toMatchObject({
+        tsaRootPath: null,
+        tsaRootSha256: null,
+        tsaRoots: [
+          { service: 'FreeTSA', path: 'tsa-root-freetsa.pem', sha256: FREETSA.rootSha256 }
+        ],
+        tsaCaChainBundled: true
+      })
+
+      const { status, output } = runVerifyScript(dir)
+      expect(status, output).toBe(0)
+      expect(output).toContain(
+        `timestamps/${capture.id}.tst: TSA signature verifies to tsa-root-freetsa.pem over ` +
+          `imprint ${capture.hash} (FreeTSA)`
+      )
+      expect(output).toContain(`tsa-root-freetsa.pem: SHA-256 fingerprint ${FREETSA.rootSha256}`)
+      const checked = runBlock(entries, dir, 'TOKEN OK', `${capture.hash} ${capture.id}`)
+      expect(checked.stdout, checked.stderr).toBe('TOKEN OK: FreeTSA, tsa-root-freetsa.pem\n')
+      expect(verifyEvidencePackage(dir)).toMatchObject({ pass: true })
     }
   )
 })

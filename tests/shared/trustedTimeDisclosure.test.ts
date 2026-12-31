@@ -4,6 +4,7 @@ import {
   TRUSTED_TIME_LABELS,
   TRUSTED_TIME_UNNAMED_TSA,
   timeLimitStatement,
+  timesDisagree,
   trustedTimeAttestingParty,
   trustedTimeLabel
 } from '@shared/trustedTimeDisclosure'
@@ -86,18 +87,50 @@ describe('timeLimitStatement', () => {
   const TIME = '2026-04-05T12:01:00Z'
 
   it('states the time, the company, the entry that holds the token, and what it dates', () => {
-    expect(timeLimitStatement({ tsaName: 'tsa.example.com', stampIndex: 4 }, TIME)).toBe(
+    const limit = { stampedAt: TIME, tsaName: 'tsa.example.com', stampIndex: 4 }
+    expect(timeLimitStatement(limit)).toBe(
       "This Capture's Manifest Entry was signed no earlier than 2026-04-05T12:01:00Z, the time " +
         'tsa.example.com states in the token of Manifest Entry #4. This dates the entry, not the ' +
         'moment the page loaded.'
     )
+    expect(timeLimitStatement(limit, (time) => `<${time}>`)).toContain(`than <${TIME}>, the time`)
   })
 
   it('says the company is not recorded when the token names none', () => {
     for (const tsaName of [undefined, '']) {
-      expect(timeLimitStatement({ tsaName, stampIndex: 0 }, TIME)).toContain(
+      expect(timeLimitStatement({ stampedAt: TIME, tsaName, stampIndex: 0 })).toContain(
         `the time ${TRUSTED_TIME_UNNAMED_TSA} states in the token of Manifest Entry #0`
       )
     }
+  })
+
+  // #587: several services over one entry.
+  const groupOf = (second: string) => {
+    const times = [
+      { stampedAt: '2026-04-05T12:06:00.000Z', tsaName: 'DigiCert Responder', stampIndex: 4 },
+      { stampedAt: second, tsaName: 'www.freetsa.org', stampIndex: 5 }
+    ]
+    return { ...times[1], group: { targetIndex: 3, times } }
+  }
+
+  it('names the earliest of several times over one entry that agree', () => {
+    const limit = groupOf('2026-04-05T12:01:00.000Z')
+    expect(timesDisagree(limit)).toBe(false)
+    expect(timeLimitStatement(limit)).toBe(
+      "This Capture's Manifest Entry was signed no earlier than 2026-04-05T12:01:00.000Z, the " +
+        'earliest time that 2 services state for Manifest Entry #3. www.freetsa.org states it in ' +
+        'the token of Manifest Entry #5. This dates the entry, not the moment the page loaded.'
+    )
+  })
+
+  it('states no single time when they differ by more than five minutes', () => {
+    const limit = groupOf('2026-04-05T12:00:59.000Z')
+    expect(timesDisagree(limit)).toBe(true)
+    expect(timeLimitStatement(limit)).toBe(
+      "2 services state different times for Manifest Entry #3, which this Capture's Manifest " +
+        'Entry follows: DigiCert Responder states 2026-04-05T12:06:00.000Z in the token of ' +
+        'Manifest Entry #4, www.freetsa.org states 2026-04-05T12:00:59.000Z in the token of ' +
+        'Manifest Entry #5. This dates the entry, not the moment the page loaded.'
+    )
   })
 })

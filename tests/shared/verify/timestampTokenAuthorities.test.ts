@@ -17,7 +17,7 @@ import {
 // What this pins: the verify-core parser is not shaped around DigiCert's token
 // layout alone. IdenTrust is strict-DER clean where DigiCert is not, and is a
 // candidate second authority for #587; SINPE chains to a root no bundled trust
-// store carries, which is the `tsaTrust` unbundled path.
+// store carries, which makes it a service `KNOWN_TSA_SERVICES` does not list.
 
 const FIXTURES = join(__dirname, '../../fixtures/timestamp')
 

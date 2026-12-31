@@ -78,19 +78,14 @@ describe('receiptStampFor', () => {
 describe('receiptStampsFromEntries', () => {
   it('reports a merge stamped by the receipt over its Entry Hash', () => {
     const report = receiptStampsFromEntries([capture, merge, receipt()])
+    const stamp = {
+      index: 2,
+      trustedTime: 'rfc3161',
+      tsaName: TSA,
+      stampedAt: GEN_TIME.toISOString()
+    }
     expect(report).toEqual({
-      merges: [
-        {
-          mergeIndex: 1,
-          entryHash: MERGE_HASH,
-          stamp: {
-            index: 2,
-            trustedTime: 'rfc3161',
-            tsaName: TSA,
-            stampedAt: GEN_TIME.toISOString()
-          }
-        }
-      ],
+      merges: [{ mergeIndex: 1, entryHash: MERGE_HASH, stamp, stamps: [stamp] }],
       unbound: []
     })
   })
@@ -98,7 +93,7 @@ describe('receiptStampsFromEntries', () => {
   it('leaves a merge unstamped and lists the stamp when its token does not bind it', () => {
     for (const bad of [{ tsaToken: token(OTHER_MERGE_HASH) }, { tsaToken: 'not a token' }]) {
       const report = receiptStampsFromEntries([capture, merge, receipt(bad)])
-      expect(report.merges).toEqual([{ mergeIndex: 1, entryHash: MERGE_HASH }])
+      expect(report.merges).toEqual([{ mergeIndex: 1, entryHash: MERGE_HASH, stamps: [] }])
       expect(report.unbound).toEqual([
         { index: 2, entryHash: MERGE_HASH, mergeIndex: 1, reason: 'token-mismatch' }
       ])
@@ -107,7 +102,7 @@ describe('receiptStampsFromEntries', () => {
 
   it('tells a stamp that names a merge and carries no token from one whose token misses', () => {
     const report = receiptStampsFromEntries([capture, merge, receipt({ tsaToken: undefined })])
-    expect(report.merges).toEqual([{ mergeIndex: 1, entryHash: MERGE_HASH }])
+    expect(report.merges).toEqual([{ mergeIndex: 1, entryHash: MERGE_HASH, stamps: [] }])
     expect(report.unbound).toEqual([
       { index: 2, entryHash: MERGE_HASH, mergeIndex: 1, reason: 'no-token' }
     ])
@@ -117,14 +112,14 @@ describe('receiptStampsFromEntries', () => {
     const onCapture = receipt({ captureContentHash: CAPTURE_HASH, tsaToken: token(CAPTURE_HASH) })
     const onNothing = receipt({ index: 3, captureContentHash: OTHER_MERGE_HASH })
     const report = receiptStampsFromEntries([capture, merge, onCapture, onNothing])
-    expect(report.merges).toEqual([{ mergeIndex: 1, entryHash: MERGE_HASH }])
+    expect(report.merges).toEqual([{ mergeIndex: 1, entryHash: MERGE_HASH, stamps: [] }])
     expect(report.unbound).toEqual([
       { index: 2, entryHash: CAPTURE_HASH, reason: 'no-merge' },
       { index: 3, entryHash: OTHER_MERGE_HASH, reason: 'no-merge' }
     ])
   })
 
-  it('keeps the first binding stamp and reports every merge in chain order', () => {
+  it('keeps every binding stamp, the first apart, and every merge in chain order', () => {
     const second = { type: 'merge', index: 3, entryHash: OTHER_MERGE_HASH, schemaVersion: 4 }
     const again = receipt({ index: 4, entryHash: sha('second receipt') })
     const report = receiptStampsFromEntries([capture, merge, receipt(), second, again])
@@ -132,6 +127,7 @@ describe('receiptStampsFromEntries', () => {
       [1, 2],
       [3, undefined]
     ])
+    expect(report.merges.map((m) => m.stamps.map(({ index }) => index))).toEqual([[2, 4], []])
     expect(report.unbound).toEqual([])
   })
 

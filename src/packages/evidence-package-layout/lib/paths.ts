@@ -52,6 +52,7 @@ export const PACKAGE_ROOT_FILES = Object.freeze({
   exportEntry: 'export-entry.json',
   notes: 'notes.md',
   tsaRoot: 'tsa-root.pem',
+  tsaRootFreetsa: 'tsa-root-freetsa.pem',
   tsaIntermediates: 'tsa-intermediates.pem'
 })
 

@@ -10,9 +10,9 @@
 //
 // SAME BOUNDARY AS THE RUNBOOK: `openssl ts -verify` in step 6 is the canonical
 // TSA authenticity check, which the programmatic/binary verifier does NOT do.
-// It still says nothing about whether the enclosed root is the authority's
-// real root, which is why step 6a prints its fingerprint rather than asserting
-// it. Step 6 finds its required tokens the way the binary does: it walks the
+// It still says nothing about whether an enclosed root is its authority's
+// real root, which is why step 6 prints its fingerprint for step 6a rather than
+// asserting it. Step 6 finds its required tokens the way the binary does: it walks the
 // captures that are active (no later deletion entry) and, on a
 // selection-scoped package, named in the signed selection, and takes for each
 // one the first signed token whose imprint is its contentHash. A deleted or
@@ -915,6 +915,8 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # before any check runs; a missing one exits 2 naming it:
 #   jq, openssl, sha256sum (or shasum, on macOS), cat, cut, dirname, grep, rm,
 #   tr, mktemp.
+# ${sentenceStart(stepRef(6))} needs OpenSSL 1.1.1 or later, or LibreSSL 3.6 or later. Under an
+# older LibreSSL, such as the one macOS can ship, a sound token can be INCOMPLETE.
 #
 # This is the executable form of ${ROOT.verifyRunbook}. It runs the same six steps against
 # the package it sits in, and ${stepRef(MEMBER_CHAINS_STEP.id)} as well for a Shared Case package, prints a
@@ -931,7 +933,9 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # could not run at all (for example a missing tool, an unknown option, or no
 # ${ROOT.manifest} beside it),
 # 3 INCOMPLETE - nothing failed, but a check could not be completed, so this is
-# not a pass either. A check that cannot run is never folded into exit 0.
+# not a pass either. A check that cannot run is never folded into exit 0. A
+# timestamp token that names no service whose root Birdbrain knows is one such
+# case, and a forged token can give the same result.
 # 4 NO SIGNED ENTRY - every check passed, but no entry in ${ROOT.manifest} is
 # signed and no verified ${ROOT.exportEntry} covers the chain, so anyone could
 # have written it. The first that applies of 1, 3, 4 and 0 is the status.
@@ -945,8 +949,8 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # and so do its screenshot, Transaction Record and PDF wherever that entry
 # carries their hashes. Where the chain holds no token for a capture, exit 0
 # says nothing of its time. Exit 0 also means that every timestamp over a chain
-# entry names an earlier entry of its own chain, and that its token verifies to
-# the enclosed root over that entry's entryHash. Such a token bounds when the
+# entry names an earlier entry of its own chain, and that its token verifies over
+# that entry's entryHash to the enclosed root of the service it names. Such a token bounds when the
 # chain up to that entry existed, and is no trusted time for a capture. In a
 # Shared Case package
 # it also means that every other member's chain the package carries verifies,
@@ -979,17 +983,16 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # lists are the ones whose Package Hash that entry signed, as the binary verifier
 # checks it. That binds the documents with no signed entry of their own
 # (${ROOT.report}, ${ROOT.certification} and any ${ROOT.notes}). Beside a
-# ${ROOT.manifest} that holds entries, a path that holds a control character,
-# U+007F or U+FFFD leaves that check INCOMPLETE. A file name that holds a line
-# feed or a carriage return can also fail ${stepRef(1, 5)} in a package nobody
-# changed, which birdbrain-verify passes. What exit 0 does NOT mean: in a
+# ${ROOT.manifest} that holds entries, a path that holds U+007F or U+FFFD
+# leaves that check INCOMPLETE. A file name that holds a line feed or a carriage
+# return can fail ${stepRef(1, 5)} in a package nobody changed, which birdbrain-verify passes. What exit 0 does NOT mean: in a
 # package with no export entry no check here binds those documents beyond the
 # unsigned index, and evidence.json, which that index does not list, is not
-# hashed by any step. Nor does it mean the
-# enclosed TSA root is the authority's real root — ${stepRef('6a')} prints that root's
-# fingerprint so you can check it against a source outside this package. Until
-# you have, the trusted-time result is conditional on a file whoever built this
-# package supplied. The signatures show which key signed each signed entry, not
+# hashed by any step. Nor does it mean that an
+# enclosed root is its service's real root: ${stepRef(6)} prints the fingerprint of each
+# enclosed root so you can check it against a source outside this package. Until
+# you have, the trusted-time result is conditional on files whoever built this
+# package supplied. Nor does it compare the times in the tokens. The signatures show which key signed each signed entry, not
 # who held the key.
 
 set -u
@@ -1397,11 +1400,11 @@ ${openStep(5)}
 # Hash the export entry signed. With ${stepRef(1)}, a match binds every file of that
 # list to the entry, documents with no signed entry of their own included. The
 # caller has verified $EXPORT_ENTRY_FILE. This is the one place the script
-# recomputes that hash. jq writes three kinds of character in a path in other
-# bytes than Birdbrain does. A genuine package can hold one in the extension of a
-# committed file, so beside entries that is a check not run, never a mismatch.
-# It is this check alone that such a path leaves INCOMPLETE: a line feed or a
-# carriage return can still fail ${stepRef(1)} or the content bind below.
+# recomputes that hash. jq writes U+007F in a path in other bytes than Birdbrain
+# does, and U+FFFD in place of the second half of a character that stands alone. A
+# genuine package can hold one in the extension of a committed file, so beside
+# entries that is a check not run, never a mismatch. A line feed or a carriage return is hashed here, but can fail
+# ${stepRef(1)} or the content bind below.
 package_hash_matches() {
   if ! listed_files=$(jq -cSrn --slurpfile index "$EVIDENCE_INDEX_FILE" --slurpfile entry "$EXPORT_ENTRY_FILE" \\
     '${VERIFY_RECIPES.packagedFilesFilter}' 2>/dev/null); then
@@ -1933,43 +1936,74 @@ if [ -d "$TIMESTAMPS_DIR" ]; then
   done
 fi
 
-anchor_named=0
 verified_count=0
 entry_tokens_verified=0
 
-if [ "$required_tokens" -eq 0 ] && [ "$unattested" -eq 0 ] && [ "$signed_tokens" -gt 0 ]; then
-  note "$signed_tokens signed token(s) belong only to deleted or out-of-scope captures, so they are expected absent and need no anchor"
-fi
-if [ "$required_tokens" -eq 0 ] && [ "$entry_tokens" -eq 0 ]; then
-  if [ "$signed_tokens" -eq 0 ]; then
-    note 'the signed manifest carries no RFC 3161 token, so it makes no trusted-time claim'
-  fi
-elif [ ! -f "$TSA_ROOT" ]; then
-  # The export encloses the root by the setting at export, whichever authority
-  # signed the token, so nothing here says who that was.
-  note "$TSA_ROOT is absent, so no anchor is enclosed: Birdbrain encloses one only when its default authority is the one set at export"
-  note "obtain the root of the authority that signed the token yourself and re-run the ${stepRef('6b')} command from ${ROOT.verifyRunbook} with it as -CAfile; ${stepRef('6c')} shows how to read which authority that is"
-  incomplete "$((required_tokens + entry_tokens)) signed token(s) were not verified: no anchor is enclosed for this script to name"
-elif openssl x509 -in "$TSA_ROOT" -noout -subject -issuer -fingerprint -sha256 \\
-  >"$tmp/anchor.txt" 2>&1; then
-  anchor_subject=$(grep '^subject=' "$tmp/anchor.txt" | cut -d= -f2-)
-  anchor_issuer=$(grep '^issuer=' "$tmp/anchor.txt" | cut -d= -f2-)
-  if [ "$anchor_subject" = "$anchor_issuer" ]; then
-    anchor_named=1
-    note "anchor subject: $anchor_subject"
-    note "anchor $(grep -i 'Fingerprint=' "$tmp/anchor.txt")"
-    note 'CHECK THAT FINGERPRINT against the published value or your own trust store before trusting it'
+${VERIFY_RECIPES.tokenCheck}
+# No root of the reader's own here, whatever the environment holds.
+own_root=
+
+# Every root the package encloses is checked, whether or not a token needs it or
+# the index lists it: it must be the one certificate this script knows by its
+# SHA-256. A token whose root fails here is then not fully checked.
+roots_enclosed=0
+examine_root() { # service, word, root file, SHA-256
+  [ -e "$3" ] || return 0
+  if take_root "$@"; then
+    roots_enclosed=$((roots_enclosed + 1))
+    note "$3: a root for $1, $(openssl x509 -in "$tmp/$3" -noout -subject)"
+    note "$3: SHA-256 fingerprint $4"
   else
-    fail "$TSA_ROOT is not self-signed, so it is not a root and cannot be the anchor"
+    fail "$root_problem"
   fi
-else
-  fail "$TSA_ROOT could not be read as a certificate"
+}
+each_service examine_root
+if [ "$roots_enclosed" -gt 0 ]; then
+  note 'CHECK EACH FINGERPRINT against the published value or your own trust store before trusting that root'
+fi
+same_root_file() { [ "$3" != "$root_file" ] || root_known=1; }
+for root_file in tsa-root*.pem; do
+  [ -e "$root_file" ] || continue
+  root_known=0
+  each_service same_root_file
+  [ "$root_known" -eq 1 ] ||
+    note "$(printf '%s' "$root_file" | LC_ALL=C tr -c '[:print:]' '?') is not a file Birdbrain encloses and was not used"
+done
+
+if [ "$required_tokens" -eq 0 ] && [ "$unattested" -eq 0 ] && [ "$signed_tokens" -gt 0 ]; then
+  note "$signed_tokens signed token(s) belong only to deleted or out-of-scope captures, so they are expected absent and need no root"
+fi
+if [ "$required_tokens" -eq 0 ] && [ "$entry_tokens" -eq 0 ] && [ "$signed_tokens" -eq 0 ]; then
+  note 'the signed manifest carries no RFC 3161 token, so it makes no trusted-time claim'
 fi
 
-untrusted=''
-[ -f "$TSA_INTERMEDIATES" ] && untrusted="$TSA_INTERMEDIATES"
+unchecked_count=0
+unlisted_count=0
+missing_roots=''
+# A token no enclosed root can settle. A listed root that is absent is a failure of
+# its own, once for the file, because Birdbrain encloses it with such a token.
+not_fully_checked() { # what holds the token
+  unchecked_count=$((unchecked_count + 1))
+  [ -n "$token_service" ] || unlisted_count=$((unlisted_count + 1))
+  incomplete "$1: not fully checked: $token_why"
+  if [ -n "$token_root" ] && [ ! -e "$token_root" ]; then
+    case " $missing_roots " in
+    *" $token_root "*) ;;
+    *)
+      missing_roots="$missing_roots $token_root"
+      fail "$root_problem"
+      ;;
+    esac
+  fi
+}
+openssl_said() {
+  while IFS= read -r said; do
+    printf '   openssl: %s\\n' "$said"
+  done <"$tmp/ts.out"
+}
 
-# Every required token: it must be enclosed, and it must verify to the anchor.
+# Every required token: it must be enclosed, and it must verify to the root of the
+# service it names.
 while IFS=' ' read -r id imprint token_sha; do
   [ -n "$token_sha" ] || continue
   token=$(grep "^$token_sha " "$tmp/file-index.txt" | cut -d' ' -f2)
@@ -1977,29 +2011,22 @@ while IFS=' ' read -r id imprint token_sha; do
     fail "capture $id: the signed manifest carries a timestamp token for imprint $imprint but no enclosed file holds those bytes"
     continue
   fi
-  [ "$anchor_named" -eq 1 ] || continue
   result=0
-  if [ -n "$untrusted" ]; then
-    openssl ts -verify -digest "$imprint" -in "$token" -token_in \\
-      -CAfile "$TSA_ROOT" -untrusted "$untrusted" >"$tmp/ts.out" 2>&1 || result=$?
-  else
-    openssl ts -verify -digest "$imprint" -in "$token" -token_in \\
-      -CAfile "$TSA_ROOT" >"$tmp/ts.out" 2>&1 || result=$?
-  fi
+  check_token "$token" "$imprint" || result=$?
   if [ "$result" -eq 0 ]; then
     verified_count=$((verified_count + 1))
-    note "$token: TSA signature verifies to $TSA_ROOT over imprint $imprint"
+    note "$token: TSA signature verifies to $token_root over imprint $imprint ($token_service)"
+  elif [ "$result" -eq 3 ]; then
+    not_fully_checked "$token"
   else
-    fail "$token: TSA signature does not verify to $TSA_ROOT over the signed imprint $imprint"
-    while IFS= read -r detail; do
-      printf '   openssl: %s\\n' "$detail"
-    done <"$tmp/ts.out"
+    fail "$token: \${token_why:-TSA signature does not verify to $token_root over the signed imprint $imprint ($token_service)}"
+    openssl_said
   fi
 done <"$tmp/required-tokens.txt"
 
-# Every entry stamp's token: decoded from its signed line and verified to the
-# anchor over the Entry Hash the signed stamp names. The openssl check fails on
-# a token whose imprint is another digest, as it does for a capture's.
+# Every entry stamp's token: decoded from its signed line and checked over the
+# Entry Hash the signed stamp names. A token whose imprint is another digest fails,
+# as it does for a capture's.
 while IFS=' ' read -r stamp_idx target_idx target_kind imprint encoded chain; do
   [ -n "$encoded" ] || continue
   entry_stamp_names
@@ -2007,25 +2034,25 @@ while IFS=' ' read -r stamp_idx target_idx target_kind imprint encoded chain; do
     fail "$target_name: its $stamp_name carries a tsaToken that is not base64"
     continue
   fi
-  [ "$anchor_named" -eq 1 ] || continue
   result=0
-  if [ -n "$untrusted" ]; then
-    openssl ts -verify -digest "$imprint" -in "$tmp/entry-token.der" -token_in \\
-      -CAfile "$TSA_ROOT" -untrusted "$untrusted" >"$tmp/ts.out" 2>&1 || result=$?
-  else
-    openssl ts -verify -digest "$imprint" -in "$tmp/entry-token.der" -token_in \\
-      -CAfile "$TSA_ROOT" >"$tmp/ts.out" 2>&1 || result=$?
-  fi
+  check_token "$tmp/entry-token.der" "$imprint" || result=$?
   if [ "$result" -eq 0 ]; then
     entry_tokens_verified=$((entry_tokens_verified + 1))
-    note "$target_name: $stamp_name verifies to $TSA_ROOT over the Entry Hash $imprint - $stamp_meaning, not a trusted time for any Exhibit"
+    note "$target_name: $stamp_name verifies to $token_root over the Entry Hash $imprint ($token_service) - $stamp_meaning, not a trusted time for any Exhibit"
+  elif [ "$result" -eq 3 ]; then
+    not_fully_checked "$target_name: $stamp_name"
+  elif [ -n "$token_why" ]; then
+    fail "$target_name: $stamp_name: $token_why"
+    openssl_said
   else
-    fail "$target_name: $stamp_name does not verify to $TSA_ROOT over the Entry Hash $imprint"
-    while IFS= read -r detail; do
-      printf '   openssl: %s\\n' "$detail"
-    done <"$tmp/ts.out"
+    fail "$target_name: $stamp_name does not verify to $token_root over the Entry Hash $imprint ($token_service)"
+    openssl_said
   fi
 done <"$tmp/required-entry-stamps.txt"
+
+if [ "$unlisted_count" -gt 0 ]; then
+  note "The name is the token's own statement, not proof: a forged token can name any service. To check it, use ${stepRef('6b')} of ${ROOT.verifyRunbook} with that service's root. A root shows only that this service signed. Use it only if you have a reason outside this package to trust the service, and never take the root or its address from the package."
+fi
 
 # The other direction: a .tst no signed entry accounts for is reported, never
 # verified against a digest of its own choosing.
@@ -2052,8 +2079,10 @@ elif [ "$no_signed_entry" -eq 1 ]; then
 else
   verdict_header="${ROOT.verifyScript}: PASS - every check succeeded."
 fi
+unchecked_line="$unchecked_count timestamp(s) are not fully checked. A forged timestamp gives this same result, so do not rely on their times."
 restore_stdout
 printf '%s\\n' "$verdict_header"
+[ "$unchecked_count" -eq 0 ] || printf '%s\\n' "$unchecked_line"
 if [ -n "$scope_line" ]; then
   printf '%s\\n' "$scope_line"
 fi
@@ -2064,12 +2093,14 @@ printf '\\n'
 if [ "$fail_count" -gt 0 ]; then
   printf '${ROOT.verifyScript}: FAIL - %s check(s) failed, in step(s):%s\\n' "$fail_count" "$failed_steps"
   printf 'Read the FAIL lines above. ${ROOT.verifyRunbook} explains what each step proves.\\n'
+  [ "$unchecked_count" -eq 0 ] || printf '%s\\n' "$unchecked_line"
   exit 1
 fi
 
 if [ "$incomplete_count" -gt 0 ]; then
   printf '${ROOT.verifyScript}: INCOMPLETE - nothing failed, but %s check(s) could not be run, in step(s):%s\\n' \\
     "$incomplete_count" "$incomplete_steps"
+  [ "$unchecked_count" -eq 0 ] || printf '%s\\n' "$unchecked_line"
   printf 'This is not a pass. Read the INCOMPLETE lines above and run those checks by hand\\n'
   printf 'with the material they name; ${ROOT.verifyRunbook} gives the command for each step. Where a\\n'
   printf 'line names birdbrain-verify, no command there can finish that check: run birdbrain-verify.\\n'
@@ -2089,7 +2120,8 @@ fi
 printf '${ROOT.verifyScript}: PASS - every check above succeeded.\\n'
 if [ "$verified_count" -gt 0 ]; then
   printf 'That is an integrity and internal-consistency result. It becomes a trusted-time claim\\n'
-  printf 'only once the ${stepRef('6a')} fingerprint is checked against a source outside this package.\\n'
+  printf 'only once the fingerprint of each enclosed root is checked against a source outside\\n'
+  printf 'this package (${stepRef('6a')} of ${ROOT.verifyRunbook}).\\n'
 elif [ "$signed_tokens" -gt 0 ]; then
   printf 'That is an integrity and internal-consistency result only. The signed chain carries\\n'
   printf 'RFC 3161 tokens, but only for captures this package does not enclose, so it makes no\\n'
@@ -2100,7 +2132,7 @@ elif [ "$entry_tokens" -gt 0 ]; then
   printf 'about its contents for you to check. %s of its %s token(s) over chain entries verified. One\\n' "$entry_tokens_verified" "$entry_tokens"
   printf 'over a merge entry bounds when its writer held what the merge names, and one over another\\n'
   printf 'entry bounds when the chain up to that entry existed. Neither says when anything was\\n'
-  printf 'captured, and each becomes a claim only once the ${stepRef('6a')} fingerprint is checked.\\n'
+  printf 'captured, and each becomes a claim only once ${stepRef('6a')} checks each fingerprint.\\n'
 else
   printf 'That is an integrity and internal-consistency result only. The signed chain carries no\\n'
   printf 'RFC 3161 token, so this package makes no trusted-time claim for you to check.\\n'

@@ -18,8 +18,11 @@ function toolsRun(script: string): string[] {
   return [...commands].filter((name) => !own.has(name)).sort()
 }
 
-/** The one command word the script takes from a parameter: a path helper bind_content_address is given. */
-const PASSED_IN = '$4'
+/**
+ * The command words the script takes from its parameters: a path helper bind_content_address is
+ * given, and what each_service runs for each known service.
+ */
+const PASSED_IN = ['$4', '"$@"']
 
 const names = (list: string): string[] =>
   list
@@ -32,14 +35,19 @@ const names = (list: string): string[] =>
 describe('the tools verify.sh declares', () => {
   const header = VERIFY_SCRIPT.match(/# REQUIRED TOOLS\.[^:]*:\n((?:# {3}\S.*\n)+)/)?.[1] ?? ''
   const message = VERIFY_SCRIPT.match(/: needs (.*)\.\\n' >&2/)?.[1] ?? ''
-  const used = toolsRun(VERIFY_SCRIPT).filter((name) => name !== PASSED_IN)
+  const used = toolsRun(VERIFY_SCRIPT).filter((name) => !PASSED_IN.includes(name))
 
   it('are the whole of what it runs: a command passed in is a function of its own', () => {
     const { functions } = shellCommands(VERIFY_SCRIPT)
     const passed = [...VERIFY_SCRIPT.matchAll(/\bbind_content_address "\$\w+" "\$\w+" \w+ (\w+)/g)]
     expect(passed).toHaveLength(VERIFY_SCRIPT.match(/\bbind_content_address (?!\()/g)?.length ?? 0)
     expect(passed.length).toBeGreaterThan(0)
-    for (const [call, helper] of passed) expect(functions, call).toContain(helper)
+    const perService = [...VERIFY_SCRIPT.matchAll(/^ *each_service (\w+)$/gm)]
+    expect(perService).toHaveLength(VERIFY_SCRIPT.match(/\beach_service (?!\()/g)?.length ?? 0)
+    expect(perService.length).toBeGreaterThan(0)
+    for (const [call, helper] of [...passed, ...perService]) {
+      expect(functions, call).toContain(helper)
+    }
   })
 
   it('are the tools it runs, in the header list and in the message of exit 2', () => {

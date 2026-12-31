@@ -24,6 +24,7 @@ import { ManifestEntrySchema, type ManifestEntry } from '@shared/schemas'
 import type { Capture, ExhibitVerification, ExportOptions, HashVerification } from '@shared/types'
 import { chainAnchorsFromEntries } from '@shared/verify'
 import type { SharedCaseVerifyResult } from '@shared/verify'
+import { KNOWN_TSA_SERVICES } from '@shared/verify/tsaServices'
 import { packageFileOf } from '../../../src/packages/evidence-package-contents/index'
 import { memberChainPath } from '../../../src/packages/evidence-package-layout/index'
 import { buildSignedChain } from '../../helpers/egressPackage'
@@ -112,7 +113,7 @@ function reportData(captures: Capture[], extra: Partial<ReportData> = {}): Repor
     captureEngineByCaptureId: new Map(),
     linkSourceByCaptureId: new Map(),
     unreconciledChainCaptureIds: [],
-    tsaTrustAnchorBundled: true,
+    tsaTrust: { roots: KNOWN_TSA_SERVICES, unlistedToken: false, unlistedRequiredToken: false },
     waybackRefsByCaptureId: new Map(),
     fileExhibits: [],
     exhibitNumberByCaptureId: new Map(captures.map(({ id }, i) => [id, i + 1])),
@@ -2169,11 +2170,11 @@ describe('what report.html says about a result, the Manifest and a time', () => 
     expect(html).not.toContain('append-only')
   })
 
-  it('says whose root is enclosed in step 6', () => {
+  it('says whose roots are enclosed in step 6', () => {
     expect(words(captureReport({}))).toContain(
-      'the self-signed root shipped as tsa-root.pem . It is the root of the authority configured ' +
-        'when the package was built, so a token from another authority does not chain to it and needs that ' +
-        "authority's own root. The file is a convenience copy, not an independent anchor:"
+      'one of the self-signed roots shipped in this package: tsa-root.pem (DigiCert), ' +
+        'tsa-root-freetsa.pem (FreeTSA). The package encloses a root for each service that ' +
+        "Birdbrain knows and a token in its chains names. A token of another service needs that service's own root, and is not fully checked until then. Each file is a convenience copy, not an independent anchor:"
     )
   })
 

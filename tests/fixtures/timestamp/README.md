@@ -102,6 +102,42 @@ responder differs from the first fixture's (`... Responder 2025 1`): DigiCert ro
 between the two requests, which is why the worker's known-answer test for the receipt stamp
 pins the 2026 name.
 
+## A FreeTSA token (#587)
+
+One **real** answer of FreeTSA, over 64 random bytes that were kept. It shows that a sound
+token of a second known service verifies to that service's own root, and it is the whole
+sample: behavior it cannot show is tested with local authorities
+(`tests/helpers/standInServices.ts`).
+
+| File | What it is |
+| --- | --- |
+| `freetsa-data.bin` | The 64 random bytes that were stamped. |
+| `freetsa-request.tsq` | The DER `TimeStampReq`: their SHA-256, a nonce, and the flag that asks for certificates. |
+| `freetsa-response.tsr` | FreeTSA's full `TimeStampResp`. |
+| `freetsa-token.der` | The extracted `TimeStampToken`. |
+| `freetsa-root.pem` | `https://freetsa.org/files/cacert.pem`, fetched in the same minute: the self-signed root. |
+| `freetsa-signer.pem` | `https://freetsa.org/files/tsa.crt`, fetched in the same minute: the certificate that signed. |
+
+One request was sent, once, on 2026-12-30 at 17:43:09Z, to `https://freetsa.org/tsr`. From
+this directory:
+
+```sh
+openssl ts -verify -data freetsa-data.bin -in freetsa-response.tsr -CAfile freetsa-root.pem
+# => Verification: OK
+openssl x509 -in freetsa-root.pem -noout -fingerprint -sha256
+# => A6:37:9E:7C:EC:C0:5F:AA:3C:BF:07:60:13:D7:45:E3:27:BB:BA:A3:8C:0B:9A:F2:24:69:D4:70:1D:18:AA:BC
+```
+
+The first command was confirmed on OpenSSL 3.0.13. LibreSSL 3.3.6 refuses the same token with
+`ess signing certificate error`, because the token names its signer only in the newer
+`signingCertificateV2` attribute, which LibreSSL reads from 3.6 on. `check_token` in
+`src/main/services/verifyProcedure.ts` reports that case as not fully checked.
+
+The root is valid from 2016-03-13 to 2041-03-07, and the signer, a P-384 key named
+`www.freetsa.org`, from 2026-02-15 to 2040-02-02. The same root certificate stands in the
+source of version 0.4.2 of `wacz-signing`, a package on PyPI by another publisher
+(`wacz_signing/material.py`, uploaded 2025-02-12).
+
 ## Tokens from other authorities (#1142)
 
 Three further **real** responses, taken from the

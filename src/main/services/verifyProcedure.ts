@@ -8,6 +8,7 @@
 // It holds no step bodies: the script's steps share shell state (step 4's head
 // hash feeds step 5), so per-step strings here would hide that coupling.
 
+import { KNOWN_TSA_SERVICES } from '@shared/verify/tsaServices'
 import { PACKAGE_ROOT_FILES } from '../../packages/evidence-package-layout/index'
 
 export type VerifyStepNumber = 1 | 2 | 3 | 4 | 5 | 6
@@ -92,9 +93,14 @@ export function sentenceStart(citation: string): string {
 }
 
 // What packagedFilesFilter prints of a path jq writes in other bytes than Birdbrain does.
-const UNHASHED_PATH = `${PACKAGE_ROOT_FILES.evidenceIndex} lists a file whose path holds a control character, U+007F or U+FFFD`
+const UNHASHED_PATH = `${PACKAGE_ROOT_FILES.evidenceIndex} lists a file whose path holds U+007F or U+FFFD`
 
-/** The jq recipes verify.sh runs and VERIFY.md prints, spelled once. */
+/** One line of sh per known service: "$@", then its name, word, root file and pinned SHA-256. */
+const SERVICE_CALLS = KNOWN_TSA_SERVICES.map(
+  ({ name, word, rootFile, rootSha256 }) => `  "$@" '${name}' ${word} ${rootFile} ${rootSha256}`
+).join('\n')
+
+/** The recipes verify.sh runs and VERIFY.md prints, spelled once. */
 export const VERIFY_RECIPES = {
   indexCheckFilter: String.raw`.artifacts[] | "\(.sha256)  \(.path)"`,
   // Prints the body of the entry on its input as canonicalStringify writes it, with no
@@ -181,13 +187,13 @@ export const VERIFY_RECIPES = {
   // canonicalJson.ts says when `jq -cS` writes the same bytes. A committed
   // file keeps its own extension, so a path can hold any character. packageHash()
   // sorts paths by UTF-16 unit and jq by code point, so the sort key splits a
-  // character above U+FFFF in its two units. Three kinds of character are not
-  // hashed: controls, U+007F, which jq escapes, and U+FFFD, which jq puts in place
-  // of a lone surrogate. A path that holds one prints packagedFilesUnhashed. Nor is
+  // character above U+FFFF in its two units. Two characters are not
+  // hashed: U+007F, which jq escapes, and U+FFFD, which jq puts in place of a lone
+  // surrogate. A path that holds one prints packagedFilesUnhashed. Nor is
   // a size that is no whole number, which Birdbrain never writes.
   // `+ 0` prints 1.0e3 as 1000, which jq 1.7 keeps as it is spelled.
   packagedFilesFilter: String.raw`def plain: all(explode[]; . > 31 and . < 127);
-    def hashed: all(explode[]; . > 31 and . != 127 and . != 65533);
+    def hashed: all(explode[]; . != 127 and . != 65533);
     def units: [explode[] | if . < 65536 then .
       else . - 65536 | (55296 + (. / 1024 | floor)), (56320 + . % 1024) end];
     if ($index | length) != 1 or ($entry | length) != 1 then error("not one JSON value")
@@ -210,8 +216,14 @@ export const VERIFY_RECIPES = {
     end`,
   packagedFilesUnhashed: UNHASHED_PATH,
   // Prints the message imprint of the token file $1, in lower case, with $2 as
-  // scratch, and fails on a file that yields none (#1517). The first OCTET
-  // STRING of a token is its TSTInfo, and the first one of that is the imprint.
+  // scratch, and fails on a file that yields none (#1517). It reads the signed
+  // content and no other field: `digestAlgorithms` comes before it, no signature
+  // covers that field, and it can hold anything (#587). asn1parse prints a line feed
+  // in a string raw, so a string can print any row, with any offset. first_rows
+  // therefore reads rows by their place, all of them ahead of any string, and
+  // `-offset` goes past `digestAlgorithms` by the length its own header states. In
+  // the signed content only the parameters of the hash algorithm could be a string.
+  // SHA-256 has none or NULL, so any other gives no imprint.
   // Not `openssl ts -reply -text`: LibreSSL cuts trailing 00 and 20 bytes there.
   // asn1parse prints an OCTET STRING whose bytes are all printable as text, not
   // hex. That form is refused, or 64 bytes of ASCII hex would read as a digest.
@@ -219,25 +231,164 @@ export const VERIFY_RECIPES = {
   // the package verifier and `openssl ts -verify` ignore, so a failed read is
   // tried once more over the length the value's own header states. A value cut
   // short has no such header line, or one that states no length, and fails.
-  tokenImprint: [
-    'parse_der() { # output file, asn1parse arguments',
-    '  parsed_to=$1; shift',
-    '  openssl asn1parse -inform DER "$@" >"$parsed_to" 2>/dev/null && return',
-    '  read -r extent <"$parsed_to" || return 1',
-    '  extent=${extent#*hl=}; extent=${extent%% cons:*}',
-    '  extent="${extent%% *}+${extent##*[ =]}"',
-    '  case "$extent" in *[!0-9+]* | +* | *+) return 1 ;; esac',
-    '  openssl asn1parse -inform DER "$@" -length "$(($extent))" >"$parsed_to" 2>/dev/null',
-    '}',
-    'token_imprint() { # token file, scratch file',
-    '  parse_der "$2" -in "$1" || return 1',
-    '  octets=$(grep -m1 "OCTET STRING" "$2") || return 1',
-    '  offset=${octets%%:*}',
-    '  parse_der "$2" -in "$1" -strparse "${offset##* }" || return 1',
-    '  octets=$(grep -m1 "OCTET STRING" "$2") || return 1',
-    '  octets=${octets#*:*:}',
-    '  case "${octets%%:*}" in *"[HEX DUMP]") ;; *) return 1 ;; esac',
-    '  printf "%s\\n" "${octets#*:}" | tr A-F a-f',
-    '}'
-  ].join('\n')
+  tokenImprint: `value_size() { # leaves in $size the length of the value in $row, header included
+  size=\${row#*hl=}; size=\${size%% cons:*}
+  size="\${size%% *}+\${size##*[ =]}"
+  case "$size" in *[!0-9+]* | +* | *+) return 1 ;; esac
+  size=$(($size))
+}
+parse_der() { # output file, asn1parse arguments
+  parsed_to=$1; shift
+  openssl asn1parse -inform DER "$@" >"$parsed_to" 2>/dev/null && return
+  IFS= read -r row <"$parsed_to" && value_size || return 1
+  openssl asn1parse -inform DER "$@" -length "$size" >"$parsed_to" 2>/dev/null
+}
+first_rows() { # asn1parse output, how the value in each of its first rows begins: leaves the last in $row
+  parsed_from=$1; shift
+  while [ "$#" -gt 0 ]; do
+    IFS= read -r row || return 1
+    case "\${row#*: }" in $1*) shift ;; *) return 1 ;; esac
+  done <"$parsed_from"
+}
+token_imprint() { # token file, scratch file
+  parse_der "$2" -in "$1" &&
+    first_rows "$2" SEQUENCE 'OBJECT*:pkcs7-signedData' 'cont ? 0 ]' SEQUENCE INTEGER SET &&
+    value_size || return 1
+  # The signed content follows that set. What stands after the token may end this in an error.
+  offset=\${row%%:*}; offset=$((\${offset##* } + size))
+  openssl asn1parse -inform DER -in "$1" -offset "$offset" >"$2" 2>/dev/null || :
+  first_rows "$2" SEQUENCE 'OBJECT*:id-smime-ct-TSTInfo' 'cont ? 0 ]' 'OCTET STRING' || return 1
+  row=\${row%%:*}
+  parse_der "$2" -in "$1" -strparse "$((offset + \${row##* }))" || return 1
+  set -- "$2" SEQUENCE INTEGER OBJECT SEQUENCE SEQUENCE OBJECT
+  first_rows "$@" 'OCTET STRING' || first_rows "$@" NULL 'OCTET STRING' || return 1
+  octets=\${row#*:*:}
+  case "\${octets%%:*}" in *'[HEX DUMP]') ;; *) return 1 ;; esac
+  printf '%s\\n' "\${octets#*:}" | tr A-F a-f
+}`,
+  // check_token decides one token: 0 is a pass, 1 a failure, and 3 that no root
+  // here can settle it (#587). It needs a scratch directory in $tmp and the package
+  // as the working directory. It leaves the service and root file in token_service
+  // and token_root, the reason in token_why, except when the token does not verify to
+  // its root, and what is wrong with an enclosed root in root_problem. own_root, when
+  // set, is a root of the reader's own for a token that names no listed service.
+  //
+  // `cms -verify -noverify` checks the token's own signature and trusts nobody. It
+  // comes first, so every later read is of bytes a signature covers. The names only
+  // choose which root to try: a pass needs `ts -verify` to a pinned root. A forged
+  // name can therefore turn a failure into 3 and never into a pass.
+  //
+  // The names are printed without attribute types and with every byte outside ASCII
+  // escaped. A comma or plus sign with no backslash ends an attribute, so no word is
+  // read across two. `asn1parse` is no source for a name: it prints a line feed as one.
+  //
+  // `-CAfile` trusts every certificate in a file and `openssl x509` reads the first,
+  // so take_root compares and uses a copy that holds only the first.
+  tokenCheck: `each_service() { # a command: runs it with the name, word, root file and SHA-256 of each service
+${SERVICE_CALLS}
+}
+take_root() { # service, word, root file, SHA-256: leaves a checked copy of the root in $tmp
+  root_problem=
+  if [ ! -e "$3" ]; then
+    root_problem="$3 is missing: Birdbrain encloses it whenever a token names $1"
+  elif ! openssl x509 -in "$3" -out "$tmp/$3" 2>/dev/null; then
+    root_problem="$3 could not be read as a certificate"
+  elif [ "$(grep -c -e '-----BEGIN ' "$3")" != 1 ]; then
+    root_problem="$3 holds more than one certificate, so it was not used"
+  else
+    tk_print=$(openssl x509 -in "$tmp/$3" -noout -fingerprint -sha256)
+    [ "\${tk_print#*=}" = "$4" ] ||
+      root_problem="$3 is not the root of $1 that Birdbrain encloses: its SHA-256 is \${tk_print#*=}"
+  fi
+  [ -z "$root_problem" ]
+}
+name_text() { # a name openssl printed: its letters and digits, with a mark between attributes
+  tk_rest=$1; tk_kept=
+  while :; do
+    case "$tk_rest" in *\\\\*) ;; *) break ;; esac
+    tk_kept="$tk_kept\${tk_rest%%\\\\*}"; tk_rest=\${tk_rest#*\\\\}
+    case "$tk_rest" in
+    [0123456789ABCDEF]*) tk_rest=\${tk_rest#??} ;;
+    *) tk_rest=\${tk_rest#?} ;;
+    esac
+  done
+  printf '%s,' "$tk_kept$tk_rest" | LC_ALL=C tr -cd 'A-Za-z0-9,+'
+}
+claimed_by() { # service, word, root file, SHA-256: notes a service the token names
+  case "$tk_claims" in
+  *"$2"*) tk_named=$((tk_named + 1)); token_service=$1; token_root=$3; tk_sha=$4 ;;
+  esac
+}
+check_token() { # token file, the hash it must attest
+  token_service=; token_root=; token_why=; root_problem=; tk_named=0
+  tk_old='this openssl cannot check this token; use OpenSSL 1.1.1 or later'
+  : >"$tmp/ts.out"
+  case "$(openssl cms -help 2>&1)" in *-verify*) ;; *) token_why=$tk_old; return 3 ;; esac
+  if grep -q -e '-----BEGIN ' ${PACKAGE_ROOT_FILES.tsaIntermediates} 2>/dev/null; then
+    set -- "$1" "$2" ${PACKAGE_ROOT_FILES.tsaIntermediates}
+  else
+    set -- "$1" "$2" ''
+  fi
+  : >"$tmp/signer.pem"
+  if ! openssl cms -verify -noverify -binary -inform DER -in "$1" \${3:+-certfile "$3"} \\
+    -signer "$tmp/signer.pem" -out "$tmp/tstinfo.der" >"$tmp/ts.out" 2>&1 ||
+    [ "$(grep -c -e '-----BEGIN ' "$tmp/signer.pem")" != 1 ]; then
+    token_why="the token's own signature does not hold, whichever service it names"
+    return 1
+  fi
+  openssl asn1parse -inform DER -in "$tmp/tstinfo.der" >"$tmp/tstinfo.txt" 2>/dev/null || :
+  tk_octets=$(grep -m1 ':d=2 .*OCTET STRING' "$tmp/tstinfo.txt") || :
+  tk_octets=\${tk_octets#*:*:}
+  case "\${tk_octets%%:*}" in *'[HEX DUMP]') ;; *) tk_octets= ;; esac
+  if [ "$(printf '%s' "\${tk_octets#*:}" | tr A-F a-f)" != "$2" ]; then
+    token_why="the token attests another hash than $2"
+    return 1
+  fi
+  tk_print=esc_2253,esc_ctrl,esc_msb,utf8,sep_comma_plus,nofname
+  tk_subject=$(openssl x509 -in "$tmp/signer.pem" -noout -subject -nameopt "$tk_print") || :
+  tk_issuer=$(openssl x509 -in "$tmp/signer.pem" -noout -issuer -nameopt "$tk_print") || :
+  tk_claims=$(name_text "\${tk_subject#subject=}" && name_text "\${tk_issuer#issuer=}" &&
+    LC_ALL=C tr -cd 'A-Za-z0-9' <"$tmp/tstinfo.der") || :
+  tk_claims=$(printf '%s' "$tk_claims" | LC_ALL=C tr A-Z a-z)
+  each_service claimed_by
+  if [ "$tk_named" -gt 1 ]; then
+    token_service=; token_root=
+    token_why='the token names more than one service whose root Birdbrain knows'
+    return 1
+  elif [ "$tk_named" = 1 ]; then
+    if ! take_root "$token_service" - "$token_root" "$tk_sha"; then
+      token_why="the token names $token_service, and this package holds no $token_root that can be used"
+      return 3
+    fi
+    tk_anchor="$tmp/$token_root"
+  elif [ -n "\${own_root:-}" ]; then
+    token_service='your own root'; token_root=$own_root; tk_anchor=$own_root
+  else
+    tk_issuer=$(openssl x509 -in "$tmp/signer.pem" -noout -issuer -nameopt RFC2253) || :
+    tk_issuer=\${tk_issuer#issuer=}
+    # LibreSSL prints a space before the name.
+    tk_issuer=$(printf '%s' "\${tk_issuer# }" | cut -c1-120)
+    if [ -n "$tk_issuer" ]; then
+      token_why="the token names \\"$tk_issuer\\", and this package encloses no root for that service"
+    else
+      token_why="the token's issuer states no name"
+    fi
+    return 3
+  fi
+  openssl ts -verify -digest "$2" -in "$1" -token_in -CAfile "$tk_anchor" \\
+    \${3:+-untrusted "$3"} >"$tmp/ts.out" 2>&1 && return 0
+  # LibreSSL before 3.6 reads the older of the two attributes that name a signer, and no
+  # newer one. It looks for it last, so a token of another root still fails here.
+  case "$(openssl version)" in
+  "LibreSSL "[012].* | "LibreSSL 3."[012345].*)
+    openssl asn1parse -inform DER -in "$1" >"$tmp/token.txt" 2>/dev/null || :
+    if grep -q 'ess signing certificate error' "$tmp/ts.out" &&
+      ! grep -q ':id-smime-aa-signingCertificate$' "$tmp/token.txt"; then
+      token_why=$tk_old
+      return 3
+    fi
+    ;;
+  esac
+  return 1
+}`
 }

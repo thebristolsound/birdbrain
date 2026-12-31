@@ -1,4 +1,4 @@
-import { createHash } from 'crypto'
+import { createHash, X509Certificate } from 'crypto'
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { join, resolve, sep } from 'path'
 import {
@@ -10,10 +10,12 @@ import {
   WorkingCopyMarkerSchema
 } from '@shared/schemas'
 import type { ManifestEntry } from '@shared/schemas'
-import { timeLimitStatement } from '@shared/trustedTimeDisclosure'
+import { timeLimitStatement, timesDisagree } from '@shared/trustedTimeDisclosure'
 import { parseTimestampToken } from '@shared/verify/timestampToken'
+import { KNOWN_TSA_SERVICES } from '@shared/verify/tsaServices'
 import { chainAnchorsFromEntries } from '@shared/verify/chainAnchors'
 import { entryTimeLimitsFromEntries } from '@shared/verify/entryTimeLimits'
+import { entryStampWords } from '@shared/verify/stampNotes'
 import { receiptStampsFromEntries, stampFor } from '@shared/verify/trustedTime'
 import type { TrustedTimeResult } from '@shared/verify/trustedTime'
 import {
@@ -432,6 +434,20 @@ function describeExclusion(exclusion: SharedCaseExclusion): string {
   const owner = sourceCaseId === undefined ? 'the Owner' : `the Owner of Case ${sourceCaseId}`
   const why = reason === undefined ? '' : ` — ${reason}`
   return `excluded by ${operatorName} (${owner}) at ${timestamp}, index ${index} (author ${authorInstallationId})${why}`
+}
+
+/** Why the file at `path` is not the one certificate with this fingerprint. */
+function rootFault(path: string, expectedSha256: string): string | undefined {
+  try {
+    const pem = readFileSync(path, 'utf-8')
+    // `openssl` trusts every certificate of a `-CAfile`, and the class below reads
+    // only the first.
+    if (pem.split('-----BEGIN ').length > 2) return 'it holds more than one certificate'
+    const { fingerprint256 } = new X509Certificate(pem)
+    return fingerprint256 === expectedSha256 ? undefined : `its SHA-256 is ${fingerprint256}`
+  } catch {
+    return 'it could not be read as a certificate'
+  }
 }
 
 /**
@@ -1080,8 +1096,8 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
         // A Duplicate states no limit, as in the documents (#798).
         const limit = cap.method === 'duplicate' ? undefined : timeLimits.get(cap)
         const after = limit
-          ? `. ${timeLimitStatement(limit, limit.stampedAt)} Structural (imprint only); run ` +
-            "`openssl ts -verify` on that entry's token for TSA authenticity"
+          ? `. ${timeLimitStatement(limit)} Structural (imprint only); run ` +
+            `\`openssl ts -verify\` on ${timesDisagree(limit) ? "those entries' tokens" : "that entry's token"} for TSA authenticity`
           : ''
         add(
           tsName,
@@ -1255,15 +1271,21 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   for (const { key, entries: chainEntries } of numberedChains) {
     const where = key === undefined ? '' : ` in the chain of ${key}`
     const { merges, unbound } = receiptStampsFromEntries(chainEntries)
-    for (const { mergeIndex, stamp } of merges) {
-      if (!stamp) continue
-      add(
-        `merge ${mergeIndex} receipt timestamp${where}`,
-        'pass',
-        `rfc3161 per ${stamp.tsaName} at ${stamp.stampedAt} — the token at index ${stamp.index} ` +
-          `anchors the Entry Hash of merge entry ${mergeIndex} and no Exhibit's content; ` +
-          'structural (imprint only); run `openssl ts -verify` for TSA authenticity'
-      )
+    const { anchors, unheld } = chainAnchorsFromEntries(chainEntries)
+    // Every service's token gets a row (#587), with what the others over its entry and
+    // the ones before it say beside it.
+    const words = entryStampWords(chainEntries, anchors)
+    for (const { mergeIndex, stamps } of merges) {
+      stamps.forEach(({ index }, position) => {
+        const { stated, notes } = words.get(index) ?? { stated: 'rfc3161', notes: '' }
+        add(
+          `merge ${mergeIndex} receipt timestamp${position === 0 ? '' : `, entry ${index}`}${where}`,
+          'pass',
+          `${stated} — the token at index ${index} ` +
+            `anchors the Entry Hash of merge entry ${mergeIndex} and no Exhibit's content; ` +
+            `structural (imprint only); run \`openssl ts -verify\` for TSA authenticity${notes}`
+        )
+      })
     }
     for (const stamp of unbound) {
       // Read below, with the anchors.
@@ -1281,16 +1303,16 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
     }
 
     const mergeIndexes = new Set(merges.map(({ mergeIndex }) => mergeIndex))
-    const { anchors, unheld } = chainAnchorsFromEntries(chainEntries)
-    for (const { index, anchoredIndex, tsaName, stampedAt } of anchors) {
+    for (const { index, anchoredIndex } of anchors) {
       if (mergeIndexes.has(anchoredIndex)) continue
+      const { stated, notes } = words.get(index) ?? { stated: 'rfc3161', notes: '' }
       add(
         `chain anchor ${index}${where}`,
         'pass',
-        `rfc3161${tsaName ? ` per ${tsaName}` : ''} at ${stampedAt} — the token anchors the ` +
+        `${stated} — the token anchors the ` +
           `Entry Hash of entry ${anchoredIndex}, which fixes every entry up to it, and no ` +
           "Exhibit's content; structural (imprint only); run `openssl ts -verify` for TSA " +
-          'authenticity'
+          `authenticity${notes}`
       )
     }
     for (const stamp of unheld) {
@@ -1312,6 +1334,22 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
         )
       }
     }
+  }
+
+  // §7.3e enclosed roots (#587). A root is trusted for its fingerprint and never
+  // for its file name, so each known file that is present must be the one
+  // certificate this build knows, whether or not the index lists it. A pattern or
+  // a path out of the index would let the package choose what is checked. A sound
+  // root gets no row: a pass here would read as a token checked against it.
+  for (const { name, rootFile, rootSha256 } of KNOWN_TSA_SERVICES) {
+    if (!existsSync(join(dir, rootFile))) continue
+    const fault = rootFault(join(dir, rootFile), rootSha256)
+    if (!fault) continue
+    add(
+      `timestamp root ${rootFile}`,
+      'fail',
+      `${rootFile} is not the root of ${name} that Birdbrain encloses: ${fault}`
+    )
   }
 
   // What evidence.json's `exhibits[].derivedFiles` must list, built from the
@@ -1460,7 +1498,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
 
     // The same reconciliation over the `exhibits` list (#1156), run whenever the
     // SIGNED CHAIN carries the Exhibit model — an `exhibit` or `derivation`
-    // entry — or the index itself declares schemaVersion 2.
+    // entry — or the index itself declares schemaVersion 2 or above.
     //
     // The chain is the trigger, not `schemaVersion`, because that field lives
     // in the same unsigned file as the list it would gate: a tamperer who
@@ -1486,7 +1524,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
           chainCarriesExhibitModel
             ? 'evidence.json carries no exhibits list, but the verified manifest anchors ' +
                 'exhibits or derived files'
-            : 'evidence.json declares schemaVersion 2 but carries no exhibits list'
+            : `evidence.json declares schemaVersion ${evidence.schemaVersion} but carries no exhibits list`
         )
       }
       for (const id of expected) {

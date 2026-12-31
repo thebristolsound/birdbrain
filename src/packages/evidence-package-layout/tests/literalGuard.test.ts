@@ -26,7 +26,7 @@ const CONSUMERS = [
   'src/main/services/verifyScript.ts',
   'src/main/services/reportHtml.ts',
   'src/main/services/certification.ts',
-  'src/main/services/tsaTrust.ts',
+  'src/shared/verify/tsaServices.ts',
   'src/shared/verify/evidencePackage.ts',
   'src/shared/verify/exhibitBinding.ts',
   'src/packages/evidence-package-contents/lib/contents.ts'

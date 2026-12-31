@@ -41,8 +41,7 @@ function setUp({
   extensionPath = '/app/extension' as string | null,
   id = COMPANION_EXTENSION_ID,
   worker = fakeWorker('worker-1') as ReturnType<typeof fakeWorker> | null,
-  load = undefined as (() => unknown) | undefined,
-  uninstall = undefined as (() => unknown) | undefined
+  load = undefined as (() => unknown) | undefined
 } = {}) {
   const sent: Array<[string, object]> = []
   let detached: ((params: { sessionId: string }) => void) | undefined
@@ -61,7 +60,6 @@ function setUp({
   const client = {
     send: async (method: string, params: object) => {
       sent.push([method, params])
-      if (method === 'Extensions.uninstall') uninstall?.()
       if (method !== 'Extensions.loadUnpacked') return {}
       load?.()
       if (worker) companion.onWorker(worker.session)
@@ -142,7 +140,8 @@ describe('the extension in a launched browser', () => {
     const h = setUp(options)
     await h.companion.start(h.client)
     expect(h.companion.missing()).toBe(true)
-    expect(h.companion.loaded()).toBe(false)
+    // One that was in the browser at all could have drawn on a page.
+    expect(h.companion.loaded()).toBe(uninstalled !== null)
     expect(h.onChange).toHaveBeenCalledTimes(1)
     expect(h.sent.filter(([method]) => method === 'Extensions.uninstall')).toEqual(
       uninstalled ? [['Extensions.uninstall', { id: uninstalled }]] : []
@@ -158,16 +157,15 @@ describe('the extension in a launched browser', () => {
     expect(h.worker?.calls().some((call) => call.includes('clear')) ?? false).toBe(false)
   })
 
-  it('is still in the browser, for the record, when it is missing and could not be taken out', async () => {
-    const h = setUp({
-      worker: null,
-      uninstall: () => {
-        throw new Error('Method not available')
-      }
-    })
+  it('counts as loaded when the profile held a copy already and this install has none', async () => {
+    const h = setUp({ extensionPath: null })
+    const { session } = fakeWorker('from-the-profile')
+    h.companion.onWorker(session)
     await h.companion.start(h.client)
-    expect(h.companion.missing()).toBe(true)
     expect(h.companion.loaded()).toBe(true)
+    // It goes by the Operator's hand like any other: no Capture then waits for it.
+    h.detach('from-the-profile')
+    await expect(h.companion.clearPage('TAB')).resolves.toBeUndefined()
   })
 
   it('has a Capture that starts early wait until it is paired, then clears that page', async () => {
@@ -188,10 +186,12 @@ describe('the extension in a launched browser', () => {
     expect(worker.calls()[2]).toBe('globalThis.birdbrainLaunched.release("TAB")')
   })
 
-  it('lets a Capture go on when the worker says that it could not clear the page', async () => {
+  it('refuses the Capture when the worker says that it could not clear the page', async () => {
     const h = setUp({ worker: fakeWorker('worker-1', { clear: () => THREW }) })
     await h.companion.start(h.client)
-    await expect(h.companion.clearPage('TAB')).resolves.toBeUndefined()
+    await expect(h.companion.clearPage('TAB')).rejects.toMatchObject({
+      code: 'COMPANION_NOT_CLEAR'
+    })
   })
 
   it('refuses the Capture when a worker that is there does not answer', async () => {

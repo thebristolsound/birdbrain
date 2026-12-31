@@ -74,6 +74,9 @@ const menu: string[] = []
 const items = new Map<string, boolean | undefined>()
 // What the page was told, in order.
 let page: Sent[] = []
+// What `chrome.scripting.executeScript` does with each script in turn; a page takes the rest.
+let scripts: Array<() => unknown> = []
+let prepared: { ok: boolean } = { ok: true }
 let targets: Array<{ id: string; type: string; tabId?: number }>
 
 const calls = (): LaunchedCompanionCalls =>
@@ -109,11 +112,11 @@ beforeAll(async () => {
         callback ? callback(TAB) : Promise.resolve(TAB),
       sendMessage: async (_tabId: number, message: Sent) => {
         page.push(message)
-        if (message.type === 'PREPARE_FOR_CAPTURE') return { ok: true }
+        if (message.type === 'PREPARE_FOR_CAPTURE') return prepared
         return message.type === 'CHECK_SELECTORS' ? [] : undefined
       }
     },
-    scripting: { executeScript: async () => [{ result: undefined }] },
+    scripting: { executeScript: async () => scripts.shift()?.() ?? [{ result: undefined }] },
     action: {
       setIcon: async () => {},
       setBadgeText: () => {},
@@ -162,6 +165,8 @@ beforeEach(async () => {
   })
   await calls().pair(PAIRING)
   page = []
+  scripts = []
+  prepared = { ok: true }
 })
 
 afterEach(() => {
@@ -199,6 +204,24 @@ describe('clearing a page for the app', () => {
     await calls().clear(TARGET)
     expect(types().filter((type) => type === 'PREPARE_FOR_CAPTURE')).toHaveLength(2)
     expect(types().at(-1)).toBe('PREPARE_FOR_CAPTURE')
+    await calls().release(TARGET)
+  })
+
+  const refuses = (): never => {
+    throw new Error('Cannot access contents of the page')
+  }
+
+  it('rejects when it could not clear a page that it can draw on', async () => {
+    prepared = { ok: false }
+    scripts = [refuses]
+    await expect(calls().clear(TARGET)).rejects.toThrow()
+  })
+
+  it('answers for a page the browser lets no extension script, where it can draw nothing', async () => {
+    prepared = { ok: false }
+    scripts = [refuses, refuses]
+    await expect(calls().clear(TARGET)).resolves.toBeUndefined()
+    expect(scripts).toEqual([])
     await calls().release(TARGET)
   })
 

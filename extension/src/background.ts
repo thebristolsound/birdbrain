@@ -1105,7 +1105,13 @@ const launchedCalls: LaunchedCompanionCalls = {
             return read
           })
         )
-        .catch(notCleared)
+        // A page the browser lets no extension script holds nothing of this one's, and cannot.
+        .catch((error: unknown) =>
+          chrome.scripting.executeScript({ target: { tabId }, func: () => {} }).then(
+            () => notCleared(error),
+            () => cleared()
+          )
+        )
     })
   },
 

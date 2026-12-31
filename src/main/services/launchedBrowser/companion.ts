@@ -43,13 +43,14 @@ export interface LaunchedCompanion {
   onWorker: (session: CdpSession) => void
   // Loads and pairs the extension. Never rejects, and `clearPage` waits for it.
   start: (client: CdpClient) => Promise<void>
-  // Whether the extension has run in this browser, which its Captures' records then state.
+  // Whether the browser has held the extension at any moment, one the Operator or an earlier launch
+  // left in the profile included. Its Captures' records then state it and have the page checked.
   loaded: () => boolean
   // Whether the Operator is without it now.
   missing: () => boolean
   // Resolves once the extension has taken what it drew off the tab's page, or there is nothing to
   // ask. It proves nothing about the page, which the Capture sequence reads for itself. Rejects when
-  // an extension that is running does not answer, since it could still draw.
+  // an extension that is running does not answer or cannot clear the page: it could still draw.
   clearPage: (targetId: string) => Promise<void>
   releasePage: (targetId: string) => void
   // Ends the pairing. The browser is closing, or its launch failed.
@@ -64,7 +65,7 @@ export function createLaunchedCompanion(deps: LaunchedCompanionDeps): LaunchedCo
   let worker: CdpSession | null = null
   let ready = false
   let failed = false
-  let inBrowser = false
+  let wasInBrowser = false
   let disposed = false
   let started: Promise<void> = Promise.resolve()
 
@@ -116,6 +117,7 @@ export function createLaunchedCompanion(deps: LaunchedCompanionDeps): LaunchedCo
   // Each start of the worker, so an extension the Operator reloaded is usable again. Pairing twice
   // with one pairing changes nothing.
   function onWorker(session: CdpSession): void {
+    wasInBrowser = true
     worker = session
     ready = false
     pair(session).catch((error: unknown) => {
@@ -124,27 +126,22 @@ export function createLaunchedCompanion(deps: LaunchedCompanionDeps): LaunchedCo
   }
 
   async function load(client: CdpClient): Promise<void> {
-    if (extensionPath === null) {
-      throw codedError('This copy of Birdbrain has no extension folder', 'COMPANION_NOT_FOUND')
-    }
     client.on('Target.detachedFromTarget', ({ sessionId }) => {
       if (worker?.sessionId !== sessionId) return
       worker = null
       ready = false
     })
+    if (extensionPath === null) {
+      throw codedError('This copy of Birdbrain has no extension folder', 'COMPANION_NOT_FOUND')
+    }
     const { id } = await client.send('Extensions.loadUnpacked', { path: extensionPath })
-    inBrowser = true
+    wasInBrowser = true
     try {
       await untilReady(id)
     } catch (error) {
       // One left in the browser unpaired would offer to pair by a code, and then take Captures of its
       // own there.
-      await client.send('Extensions.uninstall', { id }).then(
-        () => {
-          inBrowser = false
-        },
-        () => {}
-      )
+      await client.send('Extensions.uninstall', { id }).catch(() => {})
       throw error
     }
   }
@@ -166,13 +163,22 @@ export function createLaunchedCompanion(deps: LaunchedCompanionDeps): LaunchedCo
     await started
     const session = worker
     if (!session || !ready) return
+    let isClear: boolean
     try {
-      await call(session, 'clear', targetId)
+      isClear = await call(session, 'clear', targetId)
     } catch (error) {
       // Gone, by the Operator's own hand in the browser's extensions page: it draws nothing more.
       if (worker !== session) return
       const why = "Birdbrain's extension did not answer, so the Capture was abandoned. Try again."
       throw Object.assign(codedError(why, 'COMPANION_NO_ANSWER'), { cause: error })
+    }
+    // Then nothing keeps it from drawing between two counts of the page either.
+    if (!isClear) {
+      throw codedError(
+        "Birdbrain's extension could not clear the page, so the Capture was abandoned. Reload the " +
+          'page, then try again.',
+        'COMPANION_NOT_CLEAR'
+      )
     }
   }
 
@@ -182,7 +188,7 @@ export function createLaunchedCompanion(deps: LaunchedCompanionDeps): LaunchedCo
       started = load(client).catch((error: unknown) => settle(true, error))
       return started
     },
-    loaded: () => inBrowser,
+    loaded: () => wasInBrowser,
     missing: () => failed,
     clearPage,
     releasePage: (targetId) => {

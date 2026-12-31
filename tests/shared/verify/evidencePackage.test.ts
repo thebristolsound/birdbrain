@@ -1196,6 +1196,20 @@ describe('verifyEvidencePackage', () => {
       expect(existsSync(join(pkgDir, 'export-entry.json'))).toBe(true)
     })
 
+    it('names the version that the index declares when its exhibits list is gone', () => {
+      const path = join(pkgDir, 'evidence.json')
+      const evidence = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
+      delete evidence.exhibits
+      writeFileSync(path, JSON.stringify(evidence, null, 2))
+
+      const result = verifyEvidencePackage(pkgDir)
+
+      expect(result.pass).toBe(false)
+      expect(result.checks.find((c) => c.name === 'evidence.json exhibits')?.reason).toBe(
+        `evidence.json declares schemaVersion ${EVIDENCE_INDEX_SCHEMA_VERSION} but carries no exhibits list`
+      )
+    })
+
     it('FAILs a case-scoped package whose export-entry.json was stripped', () => {
       rmSync(join(pkgDir, 'export-entry.json'))
 

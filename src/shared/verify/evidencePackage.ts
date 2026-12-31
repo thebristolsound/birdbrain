@@ -1498,7 +1498,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
 
     // The same reconciliation over the `exhibits` list (#1156), run whenever the
     // SIGNED CHAIN carries the Exhibit model — an `exhibit` or `derivation`
-    // entry — or the index itself declares schemaVersion 2.
+    // entry — or the index itself declares schemaVersion 2 or above.
     //
     // The chain is the trigger, not `schemaVersion`, because that field lives
     // in the same unsigned file as the list it would gate: a tamperer who
@@ -1524,7 +1524,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
           chainCarriesExhibitModel
             ? 'evidence.json carries no exhibits list, but the verified manifest anchors ' +
                 'exhibits or derived files'
-            : 'evidence.json declares schemaVersion 2 but carries no exhibits list'
+            : `evidence.json declares schemaVersion ${evidence.schemaVersion} but carries no exhibits list`
         )
       }
       for (const id of expected) {

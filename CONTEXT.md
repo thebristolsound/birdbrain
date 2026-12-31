@@ -59,7 +59,7 @@ The WARC holding the HTTP requests and responses of the observed navigation that
 _Avoid_: network log, HAR, archive, WARC file (as the general term).
 
 **Capture Server**:
-The Hono HTTP server in the main process (port 19845) that the Chrome extension posts captures to. The extension's only way into the Capture Lifecycle; a Background Job and a clicked Capture in a launched browser reach its admission without the server. Transport only: a route parses the request, hands it to the Capture Lifecycle, and maps the outcome to a status code. It holds no admission policy.
+The Hono HTTP server in the main process (port 19845) that the Chrome extension posts captures to. The extension's only way into the Capture Lifecycle. In a browser Birdbrain launched, the extension asks this server for a Capture and the app takes it: the server accepts no capture bytes from there. A Background Job and a clicked Capture in a launched browser reach its admission without the server. Transport only: a route parses the request, hands it to the Capture Lifecycle, and maps the outcome to a status code. It holds no admission policy.
 _Avoid_: ingest server, capture API.
 
 **Active Case**:
@@ -87,7 +87,7 @@ How a Capture was produced. Today: by the Chrome extension (`extension`, operato
 _Avoid_: capture type, capture mode, persona-window.
 
 **Companion**:
-_Planned._ The browser extension once acquisition has left it. It carries the Active Case, Tags, Selectors and highlights into the Operator's everyday browser and acquires nothing itself. In a Chromium browser it also opens the pipe for a `companion` Capture; Firefox gives an extension no such pipe, so a Firefox Companion offers no Capture.
+_Planned_ for the Operator's everyday browser, and built for a browser Birdbrain launched, where the extension already acquires nothing. The browser extension once acquisition has left it. It carries the Active Case, Tags, Selectors and highlights into the Operator's everyday browser and acquires nothing itself. In a Chromium browser it also opens the pipe for a `companion` Capture; Firefox gives an extension no such pipe, so a Firefox Companion offers no Capture.
 _Avoid_: extension (unqualified), plugin, add-on.
 
 **Recapture**:

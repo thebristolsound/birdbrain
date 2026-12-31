@@ -25,6 +25,18 @@ worker belongs to no tab). Merging the change that folded them in is the maintai
 under #541 that build the browser cookie import, which this design calls a new ticket. Each is still
 grilled with the maintainer before it is `ready-for-agent`.
 
+**Amended 2026-12-31 by the maintainer's ruling on
+[#2951](https://github.com/thebristolsound/birdbrain/issues/2951):** a launched browser loads
+Birdbrain's own extension
+([ADR-0034](../adr/0034-the-app-acquires-and-the-extension-is-a-companion.md), amended the same
+day). Four passages here no longer hold as written: "Birdbrain injects nothing into pages", "no
+extension code belongs in the browser that acquires evidence" as the reason against
+`--load-extension`, "No highlights in the page", and the rejection of the Companion inside the
+launched browser. The switch stays out: the engine loads the extension over the debugging
+connection. The capture trigger in the page stays rejected, because the extension's menu and popup
+ask the app for the Capture and draw no button. The panel's list of matching Selectors stays, and
+stays the only live result with a time budget.
+
 **Amended 2026-12-27 by the maintainer's ruling on
 [#2451](https://github.com/thebristolsound/birdbrain/issues/2451):** deleting a Persona removes its
 browser profiles first, then clears the partition, then hides the Persona. When the profiles cannot

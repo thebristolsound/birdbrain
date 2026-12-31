@@ -150,13 +150,21 @@ prove and what they do not.
   tab in front, or none, Birdbrain asks which tab to capture. Your desktop may not pass the
   shortcut to Birdbrain; the **Capture** button works either way. The launched browser and its
   captures are not available on macOS.
+- Birdbrain loads its own extension into the launched browser and pairs with it, so you install
+  nothing and type no code. Select text and right-click to create a Selector, or use the bar beside
+  the selection to add a Selector, a Tag, or a Quote. The case's selectors are highlighted on the
+  page. A capture you start from the right-click menu or the extension's popup is taken by
+  Birdbrain, as one from the panel is, with its Transaction Record. If the extension does not load,
+  the panel says so, and captures still work.
 - When you capture a tab that is behind another in its window, Birdbrain brings that tab to the
   front and then captures it. The page can detect that it came into view, and Birdbrain saves it
   as it is after that. If the tab stays behind the other, Birdbrain stores nothing and asks you to
   bring it to the front.
 - A capture in the launched browser saves the MHTML, a full-page screenshot at the width of the
-  browser window, the page text, a Transaction Record, and a PDF, printed last. Birdbrain draws
-  nothing into the page. Its signed entry names the browser product, version, and family, and the
+  browser window, the page text, a Transaction Record, and a PDF, printed last. Before
+  each capture, Birdbrain takes the extension's highlights, selection bar, and messages off the
+  page, then checks that they are gone. If any are left, it stores nothing and says so. The
+  highlights come back after the capture. Its signed entry names the browser product, version, and family, and the
   Egress while it is not Direct. Scroll to load is off unless you turn it on for that capture, and
   it scrolls the page you are looking at. When the shortcut captures the tab in front without
   asking, it does not scroll the page, even with Scroll to load turned on.

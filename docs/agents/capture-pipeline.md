@@ -134,6 +134,14 @@ from another installation or in an imported archive keeps the time it came with.
    only to routes registered after it, so register every route below it. SECURITY.md states what
    pairing does and does not stop.
 
+A third kind of token belongs to the extension in a browser the app launched (`openLaunched` and
+`authenticateLaunched` in `companionPairing.ts`, #2951). It reaches only the routes in
+`LAUNCHED_REQUESTS`, hears of no Case but the Active Case, and stores no upload. It asks for a Capture
+with `POST /api/launched-browser/capture`, and the launched browser's engine takes that Capture.
+`src/main/services/launchedBrowser/companion.ts` loads and pairs that extension, and clears its
+interface off a page before each Capture. A new route is refused to it until you add the route to
+the list.
+
 The relay routes (`/api/relay/open`, `step` and `close`) sit behind the same stack, and each message
 also carries a proof in `X-Birdbrain-Proof`. The Companion opens a session, and each answer carries
 the app's next commands or the outcome. Both sides hold every command to the list in

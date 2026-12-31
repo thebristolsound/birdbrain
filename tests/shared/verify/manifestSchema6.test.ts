@@ -40,7 +40,7 @@ import {
 //      fields, so every chain already written still verifies;
 //   2. a capture entry carrying the fields hashes to one frozen digest, and its
 //      canonical body is the same through canonicalStringify and through the
-//      Verify Runbook's `jq -cS` recipe;
+//      Verify Runbook's jq recipe;
 //   3. the schema refuses a fractional number in any new field, each shape D2
 //      names as contradicting itself, and the fields under a stamp below 6;
 //   4. the app verifier verifies such an entry and carries the fields in its
@@ -175,7 +175,7 @@ describe('manifest schema 6 — frozen entry hashes', () => {
 
   // The runbook's recipe run as VERIFY.md prints it, on the line as a writer
   // stores it: keys in writer order, with `entryHash` and `signature` present.
-  it.skipIf(!HAS_JQ)('canonicalizes the same through the Verify Runbook jq -cS recipe', () => {
+  it.skipIf(!HAS_JQ)('canonicalizes the same through the Verify Runbook jq recipe', () => {
     for (const body of [CAPTURE_BODY_ENGINE, CAPTURE_BODY_ENGINE_TLS_ABSENT]) {
       const line = JSON.stringify({ ...body, entryHash: 'f'.repeat(64), signature: 'sig' })
       const viaJq = execFileSync('/bin/sh', ['-c', VERIFY_RECIPES.canonicalEntryBody], {

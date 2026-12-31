@@ -22,7 +22,7 @@ import { LINK_CAPTURE_BODY, LINK_FIELDS } from '../../helpers/linkProvenance'
 //   1. a capture entry carrying the three fields hashes to one frozen digest,
 //      the same entry without them is the schema-2 body manifestSchema3.test.ts
 //      froze, and its canonical body is the same through canonicalStringify and
-//      through the Verify Runbook's `jq -cS` recipe;
+//      through the Verify Runbook's jq recipe;
 //   2. the schema refuses the fields under a stamp below 6, and refuses every
 //      partial set with one named error;
 //   3. the app verifier and the package verifier verify such an entry.
@@ -82,7 +82,7 @@ describe('link provenance at schema 6 — frozen entry hash', () => {
 
   // The runbook's recipe run as VERIFY.md prints it, on the line as a writer
   // stores it: keys in writer order, with `entryHash` and `signature` present.
-  it.skipIf(!HAS_JQ)('canonicalizes the same through the Verify Runbook jq -cS recipe', () => {
+  it.skipIf(!HAS_JQ)('canonicalizes the same through the Verify Runbook jq recipe', () => {
     const line = JSON.stringify({ ...LINK_CAPTURE_BODY, entryHash: 'f'.repeat(64), signature: 's' })
     const viaJq = execFileSync('/bin/sh', ['-c', VERIFY_RECIPES.canonicalEntryBody], {
       input: line,

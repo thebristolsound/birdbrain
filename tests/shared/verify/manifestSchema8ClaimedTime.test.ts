@@ -33,7 +33,7 @@ import {
 //   1. a capture entry without the field keeps the digest
 //      manifestSchema7.test.ts froze, and one carrying it hashes to a frozen
 //      digest, the same through canonicalStringify and the Verify Runbook's
-//      `jq -cS` recipe;
+//      jq recipe;
 //   2. the schema accepts any non-empty string at 8, a value that is no time
 //      included, and refuses the field under every stamp below 8;
 //   3. the writer stamps 8 exactly when an entry carries the field;
@@ -94,7 +94,7 @@ describe('claimed capture time - frozen entry hashes', () => {
     expect(parse(CLAIMED_CAPTURE_BODY).success).toBe(true)
   })
 
-  it.skipIf(!HAS_JQ)('canonicalizes the same through the Verify Runbook jq -cS recipe', () => {
+  it.skipIf(!HAS_JQ)('canonicalizes the same through the Verify Runbook jq recipe', () => {
     const line = JSON.stringify({
       ...CLAIMED_CAPTURE_BODY,
       entryHash: 'f'.repeat(64),

@@ -44,7 +44,7 @@ import {
 //   1. every entry written before the bump hashes to the digest an earlier
 //      test froze, and an entry carrying the new values hashes to one frozen
 //      digest, the same through canonicalStringify and the Verify Runbook's
-//      `jq -cS` recipe;
+//      jq recipe;
 //   2. the schema accepts each new value at 7, refuses each under a stamp of
 //      6, and refuses a method, reason, family or rule outside its list;
 //   3. the writer stamps 7 exactly when an entry carries a new value;
@@ -173,7 +173,7 @@ describe('manifest schema 7 — frozen entry hashes', () => {
 
   // The runbook's recipe run as VERIFY.md prints it, on the line as a writer
   // stores it: keys in writer order, with `entryHash` and `signature` present.
-  it.skipIf(!HAS_JQ)('canonicalizes the same through the Verify Runbook jq -cS recipe', () => {
+  it.skipIf(!HAS_JQ)('canonicalizes the same through the Verify Runbook jq recipe', () => {
     for (const body of [LAUNCHED_CAPTURE_BODY, PASSIVE_CAPTURE_BODY, PERSONA_EXHIBIT_BODY]) {
       const line = JSON.stringify({ ...body, entryHash: 'f'.repeat(64), signature: 'sig' })
       const viaJq = execFileSync('/bin/sh', ['-c', VERIFY_RECIPES.canonicalEntryBody], {

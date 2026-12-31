@@ -550,7 +550,7 @@ export const TlsCertChainResultSchema = z.union([TlsCertChainSchema, TlsCertChai
 // admits only what the first slice can write, so an entry carrying a value
 // nothing in the slice produces fails the parse. Every number is a
 // non-negative integer and every time an ISO 8601 string, which keeps
-// canonicalStringify and the runbook's `jq -cS` recipe producing the same
+// canonicalStringify and the runbook's jq recipe producing the same
 // bytes (canonicalJson.ts). Every object is `.strict()`, so a key this build
 // does not know is refused too.
 const nonNegativeIntField = z.number().int().nonnegative()

@@ -97,7 +97,21 @@ const UNHASHED_PATH = `${PACKAGE_ROOT_FILES.evidenceIndex} lists a file whose pa
 /** The jq recipes verify.sh runs and VERIFY.md prints, spelled once. */
 export const VERIFY_RECIPES = {
   indexCheckFilter: String.raw`.artifacts[] | "\(.sha256)  \(.path)"`,
-  canonicalEntryBody: String.raw`jq -cS 'del(.entryHash, .signature)' | tr -d '\n'`,
+  // Prints the body of the entry on its input as canonicalStringify writes it, with no
+  // newline after it. It is what `jq -cS` prints, but for U+007F, which jq escapes and
+  // JSON.stringify does not: each string is cut at that character, and its pieces are
+  // written by jq and joined with it. One jq does all of it, because a second one that
+  // read the text of the first with -R would damage a character of more than one byte that
+  // lies across two of the 4 KiB blocks it reads. An unpaired surrogate is lost before the
+  // program runs: jq refuses the entry or reads U+FFFD in its place (canonicalJson.ts).
+  canonicalEntryBody: String.raw`jq -j 'def canonical:
+    if type == "object" then
+      "{" + ([keys[] as $k | ($k | canonical) + ":" + (.[$k] | canonical)] | join(",")) + "}"
+    elif type == "array" then "[" + (map(canonical) | join(",")) + "]"
+    elif type == "string" then
+      "\"" + (split("\u007f") | map(tojson | .[1:-1]) | join("\u007f")) + "\""
+    else tojson end;
+  del(.entryHash, .signature) | canonical'`,
   // A content stamp only: an `entry` stamp binds a chain entry, not an Exhibit's
   // bytes, and a tsaToken that is not a string is no token at all.
   signedTokenFilter:
@@ -164,7 +178,7 @@ export const VERIFY_RECIPES = {
   // index states as canonicalStringify writes it in packageHash(), or, in words,
   // why it cannot, which never begins with `[`. The SHA-256 of the list is the
   // Package Hash. A row is cut to the three fields the package verifier reads.
-  // canonicalJson.ts says what makes `jq -cS` write the same bytes. A committed
+  // canonicalJson.ts says when `jq -cS` writes the same bytes. A committed
   // file keeps its own extension, so a path can hold any character. packageHash()
   // sorts paths by UTF-16 unit and jq by code point, so the sort key splits a
   // character above U+FFFF in its two units. Three kinds of character are not

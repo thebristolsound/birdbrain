@@ -81,7 +81,7 @@ describe('the verification step list', () => {
     }
     // A backslash lost to template escaping would turn `\(` into `(`.
     expect(VERIFY_RECIPES.indexCheckFilter).toContain('"\\(.sha256)  \\(.path)"')
-    expect(VERIFY_RECIPES.canonicalEntryBody).toContain("tr -d '\\n'")
+    expect(VERIFY_RECIPES.canonicalEntryBody).toContain('split("\\u007f")')
   })
 })
 

@@ -16,7 +16,7 @@ import { SCHEMA_2_CAPTURE_BODY } from '../../helpers/launchedBrowser'
 // yet (`ManifestEntryInput` in manifest.ts has no such member) and every entry here is written
 // by hand. The answers frozen here:
 //   1. an entry of each state hashes to a frozen digest, the same through canonicalStringify
-//      and the Verify Runbook's `jq -cS` recipe;
+//      and the Verify Runbook's jq recipe;
 //   2. the schema admits the entry at 8 and refuses it below, with a missing field, with a
 //      state that is not a boolean and with a field it does not have;
 //   3. a signed chain holding both states verifies.
@@ -64,7 +64,7 @@ describe('timestamping entry - frozen entry hashes', () => {
     expect(entryHashOf(ON_BODY)).toBe(FROZEN_ENTRY_HASHES.on)
   })
 
-  it.skipIf(!HAS_JQ)('canonicalizes the same through the Verify Runbook jq -cS recipe', () => {
+  it.skipIf(!HAS_JQ)('canonicalizes the same through the Verify Runbook jq recipe', () => {
     const line = JSON.stringify({ ...OFF_BODY, entryHash: 'f'.repeat(64), signature: 'sig' })
     const viaJq = execFileSync('/bin/sh', ['-c', VERIFY_RECIPES.canonicalEntryBody], {
       input: line,

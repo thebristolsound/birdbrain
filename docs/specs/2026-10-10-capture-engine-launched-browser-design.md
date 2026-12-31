@@ -21,6 +21,10 @@ middle-click), one adds a requirement (a service worker attaches twice), and one
 worker belongs to no tab). Merging the change that folded them in is the maintainer's ruling;
 "Probe findings on attach" under [Decisions and rulings](#decisions-and-rulings) gives each.
 
+**Amended 2026-12-31:** the maintainer accepted ADR-0052. #2947, #2948 and #2949 are the tickets
+under #541 that build the browser cookie import, which this design calls a new ticket. Each is still
+grilled with the maintainer before it is `ready-for-agent`.
+
 **Amended 2026-12-27 by the maintainer's ruling on
 [#2451](https://github.com/thebristolsound/birdbrain/issues/2451):** deleting a Persona removes its
 browser profiles first, then clears the partition, then hides the Persona. When the profiles cannot

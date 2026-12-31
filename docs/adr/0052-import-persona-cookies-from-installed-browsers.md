@@ -1,6 +1,6 @@
 # Birdbrain imports a Persona's cookies from installed browsers, site by site
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Date:** 2026-10-17
 
@@ -12,9 +12,14 @@ Captures stay in Electron's hidden window"), together with the
 [the stage-2 spec](../specs/2026-10-10-capture-engine-launched-browser-design.md). The source is
 the maintainer's ruling 72 of 2026-10-10, which adopted option 2 of the
 [browser cookie import research](../specs/2026-10-10-browser-cookie-import-research.md); the
-research states the ruling under "Maintainer rulings (2026-10-10)". The record itself awaits
-acceptance, which changes the status line. Nothing in it is implemented. Part of #541; the issue
-for this record is #1901.
+research states the ruling under "Maintainer rulings (2026-10-10)". Nothing in it is implemented.
+Part of #541; the issue for this record is #1901.
+
+**Accepted 2026-12-31:** the maintainer accepted this record in a project chat by choosing "Direct
+import only" over two other options: adding an import through the extension for Chrome and Edge on
+Windows, and keeping cookie files alone. The build tickets are #2947 (reading Firefox), #2948 (the
+import dialog) and #2949 (Chromium browsers on macOS and Linux). The Consequences below are brought
+up to date with the issues that closed since October.
 
 ## Context
 
@@ -127,6 +132,9 @@ The research compared three options under "Options"; the ruling adopted the seco
   `chrome.cookies.getAll` filters by domain and runs inside Chrome. Not adopted: the Operator
   keeps exporting cookies by hand, and the extension needs a permission that draws store review.
   Whether App-Bound Encryption affects this route is not verified.
+- **The browser import, plus the extension route for Chrome and Edge on Windows.** Offered to the
+  maintainer on 2026-12-31 and not chosen. The card named its costs: a new cookie permission, a
+  step beyond ruling 72, and a test that had not been run.
 - **Import every cookie in the source profile by default.** Rejected: it would import the
   Operator's own identity into a Persona (the stage-2 spec, "Alternatives rejected").
 - **Work around App-Bound Encryption on Windows.** Rejected by the ruling. The research's
@@ -149,26 +157,27 @@ The research compared three options under "Options"; the ruling adopted the seco
   reader must touch the cookie table and nothing else.
 - Imported values land in the partition's `Cookies` database as plain text, as file-imported
   values do, until #88 turns cookie encryption on.
-- The importer on its own follows phase 1's precedent and is not evidence-affecting. Once #1499
-  renders through the partition, the seeded session shapes what a target serves, and the
-  research says `src/main/services/persona/**` should then join the evidence-affecting paths. A
-  signed seed field, the verifiers, and a migration that records the source on the `personas`
-  row are blocking tier (the research, "What adopting it changes").
+- The importer on its own follows phase 1's precedent and is not evidence-affecting. The research
+  says `src/main/services/persona/**` should join the evidence-affecting paths once background
+  renders load through the partition, which #1499 shipped. The maintainer ruled on #1833 on
+  2026-11-05 that the Persona code stays at the advisory tier. A signed seed field, the verifiers,
+  and a migration that records the source on the `personas` row are blocking tier (the research,
+  "What adopting it changes").
 - The research lists `CONTEXT.md` and `SECURITY.md` as changing when the code ships, not before.
-- Ruling 72 raises a question for each of three open issues:
-  - #546 (the Persona threat-model delta) takes the import threats: a lasting grant to another
-    app's key if the Operator picks Always Allow, Birdbrain's own dialog as the only consent on
-    Linux and for Firefox, the temporary copy, and a whole-profile import that carries the
-    Operator's own sessions into a Persona.
+- Ruling 72 raised a question for each of three issues, of which #543 is still open:
+  - #546 (the Persona threat-model delta) closed without the import threats, because the import
+    was not built. The build tickets add them to the threat model page. #2948 takes Birdbrain's
+    own dialog as the only consent for Firefox, the temporary copy, and a whole-profile import
+    that carries the Operator's own sessions into a Persona. #2949 takes a lasting grant to
+    another app's key if the Operator picks Always Allow, and the same single consent on Linux.
   - #543 (export disclosure) takes the question of whether an export discloses the seed source.
-  - #1498 (Persona Manifest fields) decides whether a seed field ships in its release. The
-    research advises signing one only if #543 wants it, shipping it with both verifiers in
-    #1498's release, and having it state what Birdbrain last loaded, never the profile name or
-    the site list.
-- The build is a new ticket under #541, grilled with the maintainer before it is
-  `ready-for-agent`. It is not part of step 5 of the stage-2 spec's proposed PR split. It waits
-  for the maintainer to accept this record and for the grilling; the at-rest condition of ruling
-  73 is met. Its Chromium phase also waits for the key-reader dependency decision.
+  - #1498 (Persona Manifest fields) closed with no seed field. The research advises signing one
+    only if #543 wants it, shipping it with both verifiers, and having it state what Birdbrain
+    last loaded, never the profile name or the site list.
+- The build is three tickets under #541: #2947, #2948 and #2949. Each is grilled with the
+  maintainer before it is `ready-for-agent`. None is part of step 5 of the stage-2 spec's proposed
+  PR split. The at-rest condition of ruling 73 is met. #2949, the Chromium phase, also waits for
+  the key-reader dependency decision.
 - Two questions stay unverified: whether imported Google cookies trigger Google's stolen-cookie
   detection or fail under Device Bound Session Credentials, and whether any law or terms of
   service forbid reading the same user's cookie store (the research, "Not verified").

@@ -1,6 +1,6 @@
 # Birdbrain imports a Persona's cookies from installed browsers, site by site
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Date:** 2026-10-17
 
@@ -12,9 +12,13 @@ Captures stay in Electron's hidden window"), together with the
 [the stage-2 spec](../specs/2026-10-10-capture-engine-launched-browser-design.md). The source is
 the maintainer's ruling 72 of 2026-10-10, which adopted option 2 of the
 [browser cookie import research](../specs/2026-10-10-browser-cookie-import-research.md); the
-research states the ruling under "Maintainer rulings (2026-10-10)". The record itself awaits
-acceptance, which changes the status line. Nothing in it is implemented. Part of #541; the issue
-for this record is #1901.
+research states the ruling under "Maintainer rulings (2026-10-10)". Nothing in it is implemented.
+Part of #541; the issue for this record is #1901.
+
+**Accepted 2026-12-31:** the maintainer accepted this record in a project chat by choosing "Direct
+import only" over two other options: adding an import through the extension for Chrome and Edge on
+Windows, and keeping cookie files alone. The build tickets are #2947 (reading Firefox), #2948 (the
+import dialog) and #2949 (Chromium browsers on macOS and Linux).
 
 ## Context
 
@@ -165,10 +169,10 @@ The research compared three options under "Options"; the ruling adopted the seco
     research advises signing one only if #543 wants it, shipping it with both verifiers in
     #1498's release, and having it state what Birdbrain last loaded, never the profile name or
     the site list.
-- The build is a new ticket under #541, grilled with the maintainer before it is
-  `ready-for-agent`. It is not part of step 5 of the stage-2 spec's proposed PR split. It waits
-  for the maintainer to accept this record and for the grilling; the at-rest condition of ruling
-  73 is met. Its Chromium phase also waits for the key-reader dependency decision.
+- The build is three tickets under #541: #2947, #2948 and #2949. The maintainer reviews each one
+  before it is `ready-for-agent`. None is part of step 5 of the stage-2 spec's proposed PR split.
+  The at-rest condition of ruling 73 is met. #2949, the Chromium phase, also waits for the
+  key-reader dependency decision.
 - Two questions stay unverified: whether imported Google cookies trigger Google's stolen-cookie
   detection or fail under Device Bound Session Credentials, and whether any law or terms of
   service forbid reading the same user's cookie store (the research, "Not verified").

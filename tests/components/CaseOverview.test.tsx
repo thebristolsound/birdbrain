@@ -614,7 +614,35 @@ describe('the to-do list (#41)', () => {
     submit(field)
 
     await waitFor(() => expect(todos.list).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(field.readOnly).toBe(false))
     expect(field.value).toBe(REGISTRAR)
+  })
+
+  it('takes no typing while an add is being saved, which would be cleared with it', async () => {
+    const { todos, field } = await renderTodos()
+    const releaseList = holdNext(todos.list)
+    fireEvent.change(field, { target: { value: REGISTRAR } })
+    submit(field)
+    // At once, before the next key.
+    expect(field.readOnly).toBe(true)
+    await waitFor(() => expect(todos.list).toHaveBeenCalledTimes(2))
+    await settle()
+    expect(field.value).toBe(REGISTRAR)
+    expect(field.readOnly).toBe(true)
+
+    releaseList()
+    await waitFor(() => expect(field.value).toBe(''))
+    await waitFor(() => expect(field.readOnly).toBe(false))
+  })
+
+  it('adds one item when Enter is pressed twice', async () => {
+    const { todos, field, items } = await renderTodos()
+    fireEvent.change(field, { target: { value: REGISTRAR } })
+    submit(field)
+    submit(field)
+    await waitFor(() => expect(items()).toEqual([REGISTRAR]))
+    await settle()
+    expect(todos.create).toHaveBeenCalledTimes(1)
   })
 
   it('does not carry typed text to another Case', async () => {
@@ -695,10 +723,13 @@ describe('the to-do list (#41)', () => {
     const input = edit(REGISTRAR)
     fireEvent.change(input, { target: { value: MOORING } })
     submit(input)
+    expect(input.readOnly).toBe(true)
     await waitFor(() => expect(todos.list).toHaveBeenCalledTimes(2))
     await settle()
     expect(input.isConnected).toBe(true)
     expect(input.value).toBe(MOORING)
+    // Typing now would be lost when the field closes.
+    expect(input.readOnly).toBe(true)
 
     releaseList()
     await waitFor(() => expect(button(`Edit ${MOORING}`)).toBeTruthy())
@@ -744,6 +775,7 @@ describe('the to-do list (#41)', () => {
     fireEvent.change(input, { target: { value: MOORING } })
     submit(input)
     await waitFor(() => expect(todos.list).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(input.readOnly).toBe(false))
     expect(input.isConnected).toBe(true)
     expect(input.value).toBe(MOORING)
 

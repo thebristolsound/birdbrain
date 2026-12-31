@@ -13,13 +13,17 @@ interface TodoBlockProps {
 export function TodoBlock({ caseId, todos }: TodoBlockProps) {
   const { create } = useTodosMutations(caseId)
   const [text, setText] = useState('')
+  // Set in the submit itself: the mutation's own `isPending` shows a moment later, and a second
+  // Enter in between would add the item twice.
+  const [saving, setSaving] = useState(false)
   const [addedId, setAddedId] = useState<string | null>(null)
   const addRef = useRef<HTMLInputElement>(null)
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     const trimmed = text.trim()
-    if (!trimmed || create.isPending) return
+    if (!trimmed || saving) return
+    setSaving(true)
     try {
       const { id } = await create.mutateAsync({ caseId, text: trimmed })
       setText('')
@@ -27,6 +31,7 @@ export function TodoBlock({ caseId, todos }: TodoBlockProps) {
     } catch {
       // Preserve the text on failure so the user can retry
     }
+    setSaving(false)
   }
 
   return (
@@ -36,6 +41,8 @@ export function TodoBlock({ caseId, todos }: TodoBlockProps) {
           ref={addRef}
           value={text}
           onChange={(e) => setText(e.target.value)}
+          // The field is cleared once the item is saved, and would take later typing with it.
+          readOnly={saving}
           placeholder="Add a to-do item…"
           aria-label="Add a to-do item"
           className="w-full rounded-md border border-input bg-canvas px-2.5 py-[7px] font-body text-xs text-text-primary outline-none placeholder:text-text-faint focus:border-accent"
@@ -71,6 +78,8 @@ function TodoRow({ item, added, onDeleted }: TodoRowProps) {
   const { edit, tick, remove } = useTodosMutations(item.caseId)
   // The text being edited, or null while the item is only shown.
   const [draft, setDraft] = useState<string | null>(null)
+  // Set in the save itself, as in the add field.
+  const [saving, setSaving] = useState(false)
   const rowRef = useRef<HTMLLIElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const textRef = useRef<HTMLButtonElement>(null)
@@ -104,18 +113,20 @@ function TodoRow({ item, added, onDeleted }: TodoRowProps) {
   // Leaving the field saves too, so an unchanged or empty value writes nothing. The field stays
   // open until the save is done, so a save that fails loses no text.
   async function save() {
-    if (draft === null || edit.isPending) return
+    if (draft === null || saving) return
     const text = draft.trim()
     if (!text || text === item.text) {
       endEdit()
       return
     }
+    setSaving(true)
     try {
       await edit.mutateAsync({ id: item.id, text })
       endEdit()
     } catch {
       // The notice of the failed mutation says so
     }
+    setSaving(false)
   }
 
   async function handleDelete() {
@@ -159,9 +170,11 @@ function TodoRow({ item, added, onDeleted }: TodoRowProps) {
             ref={inputRef}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
+            // The field closes once the text is saved, and would take later typing with it.
+            readOnly={saving}
             onBlur={() => void save()}
             onKeyDown={(e) => {
-              if (e.key === 'Escape' && !edit.isPending) endEdit()
+              if (e.key === 'Escape' && !saving) endEdit()
             }}
             aria-label={`Edit ${item.text}`}
             className="-my-px -ml-[5px] block w-[calc(100%+5px)] rounded border border-accent bg-canvas px-1 font-body text-xs leading-[18px] text-text-primary outline-none"

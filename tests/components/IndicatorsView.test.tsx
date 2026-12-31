@@ -18,6 +18,18 @@ import { queryKeys } from '@renderer/lib/api/keys'
 import { fakeBridge } from '../renderer/fakeBridge'
 
 const SOURCE_URL = 'https://example.com/dump/1'
+const FOUND = {
+  results: [
+    {
+      category: 'emails',
+      subcategory: 'personal',
+      value: 'found@example.com',
+      pageCount: 1,
+      sourceUrls: []
+    }
+  ],
+  truncated: false
+}
 
 let openExternal: ReturnType<typeof vi.fn>
 // Held so the assertion can be on identity: the handler must pass the original
@@ -80,7 +92,7 @@ beforeEach(() => {
         { value: 'someone@example.com', pageCount: 1, sourceUrls: [SOURCE_URL] }
       ]),
       count: vi.fn(async () => 1),
-      search: vi.fn(async () => [])
+      search: vi.fn(async () => ({ results: [], truncated: false }))
     },
     captures: { openExternal }
   })
@@ -139,9 +151,10 @@ describe('IndicatorsView', () => {
       { value: 'two@example.com', pageCount: 2, sourceUrls: [] }
     ]
     vi.mocked(window.birdbrain.extractedData.items).mockResolvedValue(values)
-    vi.mocked(window.birdbrain.extractedData.search).mockResolvedValue(
-      values.map((row) => ({ category: 'emails', subcategory: 'personal', ...row }))
-    )
+    vi.mocked(window.birdbrain.extractedData.search).mockResolvedValue({
+      results: values.map((row) => ({ category: 'emails', subcategory: 'personal', ...row })),
+      truncated: false
+    })
     renderExplorer()
     fireEvent.click(await screen.findByRole('button', { name: 'Rail pick' }))
     fireEvent.click(await screen.findByText('personal'))
@@ -162,6 +175,23 @@ describe('IndicatorsView', () => {
     ])
   })
 
+  it('says that search results are cut short, and nothing when they are complete', async () => {
+    vi.mocked(window.birdbrain.extractedData.search).mockImplementation(async (_, query) => ({
+      results: FOUND.results,
+      truncated: query === 'cut'
+    }))
+    renderExplorer()
+    const input = await screen.findByPlaceholderText('Search Extracted Data…')
+
+    fireEvent.change(input, { target: { value: 'found' } })
+    await screen.findByText('found@example.com')
+    expect(screen.queryByText(/^Only the first/)).toBeNull()
+
+    fireEvent.change(input, { target: { value: 'cut' } })
+    expect(await screen.findByText('Only the first 1 values are listed.')).toBeTruthy()
+    expect(screen.getByText('found@example.com')).toBeTruthy()
+  })
+
   // 'capture', not 'manual': the search results are the only place
   // CreateSelectorPopover is mounted, and the value it seeds was extracted out
   // of a capture rather than typed by the operator (#395).
@@ -173,15 +203,18 @@ describe('IndicatorsView', () => {
         subcategories: vi.fn(async () => [{ subcategory: 'personal', count: 1 }]),
         items: vi.fn(async () => []),
         count: vi.fn(async () => 1),
-        search: vi.fn(async () => [
-          {
-            category: 'emails',
-            subcategory: 'personal',
-            value: 'someone@example.com',
-            pageCount: 1,
-            sourceUrls: [SOURCE_URL]
-          }
-        ])
+        search: vi.fn(async () => ({
+          results: [
+            {
+              category: 'emails',
+              subcategory: 'personal',
+              value: 'someone@example.com',
+              pageCount: 1,
+              sourceUrls: [SOURCE_URL]
+            }
+          ],
+          truncated: false
+        }))
       },
       selectors: { create }
     })
@@ -241,7 +274,7 @@ describe('IndicatorsView', () => {
         subcategories: vi.fn(async () => []),
         items: vi.fn(async () => []),
         count: vi.fn(async () => 1),
-        search: vi.fn(async () => []),
+        search: vi.fn(async () => ({ results: [], truncated: false })),
         reprocess
       }
     })
@@ -258,7 +291,7 @@ describe('IndicatorsView', () => {
         subcategories: vi.fn(async () => []),
         items: vi.fn(async () => []),
         count: vi.fn(async () => 1),
-        search: vi.fn(async () => []),
+        search: vi.fn(async () => ({ results: [], truncated: false })),
         reprocess
       }
     })
@@ -289,7 +322,7 @@ describe('IndicatorsView', () => {
         subcategories: vi.fn(async () => []),
         items: vi.fn(async () => []),
         count: vi.fn(async () => 1),
-        search: vi.fn(async () => []),
+        search: vi.fn(async () => ({ results: [], truncated: false })),
         reprocess
       }
     })
@@ -307,7 +340,7 @@ describe('IndicatorsView', () => {
         subcategories: vi.fn(async () => []),
         items: vi.fn(async () => []),
         count: vi.fn(async () => 0),
-        search: vi.fn(async () => [])
+        search: vi.fn(async () => ({ results: [], truncated: false }))
       }
     })
     const { client } = renderExplorer()
@@ -412,15 +445,7 @@ describe('IndicatorsView when a read fails (#683)', () => {
   })
 
   it('shows a failed search read, and its results after a Retry', async () => {
-    vi.mocked(window.birdbrain.extractedData.search).mockResolvedValue([
-      {
-        category: 'emails',
-        subcategory: 'personal',
-        value: 'found@example.com',
-        pageCount: 1,
-        sourceUrls: []
-      }
-    ])
+    vi.mocked(window.birdbrain.extractedData.search).mockResolvedValue(FOUND)
     failOnce('search')
     renderExplorer()
     fireEvent.change(await screen.findByPlaceholderText('Search Extracted Data…'), {
@@ -432,15 +457,7 @@ describe('IndicatorsView when a read fails (#683)', () => {
   })
 
   it('keeps the results of an earlier search when a repeat of it fails', async () => {
-    vi.mocked(window.birdbrain.extractedData.search).mockResolvedValueOnce([
-      {
-        category: 'emails',
-        subcategory: 'personal',
-        value: 'found@example.com',
-        pageCount: 1,
-        sourceUrls: []
-      }
-    ])
+    vi.mocked(window.birdbrain.extractedData.search).mockResolvedValueOnce(FOUND)
     const { client } = renderExplorer()
     const input = await screen.findByPlaceholderText('Search Extracted Data…')
     fireEvent.change(input, { target: { value: 'found' } })
@@ -467,15 +484,7 @@ describe('IndicatorsView when a read fails (#683)', () => {
   })
 
   it('keeps the results of an earlier search on screen while a repeat of it is in flight', async () => {
-    vi.mocked(window.birdbrain.extractedData.search).mockResolvedValueOnce([
-      {
-        category: 'emails',
-        subcategory: 'personal',
-        value: 'found@example.com',
-        pageCount: 1,
-        sourceUrls: []
-      }
-    ])
+    vi.mocked(window.birdbrain.extractedData.search).mockResolvedValueOnce(FOUND)
     const { client } = renderExplorer()
     const input = await screen.findByPlaceholderText('Search Extracted Data…')
     fireEvent.change(input, { target: { value: 'found' } })

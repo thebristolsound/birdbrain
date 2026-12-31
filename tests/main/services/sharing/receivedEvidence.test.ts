@@ -346,6 +346,45 @@ describe('received evidence (#1811)', () => {
     expect(columns(plain.captureId)).toEqual({ persona_id: null, persona_label: null })
   })
 
+  // The author's entry signs a text hash or nothing, so a received row can say that text was read
+  // and cannot say that none was (#2164).
+  it('records text read from a signed text hash, and leaves a Capture without one unknown', async () => {
+    await activate(A)
+    const ingest = (textContent: string | undefined) =>
+      ingestMhtmlCapture(
+        {
+          caseId: CASE_ID,
+          url: 'https://example.com/alice/text',
+          title: 'Text',
+          timestamp: TIME,
+          stream: Readable.from([
+            Buffer.from('<html><body>Page</body></html>')
+          ]) as unknown as ReadableStream<Uint8Array>,
+          textContent,
+          headers: {},
+          browserVersion: '',
+          userAgent: '',
+          httpStatus: 200,
+          ...by(A)
+        },
+        async () => null
+      )
+    const ids: string[] = []
+    for (const text of ['words', '', undefined]) ids.push((await ingest(text)).capture.id)
+    const textRead = (): unknown[] =>
+      ids.map((id) =>
+        getDb().prepare('SELECT text_read FROM captures WHERE id = ?').pluck().get(id)
+      )
+    expect(textRead()).toEqual([1, 1, 0])
+    const recorded = recordSource(CASE_ID, A)
+
+    await activate(B)
+    const result = await pull(CASE_ID, recorded)
+    expect(result.errors).toEqual([])
+    expect(result.capturesApplied).toBe(3)
+    expect(textRead()).toEqual([1, null, null])
+  })
+
   it('writes no row while a file is missing or fails its hash, and writes it once it arrives', async () => {
     await activate(A)
     const capture = await addCapture(CASE_ID, A, 1)

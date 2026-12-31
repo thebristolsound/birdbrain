@@ -282,6 +282,8 @@ export async function applyReceivedEvidence(
         caseId,
         title,
         textContent,
+        // Without a hash the entry cannot say whether the author's page had no text or empty text.
+        textRead: txt ? true : undefined,
         mhtmlPath: mhtml.rel,
         screenshotPath: png?.rel,
         // Only what the author's entry signs: nothing here saw the browser.

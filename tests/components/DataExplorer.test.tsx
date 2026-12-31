@@ -78,7 +78,7 @@ beforeEach(() => {
       categories: vi.fn(async () => [{ category: 'emails', count: 1 }]),
       subcategories: vi.fn(async () => []),
       items: vi.fn(async () => []),
-      search: vi.fn(async () => [])
+      search: vi.fn(async () => ({ results: [], truncated: false }))
     }
   })
 })

@@ -218,6 +218,7 @@ import type {
   BugReportResult,
   Capture,
   Case,
+  ExtractedDataSearch,
   FieldHitCheck,
   UnreviewedCaptures,
   FieldSearchResult,
@@ -3302,10 +3303,11 @@ describe('ipcHandlers — extracted data', () => {
     extractedDataRepo.insertExtractedData(captureId, caseId, 'https://example.com', [
       { category: 'ioc', subcategory: 'email', value: 'foo@gmail.com' }
     ])
-    const results = expectOk<Array<{ value: string }>>(
+    const { results, truncated } = expectOk<ExtractedDataSearch>(
       await invoke(IPC_CHANNELS.EXTRACTED_DATA_SEARCH, caseId, 'gmail')
     )
     expect(results.map((r) => r.value)).toEqual(['foo@gmail.com'])
+    expect(truncated).toBe(false)
   })
 })
 

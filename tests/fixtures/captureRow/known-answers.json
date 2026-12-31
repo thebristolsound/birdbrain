@@ -48,7 +48,8 @@
           "linked_from_content_hash": null,
           "link_href": null,
           "persona_id": null,
-          "persona_label": null
+          "persona_label": null,
+          "text_read": 1
         },
         "exhibits": {
           "id": "0196f7a2-aaaa-bbbb-cccc-000000000101",
@@ -120,7 +121,8 @@
           "linked_from_content_hash": null,
           "link_href": null,
           "persona_id": null,
-          "persona_label": null
+          "persona_label": null,
+          "text_read": 1
         },
         "exhibits": {
           "id": "0196f7a2-aaaa-bbbb-cccc-000000000102",
@@ -192,7 +194,8 @@
           "linked_from_content_hash": "5555555555555555555555555555555555555555555555555555555555555555",
           "link_href": "https://example.com/background",
           "persona_id": "persona-row-id",
-          "persona_label": "Pseudonym A"
+          "persona_label": "Pseudonym A",
+          "text_read": 1
         },
         "exhibits": {
           "id": "0196f7a2-aaaa-bbbb-cccc-000000000103",
@@ -264,7 +267,8 @@
           "linked_from_content_hash": null,
           "link_href": null,
           "persona_id": null,
-          "persona_label": null
+          "persona_label": null,
+          "text_read": 1
         },
         "exhibits": {
           "id": "0196f7a2-aaaa-bbbb-cccc-000000000104",
@@ -338,7 +342,8 @@
           "linked_from_content_hash": null,
           "link_href": null,
           "persona_id": null,
-          "persona_label": null
+          "persona_label": null,
+          "text_read": 1
         },
         "exhibits": {
           "id": "<duplicate of 0196f7a2-aaaa-bbbb-cccc-000000000101>",
@@ -410,7 +415,8 @@
           "linked_from_content_hash": null,
           "link_href": null,
           "persona_id": null,
-          "persona_label": null
+          "persona_label": null,
+          "text_read": 1
         },
         "exhibits": {
           "id": "<duplicate of 0196f7a2-aaaa-bbbb-cccc-000000000102>",
@@ -482,7 +488,8 @@
           "linked_from_content_hash": null,
           "link_href": null,
           "persona_id": "persona-row-id",
-          "persona_label": "Pseudonym A"
+          "persona_label": "Pseudonym A",
+          "text_read": 1
         },
         "exhibits": {
           "id": "<duplicate of 0196f7a2-aaaa-bbbb-cccc-000000000103>",
@@ -554,7 +561,8 @@
           "linked_from_content_hash": null,
           "link_href": null,
           "persona_id": null,
-          "persona_label": null
+          "persona_label": null,
+          "text_read": 1
         },
         "exhibits": {
           "id": "<duplicate of 0196f7a2-aaaa-bbbb-cccc-000000000104>",
@@ -626,7 +634,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": null,
-        "persona_label": null
+        "persona_label": null,
+        "text_read": null
       },
       "exhibits": {
         "id": "0196f7a2-aaaa-bbbb-cccc-000000000101",
@@ -695,7 +704,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": null,
-        "persona_label": null
+        "persona_label": null,
+        "text_read": null
       },
       "exhibits": {
         "id": "<duplicate of 0196f7a2-aaaa-bbbb-cccc-000000000101>",
@@ -764,7 +774,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": null,
-        "persona_label": null
+        "persona_label": null,
+        "text_read": 1
       },
       "exhibits": {
         "id": "0196f7a2-aaaa-bbbb-cccc-000000000102",
@@ -833,7 +844,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": null,
-        "persona_label": null
+        "persona_label": null,
+        "text_read": 1
       },
       "exhibits": {
         "id": "<duplicate of 0196f7a2-aaaa-bbbb-cccc-000000000102>",
@@ -902,7 +914,8 @@
         "linked_from_content_hash": "5555555555555555555555555555555555555555555555555555555555555555",
         "link_href": "https://example.com/background",
         "persona_id": "persona-row-id",
-        "persona_label": "Pseudonym A"
+        "persona_label": "Pseudonym A",
+        "text_read": 1
       },
       "exhibits": {
         "id": "0196f7a2-aaaa-bbbb-cccc-000000000103",
@@ -971,7 +984,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": "persona-row-id",
-        "persona_label": "Pseudonym A"
+        "persona_label": "Pseudonym A",
+        "text_read": 1
       },
       "exhibits": {
         "id": "<duplicate of 0196f7a2-aaaa-bbbb-cccc-000000000103>",
@@ -1040,7 +1054,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": null,
-        "persona_label": null
+        "persona_label": null,
+        "text_read": 1
       },
       "exhibits": {
         "id": "0196f7a2-aaaa-bbbb-cccc-000000000104",
@@ -1109,7 +1124,8 @@
         "linked_from_content_hash": null,
         "link_href": null,
         "persona_id": null,
-        "persona_label": null
+        "persona_label": null,
+        "text_read": 1
       },
       "exhibits": {
         "id": "<duplicate of 0196f7a2-aaaa-bbbb-cccc-000000000104>",

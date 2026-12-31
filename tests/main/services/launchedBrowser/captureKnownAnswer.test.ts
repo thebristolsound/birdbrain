@@ -676,8 +676,8 @@ describe.skipIf(skipReason !== null)(
       expect(entry).toMatchObject({ contentHash: sha256(mhtml) })
       // The entry signs the page text the engine read.
       const { textContent } = lastAdmitted()
-      expect(textContent.length).toBeGreaterThan(0)
-      expect(entry).toMatchObject({ textHash: sha256(Buffer.from(textContent, 'utf-8')) })
+      expect(textContent).toBeTruthy()
+      expect(entry).toMatchObject({ textHash: sha256(Buffer.from(textContent!, 'utf-8')) })
     }, 60_000)
 
     it('records each hop of a redirect chain as its own exchange', async () => {

@@ -1262,9 +1262,11 @@ export const renderPageInHiddenWindow: RenderPage = async (
         committedUrl: navigations === navigationsAtStop ? committedUrl : undefined
       }
 
-      const text = (await wc.executeJavaScript(
-        'document.body ? document.body.innerText : ""'
-      )) as string
+      // Undefined for a page with no body, which has no text; '' is a body whose text is empty.
+      const read: unknown = await wc.executeJavaScript(
+        'document.body ? document.body.innerText : null'
+      )
+      const text = typeof read === 'string' ? read : undefined
 
       const userAgent = wc.getUserAgent()
       const browserVersion = `Chrome/${process.versions.chrome}`

@@ -35,8 +35,10 @@ import { PropertiesTab } from '@renderer/components/data/PropertiesTab'
 import { StoredExifRead } from '@renderer/components/data/ExifSection'
 import { ToolReportTab } from '@renderer/components/data/ToolReportTab'
 import { useToolReportCapture } from '@renderer/components/data/useToolReportCapture'
+import { useToolReportRecorder } from '@renderer/components/data/useToolReportRecorder'
 import {
-  NOT_READ,
+  offersRecording,
+  propertiesLine,
   readsAsToolReport,
   toolReportOutcome
 } from '@renderer/components/data/toolReportModel'
@@ -428,6 +430,10 @@ export function DataExplorer() {
     refetch: refetchToolReport
   } = reportRow?.entity === 'exhibit' ? committedRead : pooledRead
   const reportCapture = useToolReportCapture(caseId, reportRow?.id ?? null)
+  const reportRecorder = useToolReportRecorder(
+    caseId,
+    reportRow?.entity === 'exhibit' ? reportRow.id : null
+  )
   const highlightSelector = keywordSelectorId
     ? selectors.find((selector) => selector.id === keywordSelectorId)
     : undefined
@@ -765,6 +771,8 @@ export function DataExplorer() {
         : undefined
     // Nothing the earlier reading said shows while the file is read again.
     const toolReport = toolReportReading ? undefined : lastReport
+    const offersReading =
+      toolReport !== undefined && toolReportRead !== undefined && offersRecording(toolReportRead)
     tabs.push({
       id: 'properties',
       label: 'Properties',
@@ -775,9 +783,8 @@ export function DataExplorer() {
             row={selectedRow}
             rows={rows}
             capture={selectedCapture}
-            toolReport={
-              toolReport?.place === 'properties' ? `${NOT_READ} ${toolReport.reason}` : undefined
-            }
+            toolReport={toolReport && propertiesLine(toolReport, offersReading)}
+            recorder={offersReading ? reportRecorder : undefined}
             onCopy={(value, label) => void copyValue(value, label)}
             onCopyDigest={(value, label) => void copyDigest(value, label)}
             onSaveCopy={saveACopy}
@@ -806,9 +813,9 @@ export function DataExplorer() {
           <ToolReportTab
             key={reportRow.id}
             outcome={outcome}
-            committed={reportRow.entity === 'exhibit'}
             captures={captures}
             capture={reportCapture}
+            recorder={reportRecorder}
             onOpenCapture={openCapture}
           />
         )

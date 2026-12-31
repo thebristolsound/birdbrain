@@ -405,6 +405,18 @@ prove and what they do not.
   manifest entry of its own, so its hash is not anchored, even when the whole file is. To check a
   part outside Birdbrain, run `tail -c +$((offset+1)) <file> | head -c <size> | sha256sum` with
   its offset and size.
+- When you commit a Maigret NDJSON or Sherlock CSV report, Birdbrain reads the sites, addresses and
+  identifiers it lists, stores that list as a JSON file beside the report, and signs a manifest
+  entry for the list. The entry names the report and its hash, and the version of the adapter that
+  read it. The Data screen's Tool report tab then shows the stored list as anchored. Maigret marks
+  some lines as a page of similar names and not as an account it found. The list keeps that mark,
+  and the tab shows it as "similar to" before the identifier. Birdbrain takes the list from the
+  report and does not check that an account exists or who holds it. It reads a report whole or not
+  at all, up to 32 MB. The report stays committed when Birdbrain stores no list, and a notice says
+  why. Another kind of attachment gives no notice, unless it is over 32 MB or could not be checked.
+  For a report committed in an earlier release, choose **Read as tool report** in its Properties
+  tab. In a shared case, only the installation that added the report can store its list. A capture
+  you make from the list carries no record of the report yet.
 - Extracted Data has its own group in the Data screen's rail, with an entry for each category
   and subcategory. Picking a subcategory in the rail or in the view beside it selects it in both.
 - Unreviewed Captures, under Views in the Data screen's rail, lists the captures that no note

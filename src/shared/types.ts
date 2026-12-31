@@ -7,7 +7,12 @@ import type { ClaimCheck } from '@shared/investigation'
 import type { RosterHue } from '@shared/memberHues'
 import type { AnnotationGroup } from '@shared/annotationGroups'
 import type { BoundTls, CaptureInventory, ScrollToLoadRecord } from '@shared/schemas'
-import type { ToolReport } from '../packages/tool-report/index'
+import type {
+  AdapterDescription,
+  ToolReport,
+  ToolReportRefusal,
+  ToolReportSuccess
+} from '../packages/tool-report/index'
 
 export interface Case {
   id: string
@@ -1455,8 +1460,16 @@ export const LOG_CODES = [
   'exhibits.thumbnail_unconfirmed_id',
   // An Exhibit stays committed without a Derived File its commit should have made (#1190). Written
   // when reading the file, or storing or signing the output, threw, and when the Operator is told
-  // that text or metadata was not recorded for any reason but a PDF without text.
+  // that text or metadata was not recorded for any reason but a PDF without text, or that a
+  // recognized tool report was not (#2299).
   'exhibits.derivation_failed',
+  // A signed entry names a Derived File no row records, and the row was not restored: the file is
+  // gone or changed, or the entry does not bind to the Exhibit (#2299). Written before an export,
+  // and when the recorder is asked again for a reading that is signed, which no screen does.
+  'exhibits.derivation_unrecovered',
+  // The check for a tool report on commit did not run to an answer, or left out a
+  // file over the size limit (#2299). `errorCode` says which.
+  'exhibits.report_unchecked',
   // Emptying the note of this installation's deleted pins in a Case nobody shared failed at
   // startup for one Case (#2538). The note stays until the next launch tries again; the first
   // share and a Case Archive still leave it out.
@@ -2637,6 +2650,8 @@ export type StagingCommitOutcome =
       // date taken or location. Absent for any other file. One that was not recorded leaves the
       // file committed.
       derivations?: DerivationOutcome[]
+      // What reading an attachment as a tool report came to (#2299). Absent for any other kind.
+      toolReport?: ToolReportRecording
     }
   // `changed`: the bytes on disk no longer hash to the arrival hash (X13).
   // `missing`: the pooled file is gone. `not_found`: no such row in this Case.
@@ -2669,12 +2684,47 @@ export type StagingToolReportResult =
 // A committed attachment read as a tool report (#2299), checked against the `exhibit` entry its
 // author signed. `unverified`: no entry on a verified chain stands behind the row. `unsupported`:
 // the chain holds an entry of a newer schema, which is never reported as tampering (X25).
+export type CommittedReadRefusal =
+  'changed' | 'missing' | 'not_found' | 'unverified' | 'unsupported'
+
+// `recorded`: a reading its author signed stands in the Manifest, and `report` is the stored list,
+// which matched its signed hash. It is never read from the report again, so a list that cannot be
+// shown is a refusal of its own, and never an empty list or a preview: `list-changed`,
+// `list-missing`, or `list-unreadable` for a list in a form this build does not read.
 export type ExhibitToolReportResult =
   | {
       status: 'refused'
-      reason: 'changed' | 'missing' | 'not_found' | 'unverified' | 'unsupported'
+      reason: CommittedReadRefusal | 'list-changed' | 'list-missing' | 'list-unreadable'
     }
-  | { status: 'report'; report: ToolReport }
+  // Read now and stored nowhere. `recording` says whether a reading of it can be recorded here:
+  // only the installation that added the Exhibit may (ADR-0061). `unconfirmed` is a file whose
+  // `exhibit` entry a fork left on an earlier member's chain.
+  | {
+      status: 'report'
+      report: ToolReport
+      recording: 'possible' | 'other-member' | 'unconfirmed'
+    }
+  | {
+      status: 'recorded'
+      report: ToolReportSuccess
+      // The time the signed entry states.
+      recordedAt: string
+      // The adapter version of the reading before this one, when there is one.
+      earlierVersion: number | null
+      // This build's version of the same adapter, when it is newer and may record a reading here.
+      newerVersion: number | null
+    }
+
+// What became of reading a committed file as a tool report and recording the list as a signed
+// Derived File (#2299). Whatever it says, the file stays committed.
+export type ToolReportRecording =
+  | { status: 'recorded'; adapter: AdapterDescription; recordCount: number }
+  // The file could not be checked, so nothing is known of its format.
+  | { status: 'unchecked'; reason: CommittedReadRefusal | 'failed' }
+  // It is not a report, is over the size limit, or is a report the adapter refuses.
+  | { status: 'unread'; refusal: ToolReportRefusal }
+  // It is a report, and its reading was not stored and signed.
+  | { status: 'unrecorded'; reason: 'other-member' | DerivationRefusal }
 
 // --- Shared Case sync (#1512) ----------------------------------------------
 

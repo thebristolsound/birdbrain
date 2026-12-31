@@ -11,7 +11,8 @@ import {
   type EnqueueResult
 } from '@shared/ipc'
 import { ToolReportTab } from '@renderer/components/data/ToolReportTab'
-import type { ToolReportOutcome } from '@renderer/components/data/toolReportModel'
+import type { ReportReading, ToolReportOutcome } from '@renderer/components/data/toolReportModel'
+import type { ToolReportRecorder } from '@renderer/components/data/useToolReportRecorder'
 import { useToolReportCapture } from '@renderer/components/data/useToolReportCapture'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { followWaitingJobs } from '@renderer/lib/api/recapture'
@@ -38,19 +39,22 @@ const RECORDS: ToolReportRecord[] = [
     site: 'harborboard.example',
     address: 'https://harborboard.example/members/quayside_dana',
     identifier: 'quayside_dana',
+    similar: false,
     line: 1
   },
   {
     site: 'ferrylog.example',
     address: 'https://FERRYLOG.example/u/quayside_dana/',
     identifier: 'quayside_dana',
+    similar: false,
     line: 2
   },
-  { site: 'pierchat.example', address: null, identifier: null, line: 3 },
+  { site: 'pierchat.example', address: null, identifier: null, similar: null, line: 3 },
   {
     site: 'tidepool.example',
     address: 'https://tidepool.example/@quayside.dana',
     identifier: 'quayside.dana',
+    similar: false,
     line: 4
   }
 ]
@@ -72,9 +76,20 @@ const HELD: Capture = {
 // The Case coming to hold another fixture address, as a Capture of it lands.
 const heldAt = (id: string, url: string): Capture => ({ ...HELD, id, url, exhibitCitation: id })
 
-const list = (records: ToolReportRecord[]): ToolReportOutcome & { place: 'list' } => ({
+const RECORDED = {
+  kind: 'recorded',
+  recordedAt: '2026-12-01T10:02:00.000Z',
+  earlierVersion: null,
+  newerVersion: null
+} as const
+
+const list = (
+  records: ToolReportRecord[],
+  reading: ReportReading = { kind: 'pooled' }
+): ToolReportOutcome & { place: 'list' } => ({
   place: 'list',
-  report: { ok: true, adapter: MAIGRET, records }
+  report: { ok: true, adapter: MAIGRET, records },
+  reading
 })
 
 // The records the list shows at full width. jsdom applies no container query, so a record
@@ -88,8 +103,8 @@ const listed = () =>
 
 interface HarnessProps {
   outcome: Parameters<typeof ToolReportTab>[0]['outcome']
-  committed: boolean
   captures: Capture[]
+  recorder: ToolReportRecorder
   onOpenCapture: (id: string) => void
   // The selected row, and whether the strip shows this tab, as the Data screen sets them.
   rowId: string
@@ -105,13 +120,13 @@ let stopFollowing: (() => void) | undefined
 
 function renderTab({
   outcome,
-  committed = false,
   captures = [HELD],
+  recorder = { record: vi.fn(), pending: false, failure: null },
   onOpenCapture = vi.fn()
 }: {
   outcome: HarnessProps['outcome']
-  committed?: boolean
   captures?: Capture[]
+  recorder?: ToolReportRecorder
   onOpenCapture?: (id: string) => void
 }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -119,8 +134,8 @@ function renderTab({
   stopFollowing = followWaitingJobs(client)
   let props: HarnessProps = {
     outcome,
-    committed,
     captures,
+    recorder,
     onOpenCapture,
     rowId: 'staged-1',
     shown: true
@@ -196,6 +211,15 @@ afterEach(() => {
 })
 
 describe('ToolReportTab states (#2443, frames 2 to 4)', () => {
+  // Frame 9 on #2299.
+  it('says that a recorded list it cannot show is not an empty report', () => {
+    fakeBridge({ recapture: { listJobs: noJobs } })
+    renderTab({ outcome: { place: 'unshown', reason: 'The recorded list is not shown.' } })
+    expect(screen.getByTestId('tool-report-refused').textContent).toBe(
+      'The recorded list is not shown. This is not an empty report.'
+    )
+  })
+
   it('says the file is being read, whole or not at all', () => {
     fakeBridge({ recapture: { listJobs: noJobs } })
     renderTab({ outcome: undefined })
@@ -256,20 +280,91 @@ describe('ToolReportTab list (#2443, frame 1)', () => {
     expect(screen.getByTestId('tool-report-filter-no-address').textContent).toBe('No address 1')
   })
 
-  // #2299. A committed file's list is a preview too, and committing it again is not on offer.
-  it('says a committed file’s preview is not stored, and nothing about a commit', () => {
+  // #2299. Maigret's own dossier leaves such a page out of the accounts it found.
+  it('marks a page of similar names in the row and counts it in the notice', () => {
     fakeBridge({ recapture: { listJobs: noJobs } })
-    renderTab({ outcome: list(RECORDS), committed: true })
+    const similar = { ...RECORDS[3], similar: true }
+    const { rerender } = renderTab({ outcome: list([...RECORDS.slice(0, 3), similar], RECORDED) })
+    const row = (key: number) => screen.getByTestId(`tool-report-record-${key}`).textContent
+    expect(row(3)).toContain('similar to quayside.dana')
+    for (const key of [0, 1, 2]) expect(row(key)).not.toContain('similar')
+    const notice = () => screen.getByTestId('tool-report-notice').textContent
+    expect(notice()).toBe(
+      'This list is stored, and the Manifest holds its hash. ' +
+        'A Capture made from it carries no record of this report. ' +
+        'Maigret marks 1 of these records as a page of similar names, not as an account.'
+    )
+    rerender({ outcome: list([{ ...RECORDS[0], similar: true }, similar]) })
+    expect(notice()).toBe(
+      'A Capture made from a preview carries no record of this report. ' +
+        'Commit the file to keep one. ' +
+        'Maigret marks 2 of these records as pages of similar names, not as accounts.'
+    )
+  })
+
+  // #2299. Committing a committed file again is not on offer.
+  it.each<[ReportReading & { kind: 'preview' }, string]>([
+    [
+      { kind: 'preview', recording: 'possible' },
+      'This preview is not stored. A Capture made from it carries no record of this report. ' +
+        'Choose Read as tool report in Properties to store the list.'
+    ],
+    [
+      { kind: 'preview', recording: 'other-member' },
+      'Only the installation that added this Exhibit can record a reading. ' +
+        'This preview is not stored.'
+    ],
+    [
+      { kind: 'preview', recording: 'unconfirmed' },
+      'This preview is not stored. A Capture made from it carries no record of this report.'
+    ]
+  ])('says that a committed file’s preview is not stored: %o', (reading, notice) => {
+    fakeBridge({ recapture: { listJobs: noJobs } })
+    renderTab({ outcome: list(RECORDS, reading) })
     expect(screen.getByTestId('tool-report-not-anchored').textContent).toBe('not anchored')
     expect(screen.getByTestId('tool-report-adapter').textContent).toBe(
       'Preview · read by the Maigret adapter maigret-ndjson.v1'
     )
+    expect(screen.getByTestId('tool-report-notice').textContent).toBe(notice)
+    expect(screen.queryByTestId('tool-report-newer')).toBeNull()
+  })
+
+  // Frame 6.
+  it('shows a recorded list as anchored, with its time, and no reading beside it', () => {
+    fakeBridge({ recapture: { listJobs: noJobs } })
+    renderTab({ outcome: list(RECORDS, RECORDED) })
+    expect(screen.getByTestId('tool-report-anchored').textContent).toBe('anchored')
+    expect(screen.queryByTestId('tool-report-not-anchored')).toBeNull()
+    expect(screen.getByTestId('tool-report-adapter').textContent).toBe(
+      'Recorded Dec 1, 2026 10:02:00 UTC · Maigret adapter maigret-ndjson.v1'
+    )
     expect(screen.getByTestId('tool-report-notice').textContent).toBe(
-      'This preview is not stored. A Capture made from it carries no record of this report.'
+      'This list is stored, and the Manifest holds its hash. ' +
+        'A Capture made from it carries no record of this report.'
     )
-    expect(screen.getByTestId('tool-report').textContent).not.toMatch(
-      /commit the file|read as tool report/i
+    expect(screen.queryByTestId('tool-report-earlier')).toBeNull()
+    expect(screen.queryByTestId('tool-report-newer')).toBeNull()
+  })
+
+  it.each([
+    ['with records', RECORDS],
+    ['with none', []]
+  ])('names the earlier reading and offers the newer adapter, %s', (_name, records) => {
+    fakeBridge({ recapture: { listJobs: noJobs } })
+    const recorder = { record: vi.fn(), pending: false, failure: 'Why. Nothing was recorded.' }
+    const reading = { ...RECORDED, earlierVersion: 0, newerVersion: 2 }
+    renderTab({ outcome: list(records, reading), recorder })
+    expect(screen.getByTestId('tool-report-anchored')).toBeTruthy()
+    expect(screen.getByTestId('tool-report-earlier').textContent).toBe(
+      'An earlier reading, v0, is in the Manifest.'
     )
+    expect(screen.getByTestId('tool-report-newer').textContent).toBe(
+      'This version of Birdbrain has the Maigret adapter maigret-ndjson.v2. ' +
+        'Its reading is added beside this one; neither is replaced.' +
+        'Read with v2Why. Nothing was recorded.'
+    )
+    fireEvent.click(screen.getByTestId('tool-report-read-newer'))
+    expect(recorder.record).toHaveBeenCalledOnce()
   })
 
   it('marks exactly the record whose address the Case holds, and opens that Capture', () => {
@@ -563,7 +658,9 @@ describe('ToolReportTab addresses that choose their page after the hash sign (#2
     const enqueue = enqueueStub()
     fakeBridge({ recapture: { listJobs: noJobs, enqueue }, egress: quietVpnWarning() })
     renderTab({
-      outcome: list([{ site: 'b.example', address: PROFILE, identifier: 'alice', line: 1 }]),
+      outcome: list([
+        { site: 'b.example', address: PROFILE, identifier: 'alice', similar: null, line: 1 }
+      ]),
       captures: [heldAt('12', 'https://b.example/')]
     })
     expect(screen.queryByTestId('tool-report-held-0')).toBeNull()
@@ -725,9 +822,21 @@ describe('ToolReportTab queued records (#2448)', () => {
 describe('ToolReportTab hostile content (#2443)', () => {
   const TAG = '<img src="x" onerror="window.__toolReportRan = true">'
   const HOSTILE: ToolReportRecord[] = [
-    { site: TAG, address: 'file:///etc/passwd', identifier: '<b>dana</b>', line: 1 },
-    { site: 'script.example', address: 'javascript:alert(1)', identifier: 'dana', line: 2 },
-    { site: 'loop.example', address: 'http://127.0.0.1:19845/', identifier: 'dana', line: 3 }
+    { site: TAG, address: 'file:///etc/passwd', identifier: '<b>dana</b>', similar: null, line: 1 },
+    {
+      site: 'script.example',
+      address: 'javascript:alert(1)',
+      identifier: 'dana',
+      similar: null,
+      line: 2
+    },
+    {
+      site: 'loop.example',
+      address: 'http://127.0.0.1:19845/',
+      identifier: 'dana',
+      similar: null,
+      line: 3
+    }
   ]
   const REASONS = [
     { url: 'file:///etc/passwd', reason: 'Only http/https URLs supported' },

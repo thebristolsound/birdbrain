@@ -6,14 +6,18 @@ import {
   UNNUMBERED_NO_OPERATOR
 } from '@renderer/components/data/dataTableModel'
 import { kindSingular } from '@renderer/components/data/dataTreeModel'
+import type { ToolReportRecorder } from '@renderer/components/data/useToolReportRecorder'
 
 interface PropertiesTabProps {
   row: InventoryRow
   rows: InventoryRow[]
   // The Capture row for a Capture Exhibit, for the Collector fields.
   capture?: Capture
-  // Why a file with no Tool report tab was not read as one (#2443, #2299).
+  // Why a file with no Tool report tab was not read as one (#2443, #2299), or that its reading
+  // is not recorded.
   toolReport?: string
+  // Present on the Operator's own attachment without a recorded reading (frame 7 on #2299).
+  recorder?: ToolReportRecorder
   // The inline route for the menu's Copy SHA-256 and Copy relative path
   // (#1151): a copy button beside each. The SHA-256 goes through
   // onCopyDigest, so an empty or malformed digest is not announced as copied.
@@ -113,6 +117,7 @@ export function PropertiesTab({
   rows,
   capture,
   toolReport,
+  recorder,
   onCopy,
   onCopyDigest,
   onSaveCopy
@@ -144,6 +149,28 @@ export function PropertiesTab({
                 >
                   Copy
                 </button>
+              )}
+              {prop.label === 'Tool report' && recorder && (
+                <>
+                  <button
+                    type="button"
+                    className="ml-2 rounded px-1.5 py-0.5 text-[10px] text-accent hover:bg-accent-subtle disabled:pointer-events-none disabled:opacity-40"
+                    disabled={recorder.pending}
+                    onClick={recorder.record}
+                    data-testid="read-as-tool-report"
+                  >
+                    Read as tool report
+                  </button>
+                  {recorder.failure && (
+                    <p
+                      role="alert"
+                      className="mt-1 text-danger-fg"
+                      data-testid="tool-report-recording-failure"
+                    >
+                      {recorder.failure}
+                    </p>
+                  )}
+                </>
               )}
               {prop.label === 'Relative path' && onSaveCopy && row.entity !== 'staged-file' && (
                 <button

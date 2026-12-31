@@ -8,7 +8,7 @@ import type {
 } from './types'
 
 const ADAPTER_KEYS = ['id', 'version', 'tool', 'identifierKind']
-const RECORD_KEYS = ['site', 'address', 'identifier', 'line']
+const RECORD_KEYS = ['site', 'address', 'identifier', 'similar', 'line']
 const IDENTIFIER_KINDS = ['handle', 'mail-address']
 
 const encoder = new TextEncoder()
@@ -20,10 +20,11 @@ export function encodeRecords({ adapter, records }: ToolReportSuccess): Uint8Arr
   return encoder.encode(
     JSON.stringify({
       adapter: { id, version, tool, identifierKind },
-      records: records.map(({ site, address, identifier, line }) => ({
+      records: records.map(({ site, address, identifier, similar, line }) => ({
         site,
         address,
         identifier,
+        similar,
         line
       }))
     })
@@ -66,6 +67,7 @@ function isRecord(value: unknown): value is ToolReportRecord {
     typeof value.site === 'string' &&
     isTextOrNull(value.address) &&
     isTextOrNull(value.identifier) &&
+    (value.similar === null || typeof value.similar === 'boolean') &&
     isCount(value.line)
   )
 }
@@ -73,8 +75,8 @@ function isRecord(value: unknown): value is ToolReportRecord {
 // The stored form nests three deep: the outer object, the list of records, a record.
 const STORED_DEPTH = 3
 // The commas of a full list: one before `records`, three in the adapter description, and
-// four for each record less the one no last record has.
-const MAX_STORED_COMMAS = 4 * MAX_RECORDS + 3
+// five for each record less the one no last record has.
+const MAX_STORED_COMMAS = 5 * MAX_RECORDS + 3
 
 const QUOTE = 0x22
 const COMMA = 0x2c

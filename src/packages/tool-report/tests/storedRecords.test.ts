@@ -25,11 +25,11 @@ const MAIGRET_STORED =
   '{"adapter":{"id":"maigret-ndjson","version":1,"tool":"Maigret","identifierKind":"handle"},' +
   '"records":[' +
   '{"site":"ExampleForum","address":"https://forum.example/members/fixture_handle_01",' +
-  '"identifier":"fixture_handle_01","line":1},' +
+  '"identifier":"fixture_handle_01","similar":false,"line":1},' +
   '{"site":"ExampleCode","address":"https://code.example/fixture_handle_01",' +
-  '"identifier":"fixture_handle_01","line":2},' +
+  '"identifier":"fixture_handle_01","similar":false,"line":2},' +
   '{"site":"ExamplePhotos","address":"https://photos.example/u/fixture_handle_01",' +
-  '"identifier":"fixture_handle_01","line":3}' +
+  '"identifier":"fixture_handle_01","similar":false,"line":3}' +
   ']}'
 
 function reading(name: string): ToolReportSuccess {
@@ -49,7 +49,16 @@ describe('encodeRecords', () => {
   it('writes the pinned bytes for the Maigret fixture reading', () => {
     const bytes = encodeRecords(reading('maigret-0.6.7-ndjson.json'))
     expect(text(bytes)).toBe(MAIGRET_STORED)
-    expect(sha256(bytes)).toBe('74701e12b363686f1fa803818c68da7ff27a2bc324c34763ce03d5af9ceb3ea2')
+    expect(sha256(bytes)).toBe('23554289e20ce083ad250cd30975c233a95dcad529a34d65c64cbc446909107d')
+  })
+
+  it('writes the mark of a search for similar names', () => {
+    const bytes = encodeRecords(reading('maigret-0.6.7-similar-ndjson.json'))
+    expect(text(bytes)).toContain(
+      '{"site":"ExampleSearch","address":"https://search.example/people?q=fixture_handle_01",' +
+        '"identifier":"fixture_handle_01","similar":true,"line":2}'
+    )
+    expect(decodeRecords(bytes)).toEqual(reading('maigret-0.6.7-similar-ndjson.json'))
   })
 
   it('writes the pinned bytes for a reading of no records', () => {
@@ -66,10 +75,10 @@ describe('encodeRecords', () => {
   })
 
   it('gives the same bytes whatever order the reading holds its keys in', () => {
-    const [{ site, address, identifier, line }, ...rest] = MAIGRET_RECORDS
+    const [{ site, address, identifier, similar, line }, ...rest] = MAIGRET_RECORDS
     const { id, version, tool, identifierKind } = MAIGRET
     const shuffled = {
-      records: [{ line, identifier, address, site, extra: 'dropped' }, ...rest],
+      records: [{ line, similar, identifier, address, site, extra: 'dropped' }, ...rest],
       adapter: { identifierKind, tool, version, id },
       ok: true
     } as ToolReportSuccess
@@ -77,7 +86,9 @@ describe('encodeRecords', () => {
   })
 
   it('writes text outside ASCII as UTF-8', () => {
-    const records = [{ site: 'Caf\u00e9 "\u{1f600}"\n', address: null, identifier: null, line: 1 }]
+    const records = [
+      { site: 'Caf\u00e9 "\u{1f600}"\n', address: null, identifier: null, similar: null, line: 1 }
+    ]
     const bytes = encodeRecords({ ok: true, adapter: SHERLOCK, records })
     expect(text(bytes)).toContain('"site":"Caf\u00e9 \\"\u{1f600}\\"\\n"')
     expect(decodeRecords(bytes)).toEqual({ ok: true, adapter: SHERLOCK, records })
@@ -105,11 +116,11 @@ describe('decodeRecords', () => {
   it('decodes a record with no address and no identifier', () => {
     const stored =
       '{"adapter":{"id":"probe","version":2,"tool":"Probe","identifierKind":"mail-address"},' +
-      '"records":[{"site":"ExampleMail","address":null,"identifier":null,"line":7}]}'
+      '"records":[{"site":"ExampleMail","address":null,"identifier":null,"similar":null,"line":7}]}'
     expect(decodeRecords(utf8(stored))).toEqual({
       ok: true,
       adapter: { id: 'probe', version: 2, tool: 'Probe', identifierKind: 'mail-address' },
-      records: [{ site: 'ExampleMail', address: null, identifier: null, line: 7 }]
+      records: [{ site: 'ExampleMail', address: null, identifier: null, similar: null, line: 7 }]
     })
   })
 
@@ -128,7 +139,7 @@ describe('decodeRecords', () => {
   })
 
   const adapter = '{"id":"probe","version":1,"tool":"Probe","identifierKind":"handle"}'
-  const record = '{"site":"S","address":null,"identifier":null,"line":1}'
+  const record = '{"site":"S","address":null,"identifier":null,"similar":null,"line":1}'
 
   it.each([
     ['a list', `[${record}]`],
@@ -175,15 +186,23 @@ describe('decodeRecords', () => {
   })
 
   it.each([
-    ['a numeric site', '{"site":1,"address":null,"identifier":null,"line":1}'],
-    ['a numeric address', '{"site":"S","address":1,"identifier":null,"line":1}'],
-    ['a numeric identifier', '{"site":"S","address":null,"identifier":1,"line":1}'],
-    ['line zero', '{"site":"S","address":null,"identifier":null,"line":0}'],
-    ['a fractional line', '{"site":"S","address":null,"identifier":null,"line":1.5}'],
-    ['a text line', '{"site":"S","address":null,"identifier":null,"line":"1"}'],
-    ['no address key', '{"site":"S","identifier":null,"line":1}'],
-    ['an extra key', '{"site":"S","address":null,"identifier":null,"line":1,"note":"x"}'],
-    ['a list', '["S",null,null,1]'],
+    ['a numeric site', '{"site":1,"address":null,"identifier":null,"similar":null,"line":1}'],
+    ['a numeric address', '{"site":"S","address":1,"identifier":null,"similar":null,"line":1}'],
+    ['a numeric identifier', '{"site":"S","address":null,"identifier":1,"similar":null,"line":1}'],
+    ['line zero', '{"site":"S","address":null,"identifier":null,"similar":null,"line":0}'],
+    [
+      'a fractional line',
+      '{"site":"S","address":null,"identifier":null,"similar":null,"line":1.5}'
+    ],
+    ['a text line', '{"site":"S","address":null,"identifier":null,"similar":null,"line":"1"}'],
+    ['no address key', '{"site":"S","identifier":null,"similar":null,"line":1}'],
+    [
+      'an extra key',
+      '{"site":"S","address":null,"identifier":null,"similar":null,"line":1,"note":"x"}'
+    ],
+    ['a text mark', '{"site":"S","address":null,"identifier":null,"similar":"true","line":1}'],
+    ['no mark', '{"site":"S","address":null,"identifier":null,"line":1}'],
+    ['a list', '["S",null,null,null,1]'],
     ['null', 'null']
   ])('refuses a saved list whose second record has %s', (_, second) => {
     const stored = `{"adapter":${adapter},"records":[${record},${second}]}`
@@ -203,7 +222,7 @@ describe('decodeRecords', () => {
 // would report invalid JSON.
 describe('the checks before the parse', () => {
   const adapter = '{"id":"probe","version":1,"tool":"Probe","identifierKind":"handle"}'
-  const record = '{"site":"S","address":null,"identifier":null,"line":1}'
+  const record = '{"site":"S","address":null,"identifier":null,"similar":null,"line":1}'
   const stored = (records: string): Uint8Array =>
     utf8(`{"adapter":${adapter},"records":[${records}]}`)
   const records = (count: number): string => Array(count).fill(record).join(',')
@@ -211,11 +230,17 @@ describe('the checks before the parse', () => {
 
   const TOO_DEEP = /nests deeper than the 3 levels one may/
   const TOO_MANY = /more than 25000 records/
-  const TOO_MANY_COMMAS = /more than 100003 commas between values/
+  const TOO_MANY_COMMAS = /more than 125003 commas between values/
 
   it.each([
-    ['a list for an identifier', stored('{"site":"S","address":null,"identifier":[],"line":1}')],
-    ['an object for a site', stored('{"site":{},"address":null,"identifier":null,"line":1}')],
+    [
+      'a list for an identifier',
+      stored('{"site":"S","address":null,"identifier":[],"similar":null,"line":1}')
+    ],
+    [
+      'an object for a site',
+      stored('{"site":{},"address":null,"identifier":null,"similar":null,"line":1}')
+    ],
     ['four open brackets and nothing else', utf8('[[[[')],
     ['a million open brackets', new Uint8Array(1_000_000).fill(0x5b)],
     ['a million open braces', new Uint8Array(1_000_000).fill(0x7b)]
@@ -263,23 +288,23 @@ describe('the checks before the parse', () => {
   })
 
   it('refuses one comma more than a full list of records has', () => {
-    const extra = '{"site":"S","address":null,"identifier":null,"line":1,"note":1}'
+    const extra = '{"site":"S","address":null,"identifier":null,"similar":null,"line":1,"note":1}'
     expect(decodeRecords(stored(`${records(24_999)},${extra}`))).toEqual(failed(TOO_MANY_COMMAS))
     expect(decodeRecords(stored(`${records(24_998)},${extra}`))).toEqual(
       failed(/invalid fields in record 24999/)
     )
   })
 
-  it('refuses 100,004 commas in a list that never closes', () => {
-    expect(decodeRecords(utf8(`[${ones(100_005)}`))).toEqual(failed(TOO_MANY_COMMAS))
-    expect(decodeRecords(utf8(`[${ones(100_004)}`))).toEqual(failed(/not valid JSON/))
+  it('refuses 125,004 commas in a list that never closes', () => {
+    expect(decodeRecords(utf8(`[${ones(125_005)}`))).toEqual(failed(TOO_MANY_COMMAS))
+    expect(decodeRecords(utf8(`[${ones(125_004)}`))).toEqual(failed(/not valid JSON/))
   })
 
   it('counts no byte but the comma towards the comma limit', () => {
     for (let byte = 0; byte < 256; byte += 1) {
       // The comma is counted, and the two open brackets are refused for their depth.
       if (byte === 0x2c || byte === 0x5b || byte === 0x7b) continue
-      expect(decodeRecords(new Uint8Array(100_004).fill(byte))).toEqual(
+      expect(decodeRecords(new Uint8Array(125_004).fill(byte))).toEqual(
         failed(/not valid JSON|not valid UTF-8|not an object holding an adapter/)
       )
     }
@@ -290,14 +315,14 @@ describe('the checks before the parse', () => {
     ['an escaped quote before brackets', 'a"[[[[{{{{'],
     ['a final backslash', '\\'],
     ['an escaped backslash before a quote', '\\\\"[[[['],
-    ['100,004 commas', ','.repeat(100_004)]
+    ['125,004 commas', ','.repeat(125_004)]
   ])('reads %s inside a string as text', (_, site) => {
     const reading: ToolReportSuccess = {
       ok: true,
       adapter: SHERLOCK,
       // The address follows the site, so a site read as ending early or late leaves these
       // brackets outside a string.
-      records: [{ site, address: '[[[[{{{{', identifier: null, line: 1 }]
+      records: [{ site, address: '[[[[{{{{', identifier: null, similar: null, line: 1 }]
     }
     const bytes = encodeRecords(reading)
     expect(text(bytes)).toContain(`"site":${JSON.stringify(site)},"address":"[[[[{{{{"`)
@@ -312,9 +337,9 @@ describe('the checks before the parse', () => {
 })
 
 describe('the stored byte ceiling', () => {
-  it('is six times the report limit plus 64 bytes for each of 25,000 records', () => {
-    expect(MAX_STORED_RECORDS_BYTES).toBe(6 * MAX_REPORT_BYTES + 64 * 25_000)
-    expect(MAX_STORED_RECORDS_BYTES).toBe(202_926_592)
+  it('is six times the report limit plus 80 bytes for each of 25,000 records', () => {
+    expect(MAX_STORED_RECORDS_BYTES).toBe(6 * MAX_REPORT_BYTES + 80 * 25_000)
+    expect(MAX_STORED_RECORDS_BYTES).toBe(203_326_592)
   })
 
   // A saved list of exactly `size` bytes: the Maigret list, then spaces, which JSON allows
@@ -327,17 +352,17 @@ describe('the stored byte ceiling', () => {
 
   // The pass before the parse visits every one of these bytes. Under coverage that takes
   // seconds, and about twice as long on the hosted runner, so this test has its own timeout.
-  it('decodes a saved list of 202,926,592 bytes', { timeout: 45_000 }, () => {
-    expect(decodeRecords(storedOfSize(202_926_592))).toEqual({
+  it('decodes a saved list of 203,326,592 bytes', { timeout: 45_000 }, () => {
+    expect(decodeRecords(storedOfSize(203_326_592))).toEqual({
       ok: true,
       adapter: MAIGRET,
       records: MAIGRET_RECORDS
     })
   })
 
-  it('refuses a saved list of 202,926,593 bytes that would decode', () => {
-    expect(decodeRecords(storedOfSize(202_926_593))).toEqual(
-      failed(/is 202926593 bytes, over the 202926592 bytes/)
+  it('refuses a saved list of 203,326,593 bytes that would decode', () => {
+    expect(decodeRecords(storedOfSize(203_326_593))).toEqual(
+      failed(/is 203326593 bytes, over the 203326592 bytes/)
     )
   })
 
@@ -345,9 +370,9 @@ describe('the stored byte ceiling', () => {
   it.each([
     ['are not UTF-8', 0xff],
     ['nest too deep', 0x5b]
-  ])('refuses 202,926,593 bytes that %s for their size', (_, byte) => {
-    expect(decodeRecords(new Uint8Array(202_926_593).fill(byte))).toEqual(
-      failed(/is 202926593 bytes, over the 202926592 bytes/)
+  ])('refuses 203,326,593 bytes that %s for their size', (_, byte) => {
+    expect(decodeRecords(new Uint8Array(203_326_593).fill(byte))).toEqual(
+      failed(/is 203326593 bytes, over the 203326592 bytes/)
     )
   })
 
@@ -362,7 +387,7 @@ describe('the stored byte ceiling', () => {
   })
 
   it.each(listAdapters())(
-    'writes 64 bytes a record at most around the text of a full $id reading',
+    'writes 80 bytes a record at most around the text of a full $id reading',
     (adapter) => {
       // The widest a record is with no text in it: no address, no identifier, and the
       // last line a report of the largest size can have.
@@ -370,10 +395,11 @@ describe('the stored byte ceiling', () => {
         site: '',
         address: null,
         identifier: null,
+        similar: false,
         line: MAX_REPORT_BYTES + 1
       }))
       const stored = encodeRecords({ ok: true, adapter, records })
-      expect(stored.length).toBeLessThanOrEqual(64 * 25_000)
+      expect(stored.length).toBeLessThanOrEqual(80 * 25_000)
       expect(decodeRecords(stored)).toEqual({ ok: true, adapter, records })
     }
   )

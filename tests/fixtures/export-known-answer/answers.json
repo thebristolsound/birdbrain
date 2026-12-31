@@ -152,8 +152,8 @@
     ]
   },
   "evidence-image": {
-    "zipSha256": "c5fe4915d3d7be2e3c4ca60c970e43c93be17e81734553ab2048260833d0d21f",
-    "packageHash": "7616041e930b0180c41177bee00ee26140e3d2a0426ca06ec9673458096325a0",
+    "zipSha256": "cc68559ea91c3b455c970aab34a97f245df4fc7164a1e548aad974c7a38df8d1",
+    "packageHash": "0c5406ce243504b6dca8da31aee4d8c3b8a0abb74adadc856a3bfff1f502cfd4",
     "verification": {
       "outcome": "verified",
       "checks": [
@@ -194,16 +194,16 @@
       ]
     },
     "members": [
-      "37f09c671ae90e890f75cfcb0cd93be8cf3e1625bb4c47ea051c54715349f3cf 665 export-entry.json",
-      "7ddd86ae651acd1c91d752a2015b17a2e144ff7a85b0721ea26690705be00be5 13183 evidence.json",
+      "c6bae0acfbc6a2bad8afbbbe2ad74743195006d6e911b103d608db4e4fc757bd 665 export-entry.json",
+      "d43b0b84352750a9bf342c58a82df50c64f0008d21ec95aaadd95a418fcac533 13183 evidence.json",
       "a99b2e75b03daf45e5dcbe63d12ae3b6ff36d2d91e4c443aa094aa2ff096a299 154 timestamps/00000000-0000-4000-8000-000200000001.tst",
       "e7049feb6593b2582784449949f45771dba6e82cff8c46efd2af88f9cd91302e 154 timestamps/00000000-0000-4000-8000-000500000003.tst",
       "7fca4b6b2011d45dc9f7d3bd0855e81518830e9992787fb0b0a61ebf4f0ba567 10318 manifest.jsonl",
-      "0fd0c1f72450ebfa00ca5dbb18003c7d549ee8a6c7baeea4b9b54126ef019ac6 68868 report.html",
+      "dafc36c7fd94f5c61c97f6d3dc1c686f8999f52db28e0a8f0246a292fc1d0cd8 69063 report.html",
       "1343bd434de3490b9a752aa417241ac3863fd748b5a5de7728eaca3094f2a51c 19357 certification.html",
       "c1b596cdf432534ade61ffd4d1ae938478935dfa4eda099576cf7981d9fb5765 451 signing-public-key.pem",
-      "e81131c8183464bbb7154babea69d9c9f84358c49c01c654680a9c92450a1216 71513 VERIFY.md",
-      "148793b0fcfe81e6f06bd845997efae35f4c1a765cb379f5a235444d5afb71d0 100041 verify.sh",
+      "9b91b2923fe0d77c6ceef237a3f11fc06e546ed18ae8d4ad982015f4c90ada6a 73541 VERIFY.md",
+      "3a69d72a6e0440563af62702e2f4a7cf1bd6d3921049a35b1e61732f78553e59 102066 verify.sh",
       "79fe050e0bea751a9a0d4e4f8fb92adefedc2bdc4a0e1531c788292fe927a961 717 notes.md",
       "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b 1 tsa-intermediates.pem",
       "ce7d6b44f5d510391be98c8d76b18709400a30cd87659bfebe1c6f97ff5181ee 1988 tsa-root.pem",

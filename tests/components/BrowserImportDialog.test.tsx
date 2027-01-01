@@ -23,8 +23,13 @@ const persona: Persona = {
   lastImportAt: null,
   lastImportCount: null
 }
-const MAIN: BrowserImportProfile = { id: 'f1', browser: 'firefox', name: 'default-release' }
-const WORK: BrowserImportProfile = { id: 'f2', browser: 'firefox', name: 'Work' }
+const MAIN: BrowserImportProfile = {
+  id: 'f1',
+  browser: 'firefox',
+  label: 'Firefox',
+  name: 'default-release'
+}
+const WORK: BrowserImportProfile = { id: 'f2', browser: 'firefox', label: 'Firefox', name: 'Work' }
 const SITES: BrowserImportSite[] = [
   { site: 'example.com', cookies: 3 },
   { site: 'example.net', cookies: 1 },
@@ -35,11 +40,12 @@ const DONE: PersonaBrowserImportResult = {
   rejected: [],
   importedAt: '2026-12-01T12:00:00.000Z',
   profiles: { state: 'not-seeded', reason: 'no-browser' },
-  isolated: 0
+  isolated: 0,
+  undecryptable: 0
 }
 
 const refusal = (code: string, message: string) => Object.assign(new Error(message), { code })
-const FIREFOX_OPEN = refusal('SOURCE_BROWSER_RUNNING', 'from main')
+const BROWSER_OPEN = refusal('SOURCE_BROWSER_RUNNING', 'from main')
 
 let browserProfiles: ReturnType<typeof vi.fn>
 let browserSites: ReturnType<typeof vi.fn>
@@ -173,7 +179,7 @@ describe('the browser import dialog', () => {
   it('reads no site until one of several profiles is chosen, and starts over for another', async () => {
     browserProfiles.mockResolvedValue([MAIN, WORK])
     await openDialog()
-    const work = await screen.findByRole('radio', { name: 'Work' })
+    const work = await screen.findByRole('radio', { name: 'Firefox: Work' })
     expect(screen.getAllByRole('radio', { checked: false })).toHaveLength(2)
     expect(browserSites).not.toHaveBeenCalled()
     expect(submit().disabled).toBe(true)
@@ -183,7 +189,7 @@ describe('the browser import dialog', () => {
     fireEvent.click(alone())
     expect(browserSites.mock.calls).toEqual([['f2']])
 
-    fireEvent.click(screen.getByRole('radio', { name: 'default-release' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Firefox: default-release' }))
     expect((await site('example.com')).checked).toBe(false)
     expect(alone().checked).toBe(false)
     expect(submit().disabled).toBe(true)
@@ -233,7 +239,7 @@ describe('the browser import dialog', () => {
   })
 
   it('asks for Firefox to be closed, and reads again on Try again', async () => {
-    browserSites.mockRejectedValueOnce(FIREFOX_OPEN)
+    browserSites.mockRejectedValueOnce(BROWSER_OPEN)
     await openDialog()
     const problem = await screen.findByTestId('browser-import-problem')
     expect(within(problem).getByRole('alert').textContent).toBe(
@@ -276,20 +282,20 @@ describe('the browser import dialog', () => {
     browserProfiles.mockRejectedValue(new Error('ipc down'))
     await openDialog()
     expect((await screen.findByTestId('browser-import-problem')).textContent).toBe(
-      'Birdbrain could not look for Firefox profiles.Try again'
+      'Birdbrain could not look for browser profiles.Try again'
     )
     expect(screen.queryByTestId('browser-import-none')).toBeNull()
   })
 
   it.each([
-    ['Win32', true],
-    ['Linux x86_64', false]
-  ])('offers a file when %s has no Firefox profile', async (platform, namesChrome) => {
+    ['Win32', true, 'Firefox'],
+    ['Linux x86_64', false, 'Firefox, Chrome, Chromium, Brave or Edge']
+  ])('offers a file when %s has no browser profile', async (platform, namesChrome, browsers) => {
     vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
     browserProfiles.mockResolvedValue([])
     await openDialog()
     const none = await screen.findByTestId('browser-import-none')
-    expect(none.textContent).toMatch(/^Birdbrain found no Firefox profile with cookies/)
+    expect(none.textContent).toContain(`Birdbrain found no ${browsers} profile with cookies`)
     expect(none.textContent?.includes('Chrome and Edge do not let')).toBe(namesChrome)
     fireEvent.click(within(none).getByRole('button', { name: 'Import from a file…' }))
     await closed()
@@ -366,6 +372,61 @@ describe('the browser import dialog', () => {
   })
 })
 
+describe('a Chromium browser in the dialog', () => {
+  const CHROME: BrowserImportProfile = {
+    id: 'c1',
+    browser: 'chrome',
+    label: 'Google Chrome',
+    name: 'Person 1'
+  }
+  beforeEach(() => browserProfiles.mockResolvedValue([CHROME]))
+
+  // Always Allow would leave the key open to Birdbrain for good (ADR-0052).
+  it.each([
+    ['MacIntel', CHROME, true],
+    ['Linux x86_64', CHROME, false],
+    ['MacIntel', MAIN, false]
+  ])('on %s asks for Allow before the prompt for %j: %s', async (platform, profile, asks) => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
+    browserProfiles.mockResolvedValue([profile])
+    await openDialog()
+    await site('example.com')
+    const notice = screen.queryByTestId('browser-import-allow')?.textContent
+    expect(notice !== undefined).toBe(asks)
+    if (asks) {
+      expect(notice).toMatch(/may use Google Chrome’s key\. Choose Allow, not Always Allow\./)
+    }
+    // Firefox alone keeps a sign-in that ends with it out of its cookies.
+    expect(screen.queryByText(/ends when Firefox closes/) !== null).toBe(profile === MAIN)
+  })
+
+  it('is named where the dialog names a browser', async () => {
+    browserSites.mockRejectedValueOnce(BROWSER_OPEN).mockResolvedValueOnce([])
+    await openDialog()
+    expect((await screen.findByTestId('browser-import-problem')).textContent).toMatch(
+      /^Close Google Chrome to continue\./
+    )
+    expect(screen.getByTestId('browser-import-profile').textContent).toBe(
+      'From the Google Chrome profile Person 1'
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect((await screen.findByTestId('browser-import-empty')).textContent).toBe(
+      'This profile has no cookies that can be imported.'
+    )
+  })
+
+  it('shows a refused key prompt, and keeps the ticks for another try', async () => {
+    importFromBrowser.mockRejectedValueOnce(refusal('KEY_REFUSED', 'Try again and choose Allow.'))
+    await openDialog()
+    fireEvent.click(await site('example.com'))
+    fireEvent.click(submit())
+    expect((await screen.findByTestId('browser-import-refused')).textContent).toBe(
+      'Try again and choose Allow.'
+    )
+    expect((await site('example.com')).checked).toBe(true)
+  })
+})
+
 describe("the row's summary of a browser import", () => {
   async function summaryOf(result: Partial<PersonaBrowserImportResult>) {
     importFromBrowser.mockResolvedValueOnce({ ...DONE, ...result })
@@ -376,10 +437,18 @@ describe("the row's summary of a browser import", () => {
   }
 
   it.each([
-    [1, '1 cookie was left out, because Firefox keeps it in a container'],
-    [5, '5 cookies were left out, because Firefox keeps them in a container']
+    [1, '1 cookie was left out, because the browser keeps it in a container'],
+    [5, '5 cookies were left out, because the browser keeps them in a container']
   ])('says that %i were left out', async (isolated, text) => {
     expect((await summaryOf({ isolated })).textContent).toContain(text)
+  })
+
+  it('says how many could not be decrypted', async () => {
+    const summary = await summaryOf({ undecryptable: 3 })
+    expect(summary.textContent).toContain(
+      '3 cookies were left out, because Birdbrain could not decrypt them.'
+    )
+    expect(summary.textContent).not.toContain('container')
   })
 
   it('says so as well when nothing was imported', async () => {

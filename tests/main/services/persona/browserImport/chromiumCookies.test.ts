@@ -14,15 +14,16 @@ import { join } from 'path'
 import Database from 'better-sqlite3'
 import type { CookieFixture, StoreFixture } from '../../../../helpers/chromiumCookieStore'
 import { chromiumKey, writeChromiumCookies } from '../../../../helpers/chromiumCookieStore'
-import type {
-  BrowserImportCode,
-  ChromiumReadDeps
-} from '@main/services/persona/browserImport/chromiumCookies'
+import type { ChromiumReadDeps } from '@main/services/persona/browserImport/chromiumCookies'
 import {
-  BrowserImportError,
   listChromiumSites,
   readChromiumCookies
 } from '@main/services/persona/browserImport/chromiumCookies'
+import type {
+  BrowserImportCode,
+  PickedSites
+} from '@main/services/persona/browserImport/cookieStore'
+import { BrowserImportError } from '@main/services/persona/browserImport/cookieStore'
 import type { KeyProblem, SecretReader } from '@main/services/persona/browserImport/chromiumKey'
 import type { ChromiumProfile } from '@main/services/persona/browserImport/chromiumProfiles'
 
@@ -42,6 +43,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'birdbrain-chromium-'))
   profile = {
     browser: 'chromium',
+    label: 'Chromium',
     userDataDir: dir,
     folder: 'Default',
     name: 'Default',
@@ -61,25 +63,22 @@ const failing =
   (problem: KeyProblem): SecretReader =>
   async () => ({ problem })
 
-const read = (sites: string[], deps: ChromiumReadDeps = {}) =>
-  readChromiumCookies(profile, sites, {
-    platform: 'linux',
-    readSecret: giving(),
-    nowSeconds: NOW,
-    ...deps
-  })
+const read = (sites: PickedSites, deps: ChromiumReadDeps = {}) =>
+  readChromiumCookies(profile, sites, NOW, { platform: 'linux', readSecret: giving(), ...deps })
 
 const code = (expected: BrowserImportCode) =>
   expect.objectContaining({ name: 'BrowserImportError', code: expected })
 
 describe('listChromiumSites', () => {
-  it('groups hosts by registrable domain and counts the cookies of each', () => {
+  it('groups hosts by registrable domain and counts the cookies an import could take', () => {
     store([
       { host: 'accounts.example.com', name: 'a', value: '1', key: KEYRING, prefix: 'v11' },
       { host: '.example.com', name: 'b', value: '2', key: FIXED },
       { host: 'www.example.co.uk', name: 'c', value: '3', key: FIXED },
       { host: '192.0.2.7', name: 'd', value: '4', key: FIXED },
-      { host: 'localhost', name: 'e', value: '5', key: FIXED }
+      { host: 'localhost', name: 'e', value: '5', key: FIXED },
+      { host: 'example.com', name: 'f', value: '6', key: FIXED, partition: 'https://a.test' },
+      { host: 'tracker.test', name: 'g', value: '7', key: FIXED, partition: 'https://a.test' }
     ])
     expect(listChromiumSites(profile)).toEqual([
       { site: '192.0.2.7', cookies: 1 },
@@ -177,10 +176,9 @@ describe('readChromiumCookies', () => {
           sameSite: 'unspecified'
         }
       ],
-      expired: 0,
-      partitioned: 0,
-      undecryptable: 0,
-      keyProblem: null
+      rejected: [],
+      isolated: 0,
+      undecryptable: 0
     })
     expect(readSecret.mock.calls).toEqual([['chromium']])
   })
@@ -217,11 +215,22 @@ describe('readChromiumCookies', () => {
     ])
     expect(await read(['example.com'])).toMatchObject({
       cookies: [{ name: 'good' }],
-      expired: 1,
-      partitioned: 1,
-      undecryptable: 2,
-      keyProblem: null
+      rejected: [{ line: 2, reason: 'expired' }],
+      isolated: 1,
+      undecryptable: 2
     })
+  })
+
+  it('reads every site when asked for every one, and counts what it left out of each', async () => {
+    store([
+      { host: 'example.com', name: 'a', value: 'x', key: FIXED },
+      { host: 'example.org', name: 'b', value: 'x', key: FIXED },
+      { host: 'login.example.org', name: 'c', value: 'x', key: FIXED, partition: 'https://a.test' }
+    ])
+    const { cookies, isolated } = await read('every')
+    expect(cookies.map(({ name }) => name)).toEqual(['a', 'b'])
+    expect(isolated).toBe(1)
+    expect(await read(['example.org'])).toMatchObject({ cookies: [{ name: 'b' }], isolated: 1 })
   })
 
   it('asks for no key when only expired cookies need it', async () => {
@@ -232,7 +241,7 @@ describe('readChromiumCookies', () => {
     const readSecret = giving()
     expect(await read(['example.com'], { readSecret })).toMatchObject({
       cookies: [{ name: 'good' }],
-      expired: 1,
+      rejected: [{ line: 2, reason: 'expired' }],
       undecryptable: 0
     })
     expect(readSecret).not.toHaveBeenCalled()
@@ -306,8 +315,7 @@ describe('readChromiumCookies', () => {
     const readSecret = failing(problem)
     expect(await read(['example.com'], { readSecret })).toMatchObject({
       cookies: [{ name: 'fixed' }],
-      undecryptable: 1,
-      keyProblem: problem
+      undecryptable: 1
     })
     await expect(read(['example.org'], { readSecret })).rejects.toEqual(code(expected))
   })

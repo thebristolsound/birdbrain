@@ -292,27 +292,38 @@ does not carry over to the background session.
 
 ### Where a Persona's cookies come from
 
-An import reads a cookie file you chose, or the cookie database of a Firefox
-profile on this computer. Firefox stores cookie values unencrypted and asks
-nobody before another program reads them, so Birdbrain's own dialog is the only
-consent for that import. Any other program running as you can read the same
-database without asking.
+An import reads a cookie file you chose, or the cookie database of a browser
+profile on this computer: Firefox on every system, and Chrome, Chromium, Brave
+and Edge on macOS and Linux. Any other program running as you can read the same
+databases.
 
 - **What is read.** Birdbrain opens the database when the import dialog shows
-  that profile, and only while Firefox is closed. It reads the whole file into
-  memory, takes the cookies of the sites you ticked from it, and writes no copy
-  to disk.
+  that profile, and only while the browser is closed. It reads the whole file
+  into memory, takes the cookies of the sites you ticked from it, and writes no
+  copy to disk. It opens no file that holds saved passwords.
+- **Who is asked.** Firefox stores cookie values unencrypted, so Birdbrain's own
+  dialog is the only consent for a Firefox import. The other browsers encrypt
+  them with a key in the system's key store. On macOS the system asks you before
+  it gives Birdbrain that key. On Linux an unlocked keyring gives it to any
+  program running as you, so Birdbrain's dialog can again be the only consent.
+- **The browser's key.** Birdbrain asks for it only when you import, and only
+  when a cookie you picked needs it. It holds the key in memory during the import
+  and never writes or logs it. The same key probably also protects the passwords
+  saved in that browser. If you choose **Always Allow** on macOS, Birdbrain can
+  read the key at any later time without asking you, so choose **Allow**. To take
+  an earlier **Always Allow** back, open **Keychain Access**, find the browser's
+  **Safe Storage** item, and remove Birdbrain under **Access Control**.
 - **What the screen shows.** The dialog lists the names of the sites the profile
   has cookies for. Anyone who can see your screen can then see where that profile
   has been. Birdbrain saves no list of them.
-- **Your own accounts.** A Firefox profile you use yourself holds your own
+- **Your own accounts.** A browser profile you use yourself holds your own
   sign-ins. Nothing is ticked for you, and an import of every site needs you to
   confirm that the profile is used only for this Persona. Birdbrain cannot check
   that statement. If it is wrong, your own accounts are signed in under the
   Persona, and a site can link the two.
-- **The sign-in is copied, not moved.** It stays in Firefox as well. A site that
-  sees one sign-in used from two browsers can notice, and signing out in one may
-  sign out the other.
+- **The sign-in is copied, not moved.** It stays in the browser as well. A site
+  that sees one sign-in used from two browsers can notice, and signing out in one
+  may sign out the other.
 
 ### A Capture under the wrong Persona
 

@@ -113,7 +113,7 @@ export function readFirefoxCookies(
       .all(picked) as CookieRow[]
     // Over every host of the site: one that has isolated cookies alone is not in `picked`.
     const isolated = countOfPicked(hostsWhere(db, `NOT ${ORDINARY}`), sites)
-    const result: BrowserCookies = { cookies: [], rejected: [], isolated }
+    const result: BrowserCookies = { cookies: [], rejected: [], isolated, undecryptable: 0 }
     rows.forEach((row, index) => {
       const cookie = toImportedCookie(row, index + 1)
       if (isExpired(cookie, nowSeconds)) {

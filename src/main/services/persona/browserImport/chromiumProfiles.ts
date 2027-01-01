@@ -1,12 +1,14 @@
 import { existsSync, readFileSync } from 'fs'
 import { homedir } from 'os'
 import { isAbsolute, join } from 'path'
+import type { ImportBrowser } from '@shared/types'
+import type { ProfileSearchDeps } from '@main/services/persona/browserImport/cookieStore'
 
 // The profiles of the Chromium browsers a Persona's cookies can come from (#2949, ADR-0052). None
 // on Windows: Chrome and Edge there keep other programs from reading their cookies, and Birdbrain
 // does not work around that.
 
-export type ChromiumBrowser = 'chrome' | 'chromium' | 'brave' | 'edge'
+export type ChromiumBrowser = Exclude<ImportBrowser, 'firefox'>
 
 interface ChromiumBrowserSource {
   browser: ChromiumBrowser
@@ -59,6 +61,8 @@ export const CHROMIUM_BROWSERS: readonly ChromiumBrowserSource[] = [
 
 export interface ChromiumProfile {
   browser: ChromiumBrowser
+  // The browser's own name.
+  label: string
   // The folder that holds every profile of the browser, and the lock it takes while it runs.
   userDataDir: string
   // The profile's folder in `userDataDir`, such as `Default` or `Profile 1`.
@@ -66,12 +70,6 @@ export interface ChromiumProfile {
   // What the browser calls the profile.
   name: string
   cookieFile: string
-}
-
-export interface ProfileSearchDeps {
-  platform?: NodeJS.Platform
-  home?: string
-  env?: Readonly<Record<string, string | undefined>>
 }
 
 function userDataDirOf(source: ChromiumBrowserSource, deps: ProfileSearchDeps): string | null {
@@ -129,7 +127,8 @@ export function listChromiumProfiles(deps: ProfileSearchDeps = {}): ChromiumProf
     if (userDataDir === null || !existsSync(userDataDir)) return []
     return listedProfiles(userDataDir).flatMap(({ folder, name }) => {
       const cookieFile = cookieFileIn(join(userDataDir, folder))
-      return cookieFile ? [{ browser: source.browser, userDataDir, folder, name, cookieFile }] : []
+      const { browser, label } = source
+      return cookieFile ? [{ browser, label, userDataDir, folder, name, cookieFile }] : []
     })
   })
 }

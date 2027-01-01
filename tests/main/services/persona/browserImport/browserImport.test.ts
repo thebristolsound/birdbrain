@@ -9,6 +9,7 @@ import type {
   BrowserImportCode,
   PickedSites
 } from '@main/services/persona/browserImport/cookieStore'
+import { chromiumKey, writeChromiumCookies } from '../../../../helpers/chromiumCookieStore'
 import { withCookieStore } from '@main/services/persona/browserImport/cookieStore'
 import {
   BrowserImportError,
@@ -16,6 +17,8 @@ import {
   listBrowserSites,
   readBrowserCookies
 } from '@main/services/persona/browserImport'
+
+vi.mock('electron', () => ({ app: { isPackaged: false } }))
 
 const NOW = 1_800_000_000
 const LATER = NOW + 86_400
@@ -59,7 +62,12 @@ describe('listBrowserProfiles', () => {
   it('names a profile without its path', () => {
     store([])
     expect(listBrowserProfiles(deps())).toEqual([
-      { id: expect.stringMatching(/^[0-9a-f]{32}$/), browser: 'firefox', name: 'Ada' }
+      {
+        id: expect.stringMatching(/^[0-9a-f]{32}$/),
+        browser: 'firefox',
+        label: 'Firefox',
+        name: 'Ada'
+      }
     ])
   })
 })
@@ -131,7 +139,7 @@ describe('listBrowserSites', () => {
 })
 
 describe('readBrowserCookies', () => {
-  it('reads the picked cookies, field by field', () => {
+  it('reads the picked cookies, field by field', async () => {
     store([
       {
         host: '.example.com',
@@ -145,7 +153,7 @@ describe('readBrowserCookies', () => {
       },
       { host: 'accounts.example.com', name: 'narrow', value: 'INVENTED-é', expiry: LATER_MS }
     ])
-    expect(read(['example.com'])).toEqual({
+    expect(await read(['example.com'])).toEqual({
       cookies: [
         {
           line: 1,
@@ -173,12 +181,13 @@ describe('readBrowserCookies', () => {
         }
       ],
       rejected: [],
-      isolated: 0
+      isolated: 0,
+      undecryptable: 0
     })
   })
 
   // An expired cookie is counted when it is read, so one of the other sites would show.
-  it('loads no row of a site that was not picked', () => {
+  it('loads no row of a site that was not picked', async () => {
     store([
       cookie('example.com', 'picked'),
       { ...cookie('example.org'), expiry: 1 },
@@ -186,19 +195,19 @@ describe('readBrowserCookies', () => {
       { ...cookie('.example.com.example.net'), expiry: 1 },
       { ...cookie('example.org', 'c'), originAttributes: '^userContextId=2' }
     ])
-    const { cookies, rejected, isolated } = read(['example.com'])
+    const { cookies, rejected, isolated } = await read(['example.com'])
     expect(cookies.map(({ name }) => name)).toEqual(['picked'])
     expect({ rejected, isolated }).toEqual({ rejected: [], isolated: 0 })
   })
 
-  it('leaves out container and partitioned cookies and expired ones, and counts them', () => {
+  it('leaves out container and partitioned cookies and expired ones, and counts them', async () => {
     store([
       cookie('example.com', 'good'),
       { ...cookie('example.com', 'old'), expiry: NOW * 1000 },
       { ...cookie('example.com', 'container'), originAttributes: '^userContextId=2' },
       { ...cookie('example.com', 'parted'), originAttributes: '^partitionKey=%28https%2Ca.b%29' }
     ])
-    expect(read(['example.com'])).toMatchObject({
+    expect(await read(['example.com'])).toMatchObject({
       cookies: [{ name: 'good' }],
       rejected: [{ line: 2, reason: 'expired' }],
       isolated: 2
@@ -208,13 +217,13 @@ describe('readBrowserCookies', () => {
   // A sign-in kept in a container is often on another host of the site than the ordinary cookies.
   it.each([[['example.com']], ['every' as const]])(
     'counts isolated cookies on a host that has no other, for %j',
-    (picked) => {
+    async (picked) => {
       store([
         cookie('.example.com'),
         { ...cookie('accounts.example.com'), originAttributes: '^userContextId=2' },
         { ...cookie('mail.example.com'), originAttributes: '^userContextId=3' }
       ])
-      expect(read(picked)).toMatchObject({ cookies: [{ name: 'sid' }], isolated: 2 })
+      expect(await read(picked)).toMatchObject({ cookies: [{ name: 'sid' }], isolated: 2 })
     }
   )
 
@@ -223,11 +232,11 @@ describe('readBrowserCookies', () => {
     [15, LATER],
     [16, LATER_MS],
     [17, LATER_MS]
-  ])('reads the expiry of a version %i database', (version, expiry) => {
+  ])('reads the expiry of a version %i database', async (version, expiry) => {
     store([{ host: 'example.com', name: 'a', expiry }], version)
-    expect(read(['example.com']).cookies.map(({ expirationDate }) => expirationDate)).toEqual([
-      LATER
-    ])
+    expect(
+      (await read(['example.com'])).cookies.map(({ expirationDate }) => expirationDate)
+    ).toEqual([LATER])
   })
 
   it.each([
@@ -246,46 +255,78 @@ describe('readBrowserCookies', () => {
     [9, 2, undefined, 'strict']
   ] as const)(
     'reads version %i SameSite %s with raw %s as %s',
-    (version, sameSite, rawSameSite, expected) => {
+    async (version, sameSite, rawSameSite, expected) => {
       store([{ host: 'example.com', name: 'a', expiry: LATER_MS, sameSite, rawSameSite }], version)
-      expect(read(['example.com']).cookies.map((entry) => entry.sameSite)).toEqual([expected])
+      expect((await read(['example.com'])).cookies.map((entry) => entry.sameSite)).toEqual([
+        expected
+      ])
     }
   )
 
-  it('reads every site when asked for every one', () => {
+  it('reads every site when asked for every one', async () => {
     store([cookie('example.com'), cookie('example.org')])
-    expect(read('every').cookies.map(({ domain }) => domain)).toEqual([
+    expect((await read('every')).cookies.map(({ domain }) => domain)).toEqual([
       'example.com',
       'example.org'
     ])
   })
 
-  it('refuses no site, and a site the profile does not have', () => {
+  it('refuses no site, and a site the profile does not have', async () => {
     store([cookie('example.com')])
-    expect(() => read([])).toThrow(code('NO_SITE_PICKED'))
-    expect(() => read(['example.com', 'example.org'])).toThrow(code('SITE_UNKNOWN'))
-    expect(() => read(['www.example.com'])).toThrow(code('SITE_UNKNOWN'))
+    await expect(read([])).rejects.toEqual(code('NO_SITE_PICKED'))
+    await expect(read(['example.com', 'example.org'])).rejects.toEqual(code('SITE_UNKNOWN'))
+    await expect(read(['www.example.com'])).rejects.toEqual(code('SITE_UNKNOWN'))
   })
 
-  it('leaves the profile folder as it was', () => {
+  it('leaves the profile folder as it was', async () => {
     store([cookie('example.com')])
     const digest = (): string => createHash('sha256').update(readFileSync(file)).digest('hex')
     const before = digest()
-    read(['example.com'])
+    await read(['example.com'])
     expect(digest()).toBe(before)
     expect(readdirSync(join(folder, 'abcd.default'))).toEqual(['cookies.sqlite'])
   })
 
-  it('names no site, cookie or path in an error', () => {
+  it('names no site, cookie or path in an error', async () => {
     store([cookie('example.com', 'cookie-name')])
     let error: unknown
     try {
-      read(['example.org'])
+      await read(['example.org'])
     } catch (err) {
       error = err
     }
     expect(error).toBeInstanceOf(BrowserImportError)
     expect(String(error)).not.toMatch(/example|cookie-name|birdbrain-firefox/)
     expect((error as Error).cause).toBeUndefined()
+  })
+})
+
+describe('a Chromium browser beside Firefox', () => {
+  it('is listed after it, and its cookies are read with its own key', async () => {
+    store([cookie('example.org')])
+    const secret = 'invented-keyring-secret'
+    writeChromiumCookies(join(home, '.config/google-chrome/Default/Cookies'), [
+      {
+        host: 'example.com',
+        name: 'sealed',
+        value: 'INVENTED',
+        key: chromiumKey(secret),
+        prefix: 'v11'
+      }
+    ])
+    const [firefox, chrome, ...rest] = listBrowserProfiles(deps())
+    expect(rest).toEqual([])
+    expect(firefox.browser).toBe('firefox')
+    expect(chrome).toEqual({
+      id: expect.stringMatching(/^[0-9a-f]{32}$/),
+      browser: 'chrome',
+      label: 'Google Chrome',
+      name: 'Default'
+    })
+    expect(listBrowserSites(chrome.id, deps())).toEqual([{ site: 'example.com', cookies: 1 }])
+    const readSecret = vi.fn(async () => ({ secret: Buffer.from(secret) }))
+    const { cookies } = await readBrowserCookies(chrome.id, 'every', NOW, { ...deps(), readSecret })
+    expect(cookies.map(({ name, value }) => [name, value])).toEqual([['sealed', 'INVENTED']])
+    expect(readSecret).toHaveBeenCalledExactlyOnceWith('chrome')
   })
 })

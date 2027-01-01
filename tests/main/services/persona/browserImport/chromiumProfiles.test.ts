@@ -40,8 +40,22 @@ describe('listChromiumProfiles', () => {
     const moved = touch('.config/google-chrome/Profile 1/Network/Cookies')
     const userDataDir = join(home, '.config/google-chrome')
     expect(list('linux')).toEqual([
-      { browser: 'chrome', userDataDir, folder: 'Default', name: 'Ada', cookieFile: first },
-      { browser: 'chrome', userDataDir, folder: 'Profile 1', name: 'Profile 1', cookieFile: moved }
+      {
+        browser: 'chrome',
+        label: 'Google Chrome',
+        userDataDir,
+        folder: 'Default',
+        name: 'Ada',
+        cookieFile: first
+      },
+      {
+        browser: 'chrome',
+        label: 'Google Chrome',
+        userDataDir,
+        folder: 'Profile 1',
+        name: 'Profile 1',
+        cookieFile: moved
+      }
     ])
   })
 

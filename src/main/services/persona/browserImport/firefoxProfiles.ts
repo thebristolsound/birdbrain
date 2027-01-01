@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync } from 'fs'
 import { homedir } from 'os'
 import { basename, isAbsolute, join, relative, resolve } from 'path'
 import Database from 'better-sqlite3'
+import type { ProfileSearchDeps } from '@main/services/persona/browserImport/cookieStore'
 import { readInMemory } from '@main/services/persona/browserImport/cookieStore'
 
 // The Firefox profiles on this computer (#2947). Finding them starts no browser and writes
@@ -11,12 +12,6 @@ export interface FirefoxProfile {
   name: string
   profileDir: string
   cookieFile: string
-}
-
-export interface ProfileSearchDeps {
-  platform?: NodeJS.Platform
-  home?: string
-  env?: Readonly<Record<string, string | undefined>>
 }
 
 const STORE_PACKAGE = /^Mozilla\.Firefox_/

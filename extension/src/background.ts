@@ -1906,12 +1906,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'GET_STATE') {
-    void readSelectionBarMode().then(async (selectionBar) => {
+    void readSelectionBarMode().then(async (before) => {
       // The page shows something only while a Case is active, and the copy kept here is empty in a
       // worker that has just started and up to 30 s behind the app.
-      if (selectionBar !== 'off') await statusAtClick()
+      // An app that does not answer in time counts as not connected.
+      const unanswered = before !== 'off' && 'refusal' in (await statusAtClick())
+      // Read again, because the choice can change while the app is asked.
+      const selectionBar = await readSelectionBarMode()
       sendResponse({
-        connected,
+        connected: connected && !unanswered,
         sessionActive,
         captureCount,
         activeSelectorCount: activeSelectors.reduce((sum, g) => sum + g.selectors.length, 0),

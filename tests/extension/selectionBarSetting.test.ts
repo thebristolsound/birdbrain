@@ -197,6 +197,30 @@ describe('what the worker tells a page to show', () => {
     expect(await send({ type: 'GET_STATE' })).toMatchObject({ connected: false })
   })
 
+  it('says not connected when the app does not answer in time', async () => {
+    await appSays(CASE_A)
+    vi.mocked(getStatus).mockReturnValue(new Promise(() => undefined))
+    vi.useFakeTimers()
+    try {
+      const answer = send({ type: 'GET_STATE' })
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await answer).toMatchObject({ connected: false })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('passes on a choice made while the app is asked', async () => {
+    let answerStatus: (status: CaptureServerStatus) => void = () => {}
+    vi.mocked(getStatus).mockReturnValue(new Promise((resolve) => (answerStatus = resolve)))
+    vi.mocked(getStatus).mockClear()
+    const answer = send({ type: 'GET_STATE' })
+    await vi.waitFor(() => expect(getStatus).toHaveBeenCalled())
+    await choose('off')
+    answerStatus(CASE_A)
+    expect(await answer).toMatchObject({ selectionBar: 'off' })
+  })
+
   it('does not ask the app while the bar is off', async () => {
     await appSays(NO_CASE)
     await choose('off')

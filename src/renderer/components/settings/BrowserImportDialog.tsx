@@ -55,6 +55,19 @@ export function BrowserImportDialog({
   const profiles = useQuery(browserProfilesQueryOptions)
   const found = profiles.data ?? []
   const profile = found.find(({ id }) => id === picked) ?? (found.length === 1 ? found[0] : null)
+
+  // The ticks and the statement are about one profile. Another can take its place without a choice,
+  // when the chosen one is gone after Try again and one other is left.
+  const profileId = profile?.id ?? null
+  const [answeredFor, setAnsweredFor] = useState(profileId)
+  if (answeredFor !== profileId) {
+    setAnsweredFor(profileId)
+    setSearch('')
+    setTicked(new Set())
+    setAlone(false)
+    setAsked(false)
+  }
+
   const answer = useQuery({
     ...browserSitesQueryOptions(profile?.id ?? ''),
     enabled: profile !== null
@@ -80,14 +93,6 @@ export function BrowserImportDialog({
   const shown = useMemo(() => sites.filter(({ site }) => site.includes(wanted)), [sites, wanted])
   const count = alone ? sites.length : chosen.length
   const listed = profile !== null && !reading && !problem && sites.length > 0
-
-  function chooseProfile(id: string) {
-    setPicked(id)
-    setSearch('')
-    setTicked(new Set())
-    setAlone(false)
-    setAsked(false)
-  }
 
   function toggle(site: string) {
     const next = new Set(ticked)
@@ -145,7 +150,7 @@ export function BrowserImportDialog({
               profiles={found}
               chosenId={profile?.id ?? null}
               disabled={importing}
-              onChoose={chooseProfile}
+              onChoose={setPicked}
             />
           )}
 

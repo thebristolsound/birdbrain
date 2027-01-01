@@ -417,6 +417,25 @@ describe('the browser import dialog', () => {
     expect(screen.queryByTestId('browser-import-refused')).toBeNull()
   })
 
+  it('carries no tick and no statement over to the profile that is left when the chosen one goes', async () => {
+    browserProfiles.mockResolvedValueOnce([MAIN, WORK])
+    importFromBrowser.mockRejectedValueOnce(refusal('SOURCE_PROFILE_UNKNOWN', 'It is gone.'))
+    await openDialog()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Firefox: Work' }))
+    fireEvent.click(await site('example.com'))
+    fireEvent.click(alone())
+    browserProfiles.mockResolvedValue([MAIN])
+    browserSites.mockRejectedValueOnce(refusal('SOURCE_PROFILE_UNKNOWN', 'It is gone.'))
+    fireEvent.click(submit())
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    expect((await screen.findByTestId('browser-import-profile')).textContent).toContain(
+      'default-release'
+    )
+    expect((await site('example.com')).checked).toBe(false)
+    expect(alone().checked).toBe(false)
+    expect(submit().disabled).toBe(true)
+  })
+
   it('does not show the refusal of an earlier import when it is opened again', async () => {
     importFromBrowser.mockRejectedValueOnce(refusal('PERSONA_BROWSER_OPEN', 'Not imported.'))
     await openDialog()

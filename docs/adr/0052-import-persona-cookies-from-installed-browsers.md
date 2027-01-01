@@ -12,7 +12,8 @@ Captures stay in Electron's hidden window"), together with the
 [the stage-2 spec](../specs/2026-10-10-capture-engine-launched-browser-design.md). The source is
 the maintainer's ruling 72 of 2026-10-10, which adopted option 2 of the
 [browser cookie import research](../specs/2026-10-10-browser-cookie-import-research.md); the
-research states the ruling under "Maintainer rulings (2026-10-10)". Nothing in it is implemented.
+research states the ruling under "Maintainer rulings (2026-10-10)". Nothing in it was implemented
+when it was accepted.
 Part of #541; the issue for this record is #1901.
 
 **Built 2027-01-01 with no temporary copy (#2947, #2949):** the importer reads the closed source database

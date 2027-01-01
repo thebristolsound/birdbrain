@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, LoaderCircle } from 'lucide-react'
 import type { BrowserImportProfile, BrowserImportSite, Persona } from '@shared/types'
@@ -48,7 +48,10 @@ export function BrowserImportDialog({
   const [search, setSearch] = useState('')
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set())
   const [alone, setAlone] = useState(false)
+  // Whether `refused` is about the profile now chosen.
+  const [asked, setAsked] = useState(false)
   const aloneHintId = useId()
+  const statusRef = useRef<HTMLParagraphElement>(null)
 
   const profiles = useQuery(browserProfilesQueryOptions)
   const found = profiles.data ?? []
@@ -57,9 +60,17 @@ export function BrowserImportDialog({
     ...browserSitesQueryOptions(profile?.id ?? ''),
     enabled: profile !== null
   })
-  const reading = profiles.isFetching || answer.isFetching
   const sites = answer.data && 'sites' in answer.data ? answer.data.sites : NO_SITES
+  // A list already on screen stays there while it is read again.
+  const reading = profiles.isFetching || (answer.isFetching && sites.length === 0)
   const problem = reading ? null : problemOf(profile, profiles.isError, answer.isError, answer.data)
+
+  // What the profile holds can have changed since the list was read, and that can be why main
+  // refused. Without a second read the same import would be refused again.
+  const { refetch } = answer
+  useEffect(() => {
+    if (refused !== null) void refetch()
+  }, [refused, refetch])
 
   // A site that a second read no longer lists is not imported, and not counted.
   const chosen = useMemo(
@@ -76,6 +87,7 @@ export function BrowserImportDialog({
     setSearch('')
     setTicked(new Set())
     setAlone(false)
+    setAsked(false)
   }
 
   function toggle(site: string) {
@@ -85,7 +97,8 @@ export function BrowserImportDialog({
   }
 
   function submit() {
-    if (!profile) return
+    if (!profile || importing) return
+    setAsked(true)
     const source = { personaId: persona.id, profileId: profile.id }
     onImport(
       alone
@@ -94,14 +107,18 @@ export function BrowserImportDialog({
     )
   }
 
+  // The button goes away while the profile is read, so focus moves to the line that says so.
   function tryAgain() {
+    statusRef.current?.focus()
+    setAsked(false)
     void profiles.refetch()
     if (profile) void answer.refetch()
   }
 
   let status = ''
-  if (profiles.isFetching) status = 'Looking for browser profiles…'
-  else if (answer.isFetching) status = 'Reading the sites in this profile…'
+  if (importing) status = 'Importing…'
+  else if (profiles.isFetching) status = 'Looking for browser profiles…'
+  else if (reading) status = 'Reading the sites in this profile…'
   else if (listed) {
     const total = wanted
       ? `${shown.length} of ${sitesWord(sites.length)} shown`
@@ -111,7 +128,11 @@ export function BrowserImportDialog({
 
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent onClose={onClose} data-testid="browser-import-dialog" className="max-w-lg">
+      <DialogContent
+        onClose={onClose}
+        data-testid="browser-import-dialog"
+        className="max-h-[90vh] max-w-lg overflow-y-auto"
+      >
         <DialogHeader>
           <DialogTitle>Import sign-ins into {persona.label}</DialogTitle>
           <DialogDescription>
@@ -160,7 +181,9 @@ export function BrowserImportDialog({
           {profile && !reading && !problem && sites.length === 0 && (
             <p data-testid="browser-import-empty">
               This profile has no cookies that can be imported.
-              {profile.browser === 'firefox' && ' Those kept in a Firefox container can’t be.'}
+              {profile.browser === 'firefox' &&
+                ' Firefox does not save a sign-in that ends when it closes, and one kept in a ' +
+                  'Firefox container can’t be imported.'}
             </p>
           )}
 
@@ -182,7 +205,13 @@ export function BrowserImportDialog({
             </>
           )}
 
-          <p role="status" data-testid="browser-import-status" className="text-text-muted">
+          <p
+            ref={statusRef}
+            role="status"
+            tabIndex={-1}
+            data-testid="browser-import-status"
+            className="text-text-muted outline-none"
+          >
             {status}
           </p>
 
@@ -222,7 +251,7 @@ export function BrowserImportDialog({
             </>
           )}
 
-          {refused && !importing && (
+          {asked && refused && !importing && !problem && (
             <p
               role="alert"
               data-testid="browser-import-refused"
@@ -240,7 +269,10 @@ export function BrowserImportDialog({
           </Button>
           <Button
             data-testid="browser-import-submit"
-            disabled={!listed || count === 0 || importing}
+            disabled={!importing && (!listed || count === 0)}
+            // Not `disabled`, which would drop the focus that is on it out of the dialog.
+            aria-disabled={importing || undefined}
+            className={cn(importing && 'opacity-50')}
             onClick={submit}
           >
             {importing ? (
@@ -293,7 +325,7 @@ function ProfileChoice({ profiles, chosenId, disabled, onChoose }: ProfileChoice
     )
   }
   return (
-    <fieldset className="max-h-32 space-y-1.5 overflow-y-auto" disabled={disabled}>
+    <fieldset className="max-h-32 space-y-1.5 overflow-y-auto">
       <legend className="mb-1.5 text-text-muted">Choose a browser profile</legend>
       {profiles.map((profile) => (
         <label key={profile.id} className="flex items-center gap-2 text-text-primary">
@@ -301,6 +333,8 @@ function ProfileChoice({ profiles, chosenId, disabled, onChoose }: ProfileChoice
             type="radio"
             name={name}
             checked={profile.id === chosenId}
+            // On each radio, because the dialog's Tab order does not look at a fieldset's.
+            disabled={disabled}
             onChange={() => onChoose(profile.id)}
           />
           {profile.label}: {profile.name}

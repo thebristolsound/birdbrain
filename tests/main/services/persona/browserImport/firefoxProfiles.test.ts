@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { spawn } from 'child_process'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, truncateSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { writeProfileGroup, writeProfilesIni } from '../../../../helpers/firefoxCookieStore'
@@ -130,6 +130,17 @@ describe('a group of profiles', () => {
     mkdirSync(join(folder(), 'Profile Groups'))
     writeFileSync(join(folder(), 'Profile Groups/damaged.sqlite'), 'x'.repeat(4096))
     writeProfileGroup(join(folder(), 'x'), '0c8d1f2a', [['b.work', 'Not this one']])
+    expect(list('linux').map(({ name }) => name)).toEqual(['b.work'])
+  })
+
+  it('does not read a group database too large to hold in memory', () => {
+    group('0c8d1f2a')
+    writeProfileGroup(folder(), '0c8d1f2a', [['b.work', 'Work']])
+    const file = join(folder(), 'Profile Groups/0c8d1f2a.sqlite')
+    // Sparse, so the added length takes no space on the disk.
+    truncateSync(file, 1024 * 1024)
+    expect(list('linux').map(({ name }) => name)).toEqual(['Work'])
+    truncateSync(file, 257 * 1024 * 1024)
     expect(list('linux').map(({ name }) => name)).toEqual(['b.work'])
   })
 })

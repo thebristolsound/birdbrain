@@ -345,6 +345,8 @@ describe('the browser import dialog', () => {
     expect(screen.queryByRole('menu')).toBeNull()
     finish(DONE)
     expect(await screen.findByTestId('persona-import-summary')).toBeTruthy()
+    expect(row.textContent).not.toBe('Importing')
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 
   it.each([

@@ -85,6 +85,9 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
   } | null>(null)
   const [importError, setImportError] = useState<ImportError | null>(null)
   const [browserImport, setBrowserImport] = useState<Persona | null>(null)
+  // By Persona, because a second import can start while the first runs, and a mutation remembers
+  // only its latest call.
+  const [importing, setImporting] = useState<ReadonlySet<string>>(new Set())
 
   // Unknown (still loading, or the read failed) blocks import like a missing
   // key does, so no cookie is written before the answer.
@@ -111,14 +114,26 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
     setAdding(false)
   }
 
+  const clearImportError = (personaId: string) =>
+    setImportError((error) => (error?.personaId === personaId ? null : error))
+
+  async function whileImporting<T>(personaId: string, run: () => Promise<T>): Promise<T> {
+    setImporting((ids) => new Set(ids).add(personaId))
+    try {
+      return await run()
+    } finally {
+      setImporting((ids) => new Set([...ids].filter((id) => id !== personaId)))
+    }
+  }
+
   // A refused file carries a message naming the supported exports, and an import refused while
   // the Persona's browser is open says so; both show on the row. Every other failure is left to
   // the mutation toast.
   async function runImport(personaId: string) {
-    setImportError(null)
+    clearImportError(personaId)
     let result: Awaited<ReturnType<typeof importCookies.mutateAsync>>
     try {
-      result = await importCookies.mutateAsync(personaId)
+      result = await whileImporting(personaId, () => importCookies.mutateAsync(personaId))
     } catch (err) {
       if (isUnsupportedFileError(err)) {
         setImportError({ personaId, message: err.message, refused: false })
@@ -137,8 +152,10 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
   // import runs leaves the outcome to the row.
   async function runBrowserImport(params: ImportFromBrowserParams) {
     const { personaId } = params
-    setImportError(null)
-    const result = await importFromBrowser.mutateAsync(params).catch(() => null)
+    clearImportError(personaId)
+    const result = await whileImporting(personaId, () =>
+      importFromBrowser.mutateAsync(params)
+    ).catch(() => null)
     if (!result) return
     if ('refused' in result) {
       setImportError({ personaId, message: result.refused, refused: true })
@@ -147,10 +164,6 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
       setBrowserImport((open) => (open?.id === personaId ? null : open))
     }
   }
-
-  const isImporting = (personaId: string): boolean =>
-    (importCookies.isPending && importCookies.variables === personaId) ||
-    (importFromBrowser.isPending && importFromBrowser.variables.personaId === personaId)
 
   if (!personas) return <div className="text-text-muted">Loading...</div>
 
@@ -230,12 +243,12 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
               importBlocked={importBlocked}
               fixedKey={fixedKey}
               profileLabels={profileLabels}
-              importing={isImporting(persona.id)}
+              importing={importing.has(persona.id)}
               lastImport={lastImport?.personaId === persona.id ? lastImport.result : null}
               importError={importError?.personaId === persona.id ? importError : null}
               onImportFile={() => void runImport(persona.id)}
               onImportBrowser={() => {
-                setImportError(null)
+                clearImportError(persona.id)
                 setBrowserImport(persona)
               }}
               onDelete={() => setPendingDelete(persona)}
@@ -288,7 +301,7 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
       {browserImport && (
         <BrowserImportDialog
           persona={browserImport}
-          importing={isImporting(browserImport.id)}
+          importing={importing.has(browserImport.id)}
           refused={importError?.personaId === browserImport.id ? importError.message : null}
           onImport={(params) => void runBrowserImport(params)}
           onImportFile={() => {

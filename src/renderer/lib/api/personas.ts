@@ -1,12 +1,23 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
-import type { PersonaImportResult } from '@shared/types'
-import { refusalCode, type CreatePersonaParams, type UpdatePersonaParams } from '@shared/ipc'
+import type {
+  BrowserImportSite,
+  PersonaBrowserImportResult,
+  PersonaImportResult
+} from '@shared/types'
+import {
+  refusalCode,
+  type CreatePersonaParams,
+  type ImportFromBrowserParams,
+  type UpdatePersonaParams
+} from '@shared/ipc'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { birdbrain } from '@renderer/lib/birdbrain'
 
 export interface ImportRefused {
   refused: string
 }
+
+const messageOf = (err: unknown): string => String((err as { message?: unknown }).message)
 
 export const personasQueryOptions = queryOptions({
   queryKey: queryKeys.personas,
@@ -29,6 +40,34 @@ export const personaCookiesQueryOptions = (personaId: string) =>
   queryOptions({
     queryKey: [...queryKeys.personas, 'describe', personaId] as const,
     queryFn: () => birdbrain.persona.describe(personaId)
+  })
+
+// The browser profiles on this computer, and the sites of one (#2948). Read each time the dialog
+// opens and dropped when it closes, because site names say where somebody has accounts.
+export const browserProfilesQueryOptions = queryOptions({
+  queryKey: [...queryKeys.browserImport, 'profiles'] as const,
+  queryFn: () => birdbrain.persona.browserProfiles(),
+  staleTime: 0,
+  gcTime: 0
+})
+
+// Main's refusals resolve, because the dialog words them and none is a fault to log.
+export const browserSitesQueryOptions = (profileId: string) =>
+  queryOptions({
+    queryKey: [...queryKeys.browserImport, 'sites', profileId] as const,
+    queryFn: (): Promise<
+      { sites: BrowserImportSite[] } | { refused: string; browserOpen: boolean }
+    > =>
+      birdbrain.persona.browserSites(profileId).then(
+        (sites) => ({ sites }),
+        (err: unknown) => {
+          const code = refusalCode(err, 'persona:browserSites')
+          if (code === undefined) throw err
+          return { refused: messageOf(err), browserOpen: code === 'SOURCE_BROWSER_RUNNING' }
+        }
+      ),
+    staleTime: 0,
+    gcTime: 0
   })
 
 // The sign-ins whose Persona the open database has no row for (#2637). A restore refetches every
@@ -94,11 +133,25 @@ export function usePersonasMutations() {
     mutationFn: (personaId: string): Promise<PersonaImportResult | ImportRefused | null> =>
       birdbrain.persona.import(personaId).catch((err: unknown) => {
         if (refusalCode(err, 'persona:import') !== 'PERSONA_BROWSER_OPEN') throw err
-        return { refused: String((err as { message?: unknown }).message) }
+        return { refused: messageOf(err) }
       }),
     onSuccess: invalidate,
     meta: { action: 'import cookies' }
   })
 
-  return { create, update, remove, importCookies }
+  // The same import from an installed browser. Every refusal changed nothing and resolves with its
+  // message, which the dialog and the row show in place of the toast.
+  const importFromBrowser = useMutation({
+    mutationFn: (
+      params: ImportFromBrowserParams
+    ): Promise<PersonaBrowserImportResult | ImportRefused> =>
+      birdbrain.persona.importFromBrowser(params).catch((err: unknown) => {
+        if (refusalCode(err, 'persona:importFromBrowser') === undefined) throw err
+        return { refused: messageOf(err) }
+      }),
+    onSuccess: invalidate,
+    meta: { action: 'import cookies from the browser' }
+  })
+
+  return { create, update, remove, importCookies, importFromBrowser }
 }

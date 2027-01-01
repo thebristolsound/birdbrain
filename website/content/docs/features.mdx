@@ -582,10 +582,17 @@ prove and what they do not.
   persona's cookies fills the persona's profile for each browser Birdbrain finds when the import
   runs, unless the import reports that a profile was not filled. Import the cookies again after
   you add a browser. Do the same for cookies imported in v1.0.1-beta.27 or an earlier release,
-  which did not fill browser profiles. Birdbrain reads the cookie file you choose and keeps no
-  copy of it. It stores no password, and turns password saving off in a new Persona profile.
+  which did not fill browser profiles. Birdbrain stores no password, and turns password saving off
+  in a new Persona profile.
   The [threat model](/docs/threat-model#personas) says what is kept apart between personas and what
   still links them.
+- **Import cookies** on a persona reads a cookie file you exported, or Firefox on this computer. For
+  Firefox, choose the profile and tick the sites whose sign-ins you want to bring over. Birdbrain
+  imports the cookies of those sites only, and keeps no copy of the file or of Firefox's own
+  database. Close Firefox first. Some sign-ins stay behind: Firefox does not keep one that ends when
+  it closes with its saved cookies, and Birdbrain leaves out cookies kept in a Firefox container and counts them. To
+  import every site at once, confirm that the Firefox profile is used only for this persona. On
+  Windows, Chrome and Edge do not let other programs read their cookies, so those need a cookie file.
 - When you restore a database that does not hold one of your personas, Birdbrain keeps that persona's
   sign-in on the computer, so that restoring a newer database brings the persona back signed in.
   In **Settings**, **Personas** lists each kept sign-in with the date it was last used. **Clear**

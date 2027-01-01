@@ -329,4 +329,23 @@ describe('a Chromium browser beside Firefox', () => {
     expect(cookies.map(({ name, value }) => [name, value])).toEqual([['sealed', 'INVENTED']])
     expect(readSecret).toHaveBeenCalledExactlyOnceWith('chrome')
   })
+
+  it('tells two profiles of one name apart by their folders', () => {
+    const userDataDir = join(home, '.config/google-chrome')
+    const names = { Default: 'Work', 'Profile 1': 'Work', 'Profile 2': 'Ada' }
+    for (const folder of Object.keys(names)) {
+      writeChromiumCookies(join(userDataDir, folder, 'Cookies'), [])
+    }
+    const info_cache = Object.fromEntries(
+      Object.entries(names).map(([folder, name]) => [folder, { name }])
+    )
+    writeFileSync(join(userDataDir, 'Local State'), JSON.stringify({ profile: { info_cache } }))
+    store([])
+    expect(listBrowserProfiles(deps()).map(({ label, name }) => [label, name])).toEqual([
+      ['Firefox', 'Ada'],
+      ['Google Chrome', 'Work (Default)'],
+      ['Google Chrome', 'Work (Profile 1)'],
+      ['Google Chrome', 'Ada']
+    ])
+  })
 })

@@ -517,6 +517,9 @@ describe('a Chromium browser in the dialog', () => {
     await site('example.com')
     const notice = screen.queryByTestId('browser-import-allow')?.textContent
     expect(notice !== undefined).toBe(asks)
+    // Heard with the button, before the press that raises the prompt.
+    const hint = document.getElementById(submit().getAttribute('aria-describedby') ?? '')
+    expect(hint?.textContent).toBe(notice)
     if (asks) {
       expect(notice).toMatch(/may use Google Chrome’s key\. Choose Allow, not Always Allow\./)
     }
@@ -567,11 +570,12 @@ describe("the row's summary of a browser import", () => {
     expect((await summaryOf({ isolated })).textContent).toContain(text)
   })
 
-  it('says how many could not be decrypted', async () => {
-    const summary = await summaryOf({ undecryptable: 3 })
-    expect(summary.textContent).toContain(
-      '3 cookies were left out, because Birdbrain could not decrypt them.'
-    )
+  it.each([
+    [1, '1 cookie was left out, because Birdbrain could not decrypt it.'],
+    [3, '3 cookies were left out, because Birdbrain could not decrypt them.']
+  ])('says that %i could not be decrypted', async (undecryptable, text) => {
+    const summary = await summaryOf({ undecryptable })
+    expect(summary.textContent).toContain(text)
     expect(summary.textContent).not.toContain('container')
   })
 

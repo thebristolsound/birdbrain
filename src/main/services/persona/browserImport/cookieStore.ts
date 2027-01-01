@@ -5,8 +5,8 @@ import type { BrowserImportSite } from '@shared/types'
 import type { CookieParseResult } from '@main/services/persona/cookieFiles/types'
 
 // What the readers of installed browsers share (#541, ADR-0052). A reader opens the cookie
-// database of one profile and no other file that holds the browser's data. The database is read
-// into memory, so no copy of it is ever on disk and nothing is left to clean up after a crash.
+// database of one profile, and the files that list the browser's profiles by name. The database is
+// read into memory, so no copy of it is ever on disk and nothing is left to clean up after a crash.
 
 export type BrowserImportCode =
   | 'SOURCE_BROWSER_RUNNING'

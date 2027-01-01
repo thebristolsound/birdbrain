@@ -11,8 +11,9 @@ import { CHROMIUM_BROWSERS } from '@main/services/persona/browserImport/chromium
 // error from a key store, is logged or passed on.
 
 // Why the key store gave no secret.
-// - `refused`: on macOS the prompt was refused or closed, or the keychain failed. The library
-//   tells those apart only in the words of its error, so they share one code.
+// - `refused`: on macOS the prompt was refused or closed, or the keychain failed. The library's
+//   `NoStorageAccess` covers a refusal and a keychain it cannot use, and its `PlatformFailure`
+//   any status it has no name for, so neither says that nobody was asked.
 // - `locked`: on Linux the keyring stayed locked.
 // - `missing`: the key store holds no key of this browser.
 // - `unavailable`: no keyring answered, or this build has no working reader for the key store.
@@ -31,6 +32,7 @@ export interface KeyReaderDeps {
   platform?: NodeJS.Platform
   openKeychainEntry?: (service: string, account: string) => Promise<KeychainEntry>
   helperPath?: string
+  helperTimeoutMs?: number
 }
 
 const KEYRING_HELPER = 'birdbrain-keyring-secret'
@@ -54,9 +56,9 @@ function packagedHelperPath(): string {
   return join(folder, KEYRING_HELPER)
 }
 
-function runHelper(path: string, application: string): Promise<SecretResult> {
+function runHelper(path: string, application: string, timeout: number): Promise<SecretResult> {
   return new Promise((resolve) => {
-    const options = { encoding: 'buffer', timeout: HELPER_TIMEOUT_MS } as const
+    const options = { encoding: 'buffer', timeout } as const
     execFile(path, [application], options, (error, stdout) => {
       if (!error) {
         // A success that carries no secret is no success.
@@ -103,5 +105,5 @@ export async function readBrowserSecret(
   }
   const helper = deps.helperPath ?? packagedHelperPath()
   if (platform !== 'linux' || !existsSync(helper)) return { problem: 'unavailable' }
-  return runHelper(helper, source.keyringApplication)
+  return runHelper(helper, source.keyringApplication, deps.helperTimeoutMs ?? HELPER_TIMEOUT_MS)
 }

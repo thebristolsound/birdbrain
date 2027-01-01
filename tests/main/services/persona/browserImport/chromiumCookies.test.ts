@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createHash } from 'crypto'
+import { createCipheriv, createHash } from 'crypto'
 import {
   mkdtempSync,
   readdirSync,
@@ -181,6 +181,34 @@ describe('readChromiumCookies', () => {
       undecryptable: 0
     })
     expect(readSecret.mock.calls).toEqual([['chromium']])
+  })
+
+  it.each([
+    [-1, 'unspecified'],
+    [0, 'no_restriction'],
+    [1, 'lax'],
+    [2, 'strict'],
+    [7, 'unspecified']
+  ])('reads SameSite %i as %s', async (sameSite, expected) => {
+    store([{ host: 'example.com', name: 'a', value: 'x', key: FIXED, sameSite }])
+    expect((await read(['example.com'])).cookies.map((cookie) => cookie.sameSite)).toEqual([
+      expected
+    ])
+  })
+
+  it.each([23, 24])('reads a value as version %i of the table encrypts it', async (version) => {
+    const value = 'INVENTED-value-that-is-longer-than-a-host-hash'
+    store([{ host: 'example.com', name: 'a', value, key: FIXED }], { version })
+    expect((await read(['example.com'])).cookies.map((cookie) => cookie.value)).toEqual([value])
+  })
+
+  it('counts a value that opens to something other than text', async () => {
+    const cipher = createCipheriv('aes-128-cbc', FIXED, Buffer.alloc(16, ' '))
+    const garbage = [Buffer.from('v10'), cipher.update(Buffer.from([0xff, 0xfe])), cipher.final()]
+    store([{ host: 'example.com', name: 'a', value: '', encrypted: Buffer.concat(garbage) }], {
+      version: 23
+    })
+    expect(await read(['example.com'])).toMatchObject({ cookies: [], undecryptable: 1 })
   })
 
   it('reads macOS cookies with the keychain key', async () => {

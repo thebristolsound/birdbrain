@@ -1,13 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { spawnSync } from 'child_process'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 // @ts-expect-error - build script with no type declarations; the tsconfigs exclude scripts/
 import { buildKeyringHelper } from '../../../../../scripts/build-keyring-helper.mjs'
+import type { ChromiumBrowser } from '@main/services/persona/browserImport/chromiumProfiles'
 import { readBrowserSecret } from '@main/services/persona/browserImport/chromiumKey'
 
-vi.mock('electron', () => ({ app: { isPackaged: true } }))
+const app = vi.hoisted(() => ({ isPackaged: true }))
+vi.mock('electron', () => ({ app }))
 
 let dir: string
 
@@ -18,18 +20,21 @@ beforeAll(() => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 describe('readBrowserSecret on macOS', () => {
-  const read = (getSecret: () => Promise<number[] | null>) => {
+  const read = (getSecret: () => Promise<number[] | null>, browser: ChromiumBrowser = 'chrome') => {
     const openKeychainEntry = vi.fn(async () => ({ getSecret }))
-    const result = readBrowserSecret('edge', { platform: 'darwin', openKeychainEntry })
+    const result = readBrowserSecret(browser, { platform: 'darwin', openKeychainEntry })
     return { result, openKeychainEntry }
   }
 
-  it("reads the browser's own keychain item", async () => {
-    const { result, openKeychainEntry } = read(async () => [104, 105])
+  it.each([
+    ['chrome', 'Chrome'],
+    ['chromium', 'Chromium'],
+    ['brave', 'Brave'],
+    ['edge', 'Microsoft Edge']
+  ] as const)('reads the keychain item of %s, which is under %s', async (browser, account) => {
+    const { result, openKeychainEntry } = read(async () => [104, 105], browser)
     expect(await result).toEqual({ secret: Buffer.from('hi') })
-    expect(openKeychainEntry.mock.calls).toEqual([
-      ['Microsoft Edge Safe Storage', 'Microsoft Edge']
-    ])
+    expect(openKeychainEntry.mock.calls).toEqual([[`${account} Safe Storage`, account]])
   })
 
   it('tells a refused prompt from a missing item, and passes on no text of the error', async () => {
@@ -81,6 +86,41 @@ describe.skipIf(process.platform === 'win32')('readBrowserSecret on Linux', () =
     expect(await readBrowserSecret('chrome', { platform: 'linux', helperPath })).toEqual({
       problem
     })
+  })
+
+  it('reads an unlock prompt that nobody answers as a locked keyring', async () => {
+    const helperPath = helper('exec sleep 30')
+    expect(
+      await readBrowserSecret('chrome', { platform: 'linux', helperPath, helperTimeoutMs: 50 })
+    ).toEqual({ problem: 'locked' })
+  })
+
+  it.each([
+    ['resources', true],
+    ['out/native', false]
+  ])('runs the program from %s when packaged is %s', async (folder, packaged) => {
+    const name = 'birdbrain-keyring-secret'
+    for (const each of ['resources', 'out/native']) {
+      mkdirSync(join(dir, each), { recursive: true })
+      writeFileSync(join(dir, each, name), `#!/bin/sh\nprintf ${each}\n`, { mode: 0o755 })
+    }
+    const before = Object.getOwnPropertyDescriptor(process, 'resourcesPath')
+    Object.defineProperty(process, 'resourcesPath', {
+      value: join(dir, 'resources'),
+      configurable: true
+    })
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(dir)
+    app.isPackaged = packaged
+    try {
+      expect(await readBrowserSecret('chrome', { platform: 'linux' })).toEqual({
+        secret: Buffer.from(folder)
+      })
+    } finally {
+      app.isPackaged = true
+      cwd.mockRestore()
+      if (before) Object.defineProperty(process, 'resourcesPath', before)
+      else Reflect.deleteProperty(process, 'resourcesPath')
+    }
   })
 
   it('has no key where the package carries no program', async () => {

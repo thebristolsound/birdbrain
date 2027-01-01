@@ -1,5 +1,5 @@
 import { createHash } from 'crypto'
-import { join } from 'path'
+import { basename, join } from 'path'
 import type { BrowserImportProfile, BrowserImportSite, ImportBrowser } from '@shared/types'
 import {
   listChromiumSites,
@@ -73,13 +73,20 @@ function findProfile(id: string, deps: BrowserImportDeps): InstalledProfile {
   return profile
 }
 
+// A browser lets two of its profiles have one name. The folder then tells them apart, because the
+// wrong one would bring somebody else's accounts into the Persona.
 export function listBrowserProfiles(deps: BrowserImportDeps = {}): BrowserImportProfile[] {
-  return installedProfiles(deps).map((profile) => ({
-    id: idOf(profile),
-    browser: profile.browser,
-    label: profile.label,
-    name: profile.name
-  }))
+  const profiles = installedProfiles(deps)
+  return profiles.map((profile) => {
+    const { browser, label, name, profileDir } = profile
+    const shared = profiles.filter((other) => other.browser === browser && other.name === name)
+    return {
+      id: idOf(profile),
+      browser,
+      label,
+      name: shared.length > 1 ? `${name} (${basename(profileDir)})` : name
+    }
+  })
 }
 
 export function listBrowserSites(

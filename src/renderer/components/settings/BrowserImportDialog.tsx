@@ -51,6 +51,7 @@ export function BrowserImportDialog({
   // Whether `refused` is about the profile now chosen.
   const [asked, setAsked] = useState(false)
   const aloneHintId = useId()
+  const allowHintId = useId()
   const statusRef = useRef<HTMLParagraphElement>(null)
 
   const profiles = useQuery(browserProfilesQueryOptions)
@@ -80,6 +81,7 @@ export function BrowserImportDialog({
   const wanted = search.trim().toLowerCase()
   const shown = useMemo(() => sites.filter(({ site }) => site.includes(wanted)), [sites, wanted])
   const count = alone ? sites.length : chosen.length
+  const asksForKey = profile !== null && profile.browser !== 'firefox' && onPlatform('mac')
   const listed = profile !== null && !reading && !problem && sites.length > 0
 
   function chooseProfile(id: string) {
@@ -240,8 +242,8 @@ export function BrowserImportDialog({
                   Firefox does not keep it with its saved cookies.
                 </p>
               ) : (
-                onPlatform('mac') && (
-                  <p data-testid="browser-import-allow">
+                asksForKey && (
+                  <p id={allowHintId} data-testid="browser-import-allow">
                     When you import, macOS asks whether Birdbrain may use {profile.label}&rsquo;s
                     key. Choose <strong>Allow</strong>, not <strong>Always Allow</strong>. Always
                     Allow would let Birdbrain read that key at any time without asking you.
@@ -272,6 +274,7 @@ export function BrowserImportDialog({
             disabled={!importing && (!listed || count === 0)}
             // Not `disabled`, which would drop the focus that is on it out of the dialog.
             aria-disabled={importing || undefined}
+            aria-describedby={listed && asksForKey ? allowHintId : undefined}
             className={cn(importing && 'opacity-50')}
             onClick={submit}
           >

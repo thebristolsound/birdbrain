@@ -1,7 +1,9 @@
 /**
  * Compiles native/keyring-secret/main.c, the program that reads a Chromium browser's cookie key
  * from a Linux keyring (#2949), to out/native/. The Linux packages carry it in their resources
- * (`build.linux.extraResources` in package.json), and a development run reads it from out/native/.
+ * (`build.linux.extraResources` in package.json), and a development run reads it from out/native/. No
+ * development script builds it: run `pnpm build:keyring-helper` once, or an import that needs a key
+ * says that the key store cannot be read.
  *
  * It needs a C compiler and no development package, because the program opens libsecret when it
  * runs. Only x64 Linux has the program for now: on any other system this does nothing, and an

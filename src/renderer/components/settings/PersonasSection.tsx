@@ -117,13 +117,12 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
   const clearImportError = (personaId: string) =>
     setImportError((error) => (error?.personaId === personaId ? null : error))
 
-  async function whileImporting<T>(personaId: string, run: () => Promise<T>): Promise<T> {
+  // Not `try … finally`: the React Compiler skips a component that holds one.
+  function whileImporting<T>(personaId: string, run: () => Promise<T>): Promise<T> {
     setImporting((ids) => new Set(ids).add(personaId))
-    try {
-      return await run()
-    } finally {
+    return run().finally(() =>
       setImporting((ids) => new Set([...ids].filter((id) => id !== personaId)))
-    }
+    )
   }
 
   // A refused file carries a message naming the supported exports, and an import refused while

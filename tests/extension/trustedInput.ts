@@ -50,8 +50,13 @@ export function operatorMouseUp(target: EventTarget = document, init: MouseEvent
   target.dispatchEvent(event)
 }
 
-export function operatorClick(element: Element): void {
-  const event = new MouseEvent('click', { bubbles: true, cancelable: true, composed: true })
+export function operatorClick(element: Element, init: MouseEventInit = {}): void {
+  const event = new MouseEvent('click', {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    ...init
+  })
   operatorEvents.add(event)
   element.dispatchEvent(event)
 }

@@ -224,6 +224,7 @@ beforeAll(async () => {
         }
       }
     },
+    storage: { local: { get: () => Promise.resolve({ birdbrainSelectionBar: 'expanded' }) } },
     alarms: {
       get: (_name: string, callback: (alarm?: unknown) => void) => callback(undefined),
       create: () => {},

@@ -154,6 +154,8 @@ beforeAll(async () => {
       update: () => Promise.resolve(),
       onClicked: { addListener: () => {} }
     },
+    // With the bar off, GET_STATE answers from the worker's own copy, which these tests read.
+    storage: { local: { get: () => Promise.resolve({ birdbrainSelectionBar: 'off' }) } },
     alarms: {
       get: (_name: string, callback: (alarm?: unknown) => void) => callback(undefined),
       create: () => {},

@@ -85,9 +85,11 @@ function setPageHtml(html: string): void {
 
 // Raises the real selection bar (#393) through its live mouseup path, so the
 // known answer covers the bar's actual host markup rather than a stand-in
-async function raiseSelectionBar(): Promise<void> {
+async function raiseSelectionBar(selectionBar: 'icon' | 'expanded' = 'expanded'): Promise<void> {
   sendMessageMock.mockImplementation(async (message: { type: string }) => {
-    if (message.type === 'GET_STATE') return { connected: true, activeCaseId: 'case-1' }
+    if (message.type === 'GET_STATE') {
+      return { connected: true, activeCaseId: 'case-1', selectionBar }
+    }
     return {}
   })
   const p = document.querySelector('p')!
@@ -195,36 +197,42 @@ describe('capture toast messages', () => {
 })
 
 describe('PREPARE_FOR_CAPTURE (#379)', () => {
-  it('strips toast, highlights and selection bar so the serialised DOM matches the pre-injection page', async () => {
-    setPageHtml(PAGE_HTML)
-    const baseline = document.documentElement.outerHTML
+  it.each([
+    ['the icon', 'icon'],
+    ['the whole bar', 'expanded']
+  ] as const)(
+    'strips toast, highlights and %s so the serialised DOM matches the pre-injection page',
+    async (_what, selectionBar) => {
+      setPageHtml(PAGE_HTML)
+      const baseline = document.documentElement.outerHTML
 
-    // Inject real highlights through the live CHECK_SELECTORS path
-    const [matches] = dispatch({ type: 'CHECK_SELECTORS', selectors: SELECTOR_GROUPS }) as [
-      SelectorMatchInfo[]
-    ]
-    expect(matches.length).toBeGreaterThan(0)
-    expect(markedText()).toEqual(['evil@example.com'])
-    expect(document.querySelectorAll('style[data-birdbrain-highlight]').length).toBeGreaterThan(0)
+      // Inject real highlights through the live CHECK_SELECTORS path
+      const [matches] = dispatch({ type: 'CHECK_SELECTORS', selectors: SELECTOR_GROUPS }) as [
+        SelectorMatchInfo[]
+      ]
+      expect(matches.length).toBeGreaterThan(0)
+      expect(markedText()).toEqual(['evil@example.com'])
+      expect(document.querySelectorAll('style[data-birdbrain-highlight]').length).toBeGreaterThan(0)
 
-    // Inject the real capture toast and raise the real selection bar (#393)
-    showToast({ status: 'capturing' })
-    expect(document.getElementById('birdbrain-capture-toast')).not.toBeNull()
-    await raiseSelectionBar()
+      // Inject the real capture toast and raise the real selection bar (#393)
+      showToast({ status: 'capturing' })
+      expect(document.getElementById('birdbrain-capture-toast')).not.toBeNull()
+      await raiseSelectionBar(selectionBar)
 
-    const responses = dispatch({ type: 'PREPARE_FOR_CAPTURE' })
-    expect(responses).toContainEqual({ ok: true })
+      const responses = dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+      expect(responses).toContainEqual({ ok: true })
 
-    expect(document.getElementById('birdbrain-capture-toast')).toBeNull()
-    expect(document.querySelector(SELECTION_BAR_SELECTOR)).toBeNull()
-    expect(CSS.highlights.size).toBe(0)
-    expect(document.querySelectorAll('style[data-birdbrain-highlight]').length).toBe(0)
-    // Only the page-owned decoy may survive cleanup
-    const remaining = Array.from(document.querySelectorAll('[id^="birdbrain-"]'), (n) => n.id)
-    expect(remaining).toEqual(['birdbrain-styles-page'])
-    // Known answer: what saveAsMHTML would serialise is the original page
-    expect(document.documentElement.outerHTML).toBe(baseline)
-  })
+      expect(document.getElementById('birdbrain-capture-toast')).toBeNull()
+      expect(document.querySelector(SELECTION_BAR_SELECTOR)).toBeNull()
+      expect(CSS.highlights.size).toBe(0)
+      expect(document.querySelectorAll('style[data-birdbrain-highlight]').length).toBe(0)
+      // Only the page-owned decoy may survive cleanup
+      const remaining = Array.from(document.querySelectorAll('[id^="birdbrain-"]'), (n) => n.id)
+      expect(remaining).toEqual(['birdbrain-styles-page'])
+      // Known answer: what saveAsMHTML would serialise is the original page
+      expect(document.documentElement.outerHTML).toBe(baseline)
+    }
+  )
 
   it('leaves a page-owned element carrying the bar id in the serialised DOM', async () => {
     // The strip runs before saveAsMHTML and before every screenshot slice, so

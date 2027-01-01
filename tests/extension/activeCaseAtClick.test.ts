@@ -473,9 +473,9 @@ describe('a browser that is not paired', () => {
           listener({ type: 'GET_STATE' }, { id: EXTENSION_ID }, resolve)
         }
       })
-    expect(Object.values(menusEnabled)).toEqual([true, true])
+    expect(new Set(Object.values(menusEnabled))).toEqual(new Set([true]))
     await poll(NOT_PAIRED)
-    expect(Object.values(menusEnabled)).toEqual([false, false])
+    expect(new Set(Object.values(menusEnabled))).toEqual(new Set([false]))
     expect(await state()).toMatchObject({
       connected: false,
       sessionActive: false,
@@ -484,7 +484,7 @@ describe('a browser that is not paired', () => {
     })
 
     await pollCaseA()
-    expect(Object.values(menusEnabled)).toEqual([true, true])
+    expect(new Set(Object.values(menusEnabled))).toEqual(new Set([true]))
   })
 
   it('does nothing from the selection bar and says why', async () => {
@@ -515,7 +515,7 @@ describe('when the app speaks another version', () => {
           'Reload Birdbrain Capture at chrome://extensions'
       )
     }
-    expect(Object.values(menusEnabled)).toEqual([false, false])
+    expect(new Set(Object.values(menusEnabled))).toEqual(new Set([false]))
   })
 
   it('does nothing from the selection bar and says the same', async () => {

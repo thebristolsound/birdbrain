@@ -51,7 +51,7 @@ export interface CookieStoreSource {
 
 // Far above what a browser keeps, which is a few thousand cookies of at most 4 KB each. A larger
 // file is not read into memory.
-const MAX_COOKIE_STORE_BYTES = 256 * 1024 * 1024
+const MAX_DATABASE_BYTES = 256 * 1024 * 1024
 
 // A journal or a write-ahead log with content belongs to a change that did not finish, so the
 // file alone is not what the browser would read.
@@ -60,6 +60,9 @@ const hasUnfinishedChange = (file: string): boolean =>
 
 // Runs `read` over a copy of a browser's database that is in memory alone.
 export function readInMemory<T>(path: string, read: (db: Database.Database) => T): T {
+  if (statSync(path).size > MAX_DATABASE_BYTES) {
+    throw new BrowserImportError('COOKIE_STORE_UNREADABLE')
+  }
   const file = readFileSync(path)
   // Bytes 18 and 19 say whether the file uses a write-ahead log, which a database in memory
   // cannot.
@@ -82,9 +85,6 @@ export function withCookieStore<T>(
 ): T {
   try {
     if (inUse()) throw new BrowserImportError('SOURCE_BROWSER_RUNNING')
-    if (statSync(cookieFile).size > MAX_COOKIE_STORE_BYTES) {
-      throw new BrowserImportError('COOKIE_STORE_UNREADABLE')
-    }
     return readInMemory(cookieFile, (db) => {
       if (inUse()) throw new BrowserImportError('SOURCE_BROWSER_RUNNING')
       if (hasUnfinishedChange(cookieFile)) throw new BrowserImportError('COOKIE_STORE_UNREADABLE')

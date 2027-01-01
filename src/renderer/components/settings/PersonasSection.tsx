@@ -508,7 +508,11 @@ function PersonaRow({
           onBlur={() => void commitRename()}
           className="flex-1 bg-surface"
         />
-        <Menu open={menuOpen && !importing} onOpenChange={setMenuOpen}>
+        <Menu
+          open={menuOpen && !importing}
+          // A press during an import is dropped, or the menu would open when the import ends.
+          onOpenChange={(open) => setMenuOpen(open && !importing)}
+        >
           <MenuTrigger asChild>
             <Button
               variant="outline"

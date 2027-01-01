@@ -58,7 +58,7 @@ export const queryKeys = {
   personaStorageState: ['persona', 'storageState'] as const,
   keptSignIns: ['persona', 'keptSignIns'] as const,
   // Outside the 'persona' prefix, so that an import does not read the browser again.
-  browserImport: ['persona', 'browserImport'] as const,
+  browserImport: ['browserImport'] as const,
   // The launched browser (#1831).
   launchedBrowserStatus: ['launchedBrowser', 'status'] as const,
   launchedBrowsers: ['launchedBrowser', 'list'] as const,

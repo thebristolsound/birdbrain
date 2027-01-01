@@ -266,6 +266,7 @@ type ContextFormat = 'number' | 'boolean' | RegExp | readonly string[]
 export const QUERY_DOMAINS = [
   'annotations',
   'appVersion',
+  'browserImport',
   'captureCounts',
   'captures',
   'cases',

@@ -297,13 +297,14 @@ profile on this computer: Firefox on every system, and Chrome, Chromium, Brave
 and Edge on macOS and Linux. Any other program running as you can read the same
 databases.
 
-- **What is read.** Birdbrain reads the database twice: to list its sites, as
-  soon as the import dialog opens with one profile or you choose one of several,
-  and again when you import. It does so only while the browser is closed. Each
-  time it reads the whole file into memory and writes no copy to disk. It imports
-  the cookies of the sites you ticked and no others. To list the profiles it also
-  reads the file where the browser keeps their names. It opens no file that holds
-  saved passwords.
+- **What is read.** Birdbrain reads the database to list its sites: as soon as
+  the import dialog opens with one profile or you choose one of several, and
+  again after a refused import or when you select **Try again**. It reads the
+  database once more for each import. It does so only while the browser is
+  closed. Each time it reads the whole file into memory and writes no copy to
+  disk. It imports the cookies of the sites you ticked and no others. To list the
+  profiles it also reads the file where the browser keeps their names. It opens
+  no file that holds saved passwords.
 - **Who is asked.** Nobody is asked before the names of the sites are read. A
   regular Firefox stores cookie values unencrypted too, so Birdbrain's own dialog
   is the only consent for a Firefox import. The other browsers encrypt the values

@@ -23,6 +23,7 @@ const persona: Persona = {
   lastImportAt: null,
   lastImportCount: null
 }
+const OTHER: Persona = { ...persona, id: 'p-2', label: 'Grace' }
 const MAIN: BrowserImportProfile = {
   id: 'f1',
   browser: 'firefox',
@@ -52,10 +53,12 @@ let browserSites: ReturnType<typeof vi.fn>
 let importFromBrowser: ReturnType<typeof vi.fn>
 let importFile: ReturnType<typeof vi.fn>
 let encryptionAvailable: boolean
+let personas: Persona[]
 let queryClient: QueryClient
 
 beforeEach(() => {
   encryptionAvailable = true
+  personas = [persona]
   browserProfiles = vi.fn(async () => [MAIN])
   browserSites = vi.fn(async () => SITES)
   importFromBrowser = vi.fn(async () => DONE)
@@ -70,7 +73,7 @@ afterEach(() => {
 function renderSection() {
   fakeBridge({
     persona: {
-      list: vi.fn(async () => [persona]),
+      list: vi.fn(async () => personas),
       storageState: vi.fn(async () => ({ encryptionAvailable })),
       describe: vi.fn(async () => ({ count: 0, earliestExpiry: null })),
       keptSignIns: vi.fn(async () => []),
@@ -342,6 +345,67 @@ describe('the browser import dialog', () => {
     expect(screen.queryByRole('menu')).toBeNull()
     finish(DONE)
     expect(await screen.findByTestId('persona-import-summary')).toBeTruthy()
+  })
+
+  it.each([
+    ['a browser', 'From a browser…'],
+    ['a file', 'From a file…']
+  ])(
+    'keeps one Persona importing, and its refusal, while another imports from %s',
+    async (_source, item) => {
+      personas = [persona, OTHER]
+      let refuse: (error: Error) => void = () => undefined
+      importFromBrowser.mockReturnValueOnce(new Promise((_resolve, reject) => (refuse = reject)))
+      importFromBrowser.mockReturnValueOnce(new Promise(() => undefined))
+      importFile.mockReturnValueOnce(new Promise(() => undefined))
+      renderSection()
+      const [ada, grace] = await screen.findAllByTestId('persona-import')
+      const choose = async (button: HTMLElement, name: string) => {
+        await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false))
+        fireEvent.click(button)
+        fireEvent.click(screen.getByRole('menuitem', { name }))
+      }
+      const importSite = async () => {
+        fireEvent.click(await site('example.com'))
+        fireEvent.click(submit())
+        fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
+        await closed()
+      }
+      await choose(ada, 'From a browser…')
+      await importSite()
+      await choose(grace, item)
+      if (item === 'From a browser…') await importSite()
+      await waitFor(() => expect(grace.textContent).toBe('Importing'))
+      expect(ada.textContent).toBe('Importing')
+      fireEvent.click(ada)
+      expect(screen.queryByRole('menu')).toBeNull()
+      refuse(refusal('SITE_UNKNOWN', 'Nothing changed.'))
+      expect((await screen.findByTestId('persona-import-error')).textContent).toContain(
+        'Nothing changed.'
+      )
+      expect(ada.textContent).not.toBe('Importing')
+      expect(grace.textContent).toBe('Importing')
+    }
+  )
+
+  it('leaves the refusal on a row while another Persona imports', async () => {
+    personas = [persona, OTHER]
+    importFromBrowser.mockRejectedValueOnce(refusal('SITE_UNKNOWN', 'Nothing changed.'))
+    importFile.mockReturnValueOnce(new Promise(() => undefined))
+    renderSection()
+    const [ada, grace] = await screen.findAllByTestId('persona-import')
+    await waitFor(() => expect((ada as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(ada)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'From a browser…' }))
+    fireEvent.click(await site('example.com'))
+    fireEvent.click(submit())
+    await screen.findByTestId('browser-import-refused')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await closed()
+    fireEvent.click(grace)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'From a file…' }))
+    await waitFor(() => expect(grace.textContent).toBe('Importing'))
+    expect(screen.getByTestId('persona-import-error').textContent).toContain('Nothing changed.')
   })
 
   it('changes nothing when it is closed before the import, and reads again when reopened', async () => {

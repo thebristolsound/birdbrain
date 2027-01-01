@@ -356,8 +356,8 @@ describe('the browser import dialog', () => {
     const held = () =>
       queryClient
         .getQueryCache()
-        .findAll({ queryKey: ['persona', 'browserImport'] })
-        .map(({ queryKey }) => queryKey[2])
+        .findAll({ queryKey: ['browserImport'] })
+        .map(({ queryKey }) => queryKey[1])
     expect(held()).toEqual(['profiles', 'sites'])
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await closed()

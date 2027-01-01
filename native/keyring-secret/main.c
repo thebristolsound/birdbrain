@@ -5,9 +5,10 @@
  * Usage: birdbrain-keyring-secret <application>
  *
  * <application> is the value of the one attribute a Chromium browser stores its key under, such as
- * "chrome". Standard output carries the secret and nothing else, with no newline. Nothing else is
- * ever printed: the exit status says what happened, and src/main/services/persona/browserImport/
- * chromiumKeys.ts reads it.
+ * "chrome". Standard output carries the secret and nothing else, with no newline. GLib can write
+ * debug text to standard output, for example under G_MESSAGES_DEBUG, so the program takes the
+ * output for itself before it opens a library. The exit status says what happened, and
+ * src/main/services/persona/browserImport/chromiumKey.ts reads it.
  *
  * libsecret is opened when the program runs and not linked, so building this needs a C compiler
  * and no development package, and a computer without libsecret gets an exit status in place of a
@@ -15,10 +16,14 @@
  * the program calls.
  */
 
+#define _GNU_SOURCE
+
 #include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
+#include <unistd.h>
 
 enum {
   FOUND = 0,
@@ -53,18 +58,38 @@ enum { SECRET_LOCKED = 2, IO_PERMISSION_DENIED = 14, IO_CANCELLED = 19, DBUS_ACC
 typedef unsigned int (*HashFunction)(const void *);
 typedef int (*EqualFunction)(const void *, const void *);
 
-static void *glib;
-static void *secret;
-
 #define LOAD(library, type, name)            \
   type name = (type)dlsym(library, #name);   \
   if (name == NULL) return UNAVAILABLE
 
+/* Returns a descriptor for the real standard output, and leaves /dev/null in its place and in that
+ * of standard error. -1 when that fails. */
+static int take_output(void) {
+  int output = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
+  int nowhere = open("/dev/null", O_WRONLY | O_CLOEXEC);
+  if (output < 0 || nowhere < 0) return -1;
+  if (dup2(nowhere, STDOUT_FILENO) < 0 || dup2(nowhere, STDERR_FILENO) < 0) return -1;
+  return output;
+}
+
+static int write_all(int output, const char *bytes, size_t length) {
+  while (length > 0) {
+    ssize_t written = write(output, bytes, length);
+    if (written < 0 && errno == EINTR) continue;
+    if (written <= 0) return 0;
+    bytes += written;
+    length -= (size_t)written;
+  }
+  return 1;
+}
+
 int main(int argc, char **argv) {
   if (argc != 2 || argv[1][0] == '\0') return USAGE;
+  int output = take_output();
+  if (output < 0) return UNAVAILABLE;
 
-  secret = dlopen("libsecret-1.so.0", RTLD_NOW | RTLD_LOCAL);
-  glib = dlopen("libglib-2.0.so.0", RTLD_NOW | RTLD_LOCAL);
+  void *secret = dlopen("libsecret-1.so.0", RTLD_NOW | RTLD_LOCAL);
+  void *glib = dlopen("libglib-2.0.so.0", RTLD_NOW | RTLD_LOCAL);
   if (secret == NULL || glib == NULL) return UNAVAILABLE;
 
   LOAD(glib, HashFunction, g_str_hash);
@@ -122,11 +147,15 @@ int main(int argc, char **argv) {
       continue;
     }
     void *value = secret_item_get_secret(entry->data);
-    if (value == NULL) continue;
+    if (value == NULL) {
+      /* The item is there, and its secret did not load. */
+      if (status == MISSING) status = UNAVAILABLE;
+      continue;
+    }
     size_t length = 0;
     const char *bytes = secret_value_get(value, &length);
     if (length > 0) {
-      int written = fwrite(bytes, 1, length, stdout) == length && fflush(stdout) == 0;
+      int written = write_all(output, bytes, length);
       secret_value_unref(value);
       return written ? FOUND : UNAVAILABLE;
     }

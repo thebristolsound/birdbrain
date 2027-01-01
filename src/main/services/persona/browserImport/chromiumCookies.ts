@@ -7,7 +7,6 @@ import type { KeyProblem, SecretReader } from '@main/services/persona/browserImp
 import { readBrowserSecret } from '@main/services/persona/browserImport/chromiumKey'
 import type { ChromiumProfile } from '@main/services/persona/browserImport/chromiumProfiles'
 import type { CookieSameSite, ImportedCookie } from '@main/services/persona/cookieFiles/types'
-import { isExpired } from '@main/services/persona/cookieFiles/types'
 
 // Reads the cookies of the sites the Operator picked from a profile of an installed Chromium
 // browser (#2949, ADR-0052). It reads the cookie file and no other file that holds the browser's
@@ -35,7 +34,7 @@ const MESSAGES: Readonly<Record<BrowserImportCode, string>> = {
     "macOS did not give Birdbrain the browser's key. Import again and choose Allow. Nothing changed.",
   KEYRING_LOCKED: 'The keyring is locked. Unlock it and import again. Nothing changed.',
   KEY_MISSING: "The browser's key is not on this computer. Nothing changed.",
-  KEYRING_UNAVAILABLE: 'Birdbrain found no keyring that it can read. Nothing changed.'
+  KEYRING_UNAVAILABLE: 'Birdbrain cannot read the key store of this computer. Nothing changed.'
 }
 
 const KEY_CODES: Readonly<Record<KeyProblem, BrowserImportCode>> = {
@@ -108,13 +107,17 @@ function siteOf(hostKey: string): string {
   return parse(host).domain ?? host
 }
 
+// Far above what a browser keeps, which is a few thousand cookies of at most 4 KB each. A larger
+// file is not read into memory.
+const MAX_COOKIE_STORE_BYTES = 256 * 1024 * 1024
+
 // A journal or a write-ahead log with content belongs to a change that did not finish, so the
 // file alone is not what the browser would read.
 const hasUnfinishedChange = (file: string): boolean =>
   ['-journal', '-wal'].some((end) => existsSync(file + end) && statSync(file + end).size > 0)
 
-// Runs `read` over the profile's cookie table. The lock is checked after the file is read: a
-// browser that started in between holds it by then.
+// Runs `read` over the profile's cookie table. The lock is checked before the file is read and
+// after, because the browser can start or close in between.
 function withStore<T>(
   { cookieFile, userDataDir }: ChromiumProfile,
   inUse: (userDataDir: string) => boolean,
@@ -122,6 +125,10 @@ function withStore<T>(
 ): T {
   let db: Database.Database | undefined
   try {
+    if (inUse(userDataDir)) throw new BrowserImportError('SOURCE_BROWSER_RUNNING')
+    if (statSync(cookieFile).size > MAX_COOKIE_STORE_BYTES) {
+      throw new BrowserImportError('COOKIE_STORE_UNREADABLE')
+    }
     const file = readFileSync(cookieFile)
     if (inUse(userDataDir)) throw new BrowserImportError('SOURCE_BROWSER_RUNNING')
     if (hasUnfinishedChange(cookieFile)) throw new BrowserImportError('COOKIE_STORE_UNREADABLE')
@@ -188,7 +195,7 @@ function readPickedRows(db: Database.Database, sites: readonly string[]): Picked
   // Chromium counts microseconds, which pass the integers a number holds exactly.
   const rows = db
     .prepare(
-      `SELECT host_key AS host, name, value, encrypted_value AS encrypted, path,
+      `SELECT host_key AS host, name, value, CAST(encrypted_value AS BLOB) AS encrypted, path,
               CASE expires_utc WHEN 0 THEN NULL
                 ELSE expires_utc / 1000000 - ${CHROMIUM_EPOCH_S} END AS expires,
               is_secure AS secure, is_httponly AS httpOnly, samesite AS sameSite
@@ -288,8 +295,10 @@ export async function readChromiumCookies(
     readPickedRows(db, [...new Set(sites)])
   )
 
+  // An expired cookie is not worth a prompt, so it goes before the key is asked for.
+  const live = rows.filter(({ expires }) => expires === null || expires > nowSeconds)
   const systemPrefix = platform === 'darwin' ? 'v10' : 'v11'
-  const needsSecret = rows.some(({ encrypted }) => prefixOf(encrypted) === systemPrefix)
+  const needsSecret = live.some(({ encrypted }) => prefixOf(encrypted) === systemPrefix)
   const answer = needsSecret ? await readSecret(profile.browser) : null
   const keyProblem = answer && 'problem' in answer ? answer.problem : null
   // A refusal is an answer. Importing the rest would go on after the Operator said no.
@@ -301,27 +310,22 @@ export async function readChromiumCookies(
   const keys = keysFor(platform, secret)
   const result: BrowserCookies = {
     cookies: [],
-    expired: 0,
+    expired: rows.length - live.length,
     partitioned,
     undecryptable: 0,
     keyProblem
   }
   try {
-    rows.forEach((row, index) => {
+    live.forEach((row, index) => {
       const value = valueOf(row, keys, hashed)
-      if (value === null) {
-        result.undecryptable += 1
-        return
-      }
-      const cookie = toImportedCookie(row, value, index + 1)
-      if (isExpired(cookie, nowSeconds)) result.expired += 1
-      else result.cookies.push(cookie)
+      if (value === null) result.undecryptable += 1
+      else result.cookies.push(toImportedCookie(row, value, index + 1))
     })
   } finally {
     secret?.fill(0)
     Object.values(keys).forEach((list) => list.forEach((key) => key.fill(0)))
   }
-  if (keyProblem && result.undecryptable === rows.length) {
+  if (keyProblem && result.undecryptable === live.length) {
     throw new BrowserImportError(KEY_CODES[keyProblem])
   }
   return result

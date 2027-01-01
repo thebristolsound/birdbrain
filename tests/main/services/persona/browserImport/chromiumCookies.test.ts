@@ -1,8 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'crypto'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync
+} from 'fs'
 import { hostname, tmpdir } from 'os'
 import { join } from 'path'
+import Database from 'better-sqlite3'
 import type { CookieFixture, StoreFixture } from '../../../../helpers/chromiumCookieStore'
 import { chromiumKey, writeChromiumCookies } from '../../../../helpers/chromiumCookieStore'
 import type {
@@ -87,6 +96,15 @@ describe('listChromiumSites', () => {
   })
 
   it.each([
+    ['opens during the read', [false, true]],
+    ['closes during the read', [true, false]]
+  ])('refuses when the browser %s', (_, answers) => {
+    store([{ host: 'example.com', name: 'a', value: '1' }])
+    const inUse = vi.fn(() => answers.shift() ?? false)
+    expect(() => listChromiumSites(profile, { inUse })).toThrow(code('SOURCE_BROWSER_RUNNING'))
+  })
+
+  it.each([
     ['is absent', () => undefined],
     ['is empty', () => writeFileSync(profile.cookieFile, '')],
     ['is not a database', () => writeFileSync(profile.cookieFile, 'x'.repeat(4096))]
@@ -94,6 +112,15 @@ describe('listChromiumSites', () => {
     store([])
     rmSync(profile.cookieFile)
     damage()
+    expect(() => listChromiumSites(profile)).toThrow(code('COOKIE_STORE_UNREADABLE'))
+  })
+
+  it('refuses a cookie file too large to hold in memory', () => {
+    store([{ host: 'example.com', name: 'a', value: '1' }])
+    // Sparse, so the added length takes no space on the disk.
+    truncateSync(profile.cookieFile, 1024 * 1024)
+    expect(listChromiumSites(profile)).toHaveLength(1)
+    truncateSync(profile.cookieFile, 257 * 1024 * 1024)
     expect(() => listChromiumSites(profile)).toThrow(code('COOKIE_STORE_UNREADABLE'))
   })
 
@@ -195,6 +222,28 @@ describe('readChromiumCookies', () => {
       undecryptable: 2,
       keyProblem: null
     })
+  })
+
+  it('asks for no key when only expired cookies need it', async () => {
+    store([
+      { host: 'example.com', name: 'good', value: 'INVENTED-1', key: FIXED },
+      { host: 'example.com', name: 'old', value: 'x', key: KEYRING, prefix: 'v11', expires: NOW }
+    ])
+    const readSecret = giving()
+    expect(await read(['example.com'], { readSecret })).toMatchObject({
+      cookies: [{ name: 'good' }],
+      expired: 1,
+      undecryptable: 0
+    })
+    expect(readSecret).not.toHaveBeenCalled()
+  })
+
+  it('counts an encrypted value that is stored as text, and does not fail on it', async () => {
+    store([{ host: 'example.com', name: 'a', value: 'x', key: FIXED }])
+    const db = new Database(profile.cookieFile)
+    db.exec("UPDATE cookies SET encrypted_value = 'v10 text'")
+    db.close()
+    expect(await read(['example.com'])).toMatchObject({ cookies: [], undecryptable: 1 })
   })
 
   it('refuses a value that was encrypted for another host', async () => {

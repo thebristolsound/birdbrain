@@ -39,6 +39,13 @@ describe('readBrowserSecret on macOS', () => {
     expect(await read(async () => null).result).toEqual({ problem: 'missing' })
     expect(await read(async () => []).result).toEqual({ problem: 'missing' })
   })
+
+  it('reads a library that does not load as no key store, not as a refused prompt', async () => {
+    const openKeychainEntry = async (): Promise<never> => Promise.reject(new Error('no library'))
+    expect(await readBrowserSecret('chrome', { platform: 'darwin', openKeychainEntry })).toEqual({
+      problem: 'unavailable'
+    })
+  })
 })
 
 describe.skipIf(process.platform === 'win32')('readBrowserSecret on Linux', () => {
@@ -112,7 +119,11 @@ describe('the keyring program', () => {
     'compiles, and prints nothing when it has no answer',
     () => {
       const program = buildKeyringHelper({ outDir: dir }) as string
-      const env = { DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(dir, 'no-bus')}` }
+      // GLib writes debug text to standard output under the second variable.
+      const env = {
+        DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(dir, 'no-bus')}`,
+        G_MESSAGES_DEBUG: 'all'
+      }
       const run = (...args: string[]) => {
         const { status, stdout, stderr } = spawnSync(program, args, { env, encoding: 'utf8' })
         return { status, stdout, stderr }

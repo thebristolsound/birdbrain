@@ -15,10 +15,10 @@ import { CHROMIUM_BROWSERS } from '@main/services/persona/browserImport/chromium
 //   tells those apart only in the words of its error, so they share one code.
 // - `locked`: on Linux the keyring stayed locked.
 // - `missing`: the key store holds no key of this browser.
-// - `unavailable`: no keyring answered, or this build carries no program to read one.
+// - `unavailable`: no keyring answered, or this build has no working reader for the key store.
 export type KeyProblem = 'refused' | 'locked' | 'missing' | 'unavailable'
 
-// The caller owns `secret` and clears it after use.
+// The caller clears `secret` after use. Copies that Node made on the way go with garbage collection.
 export type SecretResult = { secret: Buffer } | { problem: KeyProblem }
 
 export type SecretReader = (browser: ChromiumBrowser) => Promise<SecretResult>
@@ -75,9 +75,16 @@ async function readKeychain(
   { service, account }: { service: string; account: string },
   open: NonNullable<KeyReaderDeps['openKeychainEntry']>
 ): Promise<SecretResult> {
+  let entry: KeychainEntry
+  try {
+    entry = await open(service, account)
+  } catch {
+    // The library did not load, so no prompt showed.
+    return { problem: 'unavailable' }
+  }
   let bytes: ArrayLike<number> | null
   try {
-    bytes = await (await open(service, account)).getSecret()
+    bytes = await entry.getSecret()
   } catch {
     return { problem: 'refused' }
   }

@@ -121,6 +121,12 @@ async function enabledImportButton() {
   return button
 }
 
+// The button opens a menu of the two sources (#2948).
+async function importFromFile() {
+  fireEvent.click(await enabledImportButton())
+  fireEvent.click(screen.getByRole('menuitem', { name: 'From a file…' }))
+}
+
 beforeEach(() => bridge([]))
 
 afterEach(() => {
@@ -214,7 +220,7 @@ describe('PersonasSection rows', () => {
       }
     })
     renderSection()
-    fireEvent.click(await enabledImportButton())
+    await importFromFile()
     await waitFor(() => expect(importCookies).toHaveBeenCalledWith('p-1'))
     const summary = await screen.findByTestId('persona-import-summary')
     expect(summary.textContent).toBe(
@@ -242,11 +248,11 @@ describe('PersonasSection rows', () => {
       code: 'PERSONA_COOKIE_FILE_UNSUPPORTED'
     })
     renderSection()
-    fireEvent.click(await enabledImportButton())
+    await importFromFile()
     const error = await screen.findByTestId('persona-import-error')
     expect(error.textContent).toBe('Only a Netscape cookies.txt export ...')
 
-    fireEvent.click(await enabledImportButton())
+    await importFromFile()
     await waitFor(() => expect(screen.queryByTestId('persona-import-error')).toBeNull())
   })
 
@@ -257,7 +263,7 @@ describe('PersonasSection rows', () => {
       code: 'PERSONA_NOT_FOUND'
     })
     renderSection()
-    fireEvent.click(await enabledImportButton())
+    await importFromFile()
     await waitFor(() => expect(importCookies).toHaveBeenCalled())
     await waitFor(() => expect(importCookies.mock.results[0]?.type).toBe('return'))
     expect(screen.queryByTestId('persona-import-error')).toBeNull()
@@ -265,7 +271,7 @@ describe('PersonasSection rows', () => {
 
   it('leaves the summary alone when the file dialog is cancelled', async () => {
     renderSection()
-    fireEvent.click(await enabledImportButton())
+    await importFromFile()
     await waitFor(() => expect(importCookies).toHaveBeenCalled())
     await waitFor(() => expect(importCookies.mock.results[0]?.type).toBe('return'))
     expect(screen.queryByTestId('persona-import-summary')).toBeNull()
@@ -544,7 +550,7 @@ describe('PersonasSection cookie count and expiry', () => {
       importedAt: new Date(NOW_MS).toISOString(),
       profiles: NO_BROWSER
     })
-    fireEvent.click(await enabledImportButton())
+    await importFromFile()
 
     await waitFor(() =>
       expect(screen.getByTestId('persona-cookies').textContent).toBe(
@@ -681,7 +687,7 @@ describe('PersonasSection cookie count and expiry', () => {
       importedAt: new Date(NOW_MS).toISOString(),
       profiles: NO_BROWSER
     })
-    fireEvent.click(await enabledImportButton())
+    await importFromFile()
     await waitFor(() =>
       expect(screen.getByTestId('persona-cookies').getAttribute('data-state')).toBe('unreadable')
     )
@@ -739,7 +745,7 @@ describe('PersonasSection cookie warning and the #414 acknowledgement', () => {
     await waitFor(() => expect(importButton.disabled).toBe(true))
     fireEvent.click(screen.getByTestId('persona-unprotected-acknowledge'))
     await waitFor(() => expect(importButton.disabled).toBe(false))
-    fireEvent.click(importButton)
+    await importFromFile()
     await waitFor(() => expect(importCookies).toHaveBeenCalledWith('p-1'))
   })
 
@@ -771,6 +777,7 @@ describe('PersonasSection cookie warning and the #414 acknowledgement', () => {
     await new Promise((r) => setTimeout(r, 0))
     expect(importButton.disabled).toBe(true)
     fireEvent.click(importButton)
+    expect(screen.queryByRole('menu')).toBeNull()
     expect(importCookies).not.toHaveBeenCalled()
   })
 
@@ -896,7 +903,7 @@ describe('PersonasSection import result', () => {
     bridge([persona])
     importCookies.mockResolvedValueOnce(imported)
     renderSection()
-    fireEvent.click(await enabledImportButton())
+    await importFromFile()
     return screen.findByTestId('persona-import-summary')
   }
 
@@ -1061,7 +1068,7 @@ describe('PersonasSection import result', () => {
     )
     renderSection()
     await waitFor(() => expect(screen.queryByTestId('persona-row-p-1')).not.toBeNull())
-    fireEvent.click(await enabledImportButton())
+    await importFromFile()
     const progress = await screen.findByTestId('persona-import-progress')
     await waitFor(() =>
       expect(progress.textContent).toBe(
@@ -1098,7 +1105,7 @@ describe('PersonasSection import result', () => {
     importCookies.mockImplementationOnce(() => new Promise(() => undefined))
     renderSection()
     await waitFor(() => expect(screen.queryByTestId('persona-row-p-1')).not.toBeNull())
-    fireEvent.click(await enabledImportButton())
+    await importFromFile()
     await waitFor(async () =>
       expect((await screen.findByTestId('persona-import-progress')).textContent).toBe(text)
     )
@@ -1117,7 +1124,7 @@ describe('PersonasSection import result', () => {
         code: 'PERSONA_BROWSER_OPEN'
       })
       renderSection(appQueryClient)
-      fireEvent.click(await enabledImportButton())
+      await importFromFile()
       const refusal = await screen.findByTestId('persona-import-error')
       expect(refusal.textContent).toBe(
         "Not imported. Research account's launched browser is open. Close it and import again. " +

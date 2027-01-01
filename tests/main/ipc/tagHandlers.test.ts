@@ -3,6 +3,7 @@ import { IpcFailure } from '@main/ipcWrap'
 import type { IpcCaller } from '@main/ipc/handlers'
 import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
 import type { ImportedCookie } from '@main/services/persona/cookieFiles'
+import { BrowserImportError } from '@main/services/persona/browserImport/cookieStore'
 import type { Capture, LaunchedBrowserOption, PersonaProfilesResult } from '@shared/types'
 
 const TagNameTakenError = vi.hoisted(
@@ -70,10 +71,16 @@ const personaSessions = vi.hoisted(() => ({
   clearPersona: vi.fn(),
   clearRemovedPersona: vi.fn(),
   importCookies: vi.fn(),
+  importBrowserCookies: vi.fn(),
   getPersonaStorageState: vi.fn(),
   describePersona: vi.fn()
 }))
 const listKeptSignIns = vi.hoisted(() => vi.fn())
+const browserImport = vi.hoisted(() => ({
+  listBrowserProfiles: vi.fn(),
+  listBrowserSites: vi.fn(),
+  readBrowserCookies: vi.fn()
+}))
 const noteTags = vi.hoisted(() => ({
   applyTagToNote: vi.fn(),
   removeTagFromNote: vi.fn(),
@@ -88,6 +95,14 @@ vi.mock('@main/services/db/captureRepo', () => captureRepo)
 vi.mock('@main/services/db/personaRepo', () => personaRepo)
 vi.mock('@main/services/persona/personaSessions', () => personaSessions)
 vi.mock('@main/services/persona/keptSignIns', () => ({ listKeptSignIns }))
+vi.mock('@main/services/persona/browserImport', async () => ({
+  ...browserImport,
+  BrowserImportError: (
+    await vi.importActual<typeof import('@main/services/persona/browserImport/cookieStore')>(
+      '@main/services/persona/browserImport/cookieStore'
+    )
+  ).BrowserImportError
+}))
 vi.mock('@main/services/noteTags', () => ({
   ...noteTags,
   NoteNotFoundError,
@@ -512,5 +527,120 @@ describe('tagHandlers', () => {
     expect(personaSessions.importCookies).not.toHaveBeenCalled()
     expect(refuseHeldPersonaProfiles).not.toHaveBeenCalled()
     expect(launchedBrowser.holdForImport).not.toHaveBeenCalled()
+  })
+  describe('an import from a browser', () => {
+    const PICKED = { personaId: 'p1', profileId: 'f1', sites: ['example.com'] }
+    const EVERY = { personaId: 'p1', profileId: 'f1', everySite: true as const }
+
+    it('lists profiles and sites, and maps a refusal to its code', () => {
+      const { handlers } = setup()
+      const profiles = [{ id: 'f1', browser: 'firefox', name: 'Ada' }]
+      browserImport.listBrowserProfiles.mockReturnValueOnce(profiles)
+      expect(handlers['persona:browserProfiles'](caller)).toBe(profiles)
+
+      const sites = [{ site: 'example.com', cookies: 2 }]
+      browserImport.listBrowserSites.mockReturnValueOnce(sites)
+      expect(handlers['persona:browserSites'](caller, 'f1')).toBe(sites)
+      expect(browserImport.listBrowserSites).toHaveBeenCalledWith('f1')
+
+      browserImport.listBrowserSites.mockImplementationOnce(() => {
+        throw new BrowserImportError('SOURCE_BROWSER_RUNNING')
+      })
+      expect(() => handlers['persona:browserSites'](caller, 'f1')).toThrow(
+        expect.objectContaining({ code: 'SOURCE_BROWSER_RUNNING', constructor: IpcFailure })
+      )
+    })
+
+    it.each([
+      [PICKED, ['example.com']],
+      [{ ...PICKED, sites: [] }, []],
+      [{ ...EVERY, profileServesPersonaAlone: true }, 'every']
+    ])('reads %j inside the Persona import hold', async (params, sites) => {
+      const { handlers, launchedBrowser, release } = setup()
+      const answer = { accepted: 1, isolated: 2 }
+      personaSessions.importBrowserCookies.mockImplementationOnce(
+        async (
+          _id: string,
+          read: (now: number) => unknown,
+          deps: Parameters<
+            typeof import('@main/services/persona/personaSessions').importBrowserCookies
+          >[2]
+        ) => {
+          expect(launchedBrowser.holdForImport).toHaveBeenCalledExactlyOnceWith('p1')
+          expect(release).not.toHaveBeenCalled()
+          read(1234)
+          await deps.seedProfiles([])
+          return answer
+        }
+      )
+      await expect(handlers['persona:importFromBrowser'](caller, params)).resolves.toBe(answer)
+      expect(browserImport.readBrowserCookies).toHaveBeenCalledExactlyOnceWith('f1', sites, 1234)
+      expect(launchedBrowser.seedPersonaProfiles).toHaveBeenCalledWith('p1', [], [])
+      expect(refuseHeldPersonaProfiles).toHaveBeenCalledWith('/session-data', 'p1')
+      expect(release).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([EVERY, { ...EVERY, profileServesPersonaAlone: false }])(
+      'refuses every site without the statement, as in %j',
+      async (params) => {
+        const { handlers, launchedBrowser } = setup()
+        await expect(
+          handlers['persona:importFromBrowser'](caller, params as never)
+        ).rejects.toMatchObject({ code: 'PROFILE_NOT_STATED_SOLE' })
+        expect(launchedBrowser.holdForImport).not.toHaveBeenCalled()
+        expect(personaSessions.importBrowserCookies).not.toHaveBeenCalled()
+      }
+    )
+
+    it.each([
+      null,
+      {},
+      { personaId: 'p1', profileId: 'f1' },
+      { personaId: 'p1', profileId: 'f1', sites: 'every' },
+      { personaId: 'p1', profileId: 'f1', sites: [1] },
+      { personaId: 'p1', sites: ['example.com'] },
+      { profileId: 'f1', sites: ['example.com'] },
+      // Both at once does not say which is meant.
+      { ...EVERY, sites: ['example.com'], profileServesPersonaAlone: true },
+      { ...PICKED, everySite: false }
+    ])('refuses the malformed payload %j', async (params) => {
+      const { handlers } = setup()
+      await expect(
+        handlers['persona:importFromBrowser'](caller, params as never)
+      ).rejects.toMatchObject({ code: 'INVALID_BROWSER_IMPORT_PAYLOAD' })
+      expect(personaSessions.importBrowserCookies).not.toHaveBeenCalled()
+    })
+
+    it("refuses while the Persona's browser is open, or its profile is held", async () => {
+      const { handlers, launchedBrowser } = setup()
+      launchedBrowser.launchedPersona.mockReturnValueOnce({ id: 'p1', label: 'Analyst' })
+      await expect(handlers['persona:importFromBrowser'](caller, PICKED)).rejects.toMatchObject({
+        code: 'PERSONA_BROWSER_OPEN'
+      })
+      refuseHeldPersonaProfiles.mockImplementationOnce(() => {
+        throw Object.assign(new Error('held'), { code: 'PERSONA_PROFILE_IN_USE' })
+      })
+      await expect(handlers['persona:importFromBrowser'](caller, PICKED)).rejects.toMatchObject({
+        code: 'PERSONA_PROFILE_IN_USE'
+      })
+      expect(launchedBrowser.holdForImport).not.toHaveBeenCalled()
+      expect(personaSessions.importBrowserCookies).not.toHaveBeenCalled()
+    })
+
+    it('maps what the import refuses, and releases the hold each time', async () => {
+      const { handlers, release } = setup()
+      for (const [error, code] of [
+        [new BrowserImportError('SITE_UNKNOWN'), 'SITE_UNKNOWN'],
+        [new PersonaNotFoundError('p1'), 'PERSONA_NOT_FOUND']
+      ] as const) {
+        personaSessions.importBrowserCookies.mockRejectedValueOnce(error)
+        const importing = handlers['persona:importFromBrowser'](caller, PICKED)
+        await expect(importing).rejects.toMatchObject({ code, constructor: IpcFailure })
+      }
+      const defect = new Error('disk full')
+      personaSessions.importBrowserCookies.mockRejectedValueOnce(defect)
+      await expect(handlers['persona:importFromBrowser'](caller, PICKED)).rejects.toBe(defect)
+      expect(release).toHaveBeenCalledTimes(3)
+    })
   })
 })

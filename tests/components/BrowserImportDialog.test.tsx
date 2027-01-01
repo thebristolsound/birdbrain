@@ -1,0 +1,404 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type {
+  BrowserImportProfile,
+  BrowserImportSite,
+  Persona,
+  PersonaBrowserImportResult
+} from '@shared/types'
+import { PersonasSection } from '@renderer/components/settings/PersonasSection'
+import { fakeBridge } from '../renderer/fakeBridge'
+
+vi.mock('@renderer/lib/notify', () => ({ notify: { error: vi.fn() } }))
+
+// Import cookies → From a browser… on a Persona's row (#2948), from the menu to the row's summary.
+
+const persona: Persona = {
+  id: 'p-1',
+  label: 'Ada',
+  notes: '',
+  createdAt: '2026-09-20T10:00:00.000Z',
+  lastImportAt: null,
+  lastImportCount: null
+}
+const MAIN: BrowserImportProfile = { id: 'f1', browser: 'firefox', name: 'default-release' }
+const WORK: BrowserImportProfile = { id: 'f2', browser: 'firefox', name: 'Work' }
+const SITES: BrowserImportSite[] = [
+  { site: 'example.com', cookies: 3 },
+  { site: 'example.net', cookies: 1 },
+  { site: 'forum.test', cookies: 2 }
+]
+const DONE: PersonaBrowserImportResult = {
+  accepted: 4,
+  rejected: [],
+  importedAt: '2026-12-01T12:00:00.000Z',
+  profiles: { state: 'not-seeded', reason: 'no-browser' },
+  isolated: 0
+}
+
+const refusal = (code: string, message: string) => Object.assign(new Error(message), { code })
+const FIREFOX_OPEN = refusal('SOURCE_BROWSER_RUNNING', 'from main')
+
+let browserProfiles: ReturnType<typeof vi.fn>
+let browserSites: ReturnType<typeof vi.fn>
+let importFromBrowser: ReturnType<typeof vi.fn>
+let importFile: ReturnType<typeof vi.fn>
+let encryptionAvailable: boolean
+
+beforeEach(() => {
+  encryptionAvailable = true
+  browserProfiles = vi.fn(async () => [MAIN])
+  browserSites = vi.fn(async () => SITES)
+  importFromBrowser = vi.fn(async () => DONE)
+  importFile = vi.fn(async () => null)
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+function renderSection() {
+  fakeBridge({
+    persona: {
+      list: vi.fn(async () => [persona]),
+      storageState: vi.fn(async () => ({ encryptionAvailable })),
+      describe: vi.fn(async () => ({ count: 0, earliestExpiry: null })),
+      keptSignIns: vi.fn(async () => []),
+      import: importFile,
+      browserProfiles,
+      browserSites,
+      importFromBrowser
+    },
+    launchedBrowser: {
+      status: vi.fn(async () => ({ state: 'none' })),
+      list: vi.fn(async () => [])
+    }
+  })
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <PersonasSection nowMs={Date.UTC(2026, 11, 1, 12)} />
+    </QueryClientProvider>
+  )
+}
+
+async function openMenu() {
+  const button = (await screen.findByTestId('persona-import')) as HTMLButtonElement
+  await waitFor(() => expect(button.disabled).toBe(false))
+  fireEvent.click(button)
+}
+
+async function openDialog() {
+  renderSection()
+  await openMenu()
+  fireEvent.click(screen.getByRole('menuitem', { name: 'From a browser…' }))
+  return screen.findByRole('dialog', { name: 'Import sign-ins into Ada' })
+}
+
+const site = (name: string) =>
+  screen.findByRole('checkbox', { name: new RegExp(`^${name}`) }) as Promise<HTMLInputElement>
+const submit = () => screen.getByTestId('browser-import-submit') as HTMLButtonElement
+const alone = () => screen.getByTestId('browser-import-alone') as HTMLInputElement
+const status = () => screen.getByTestId('browser-import-status').textContent
+const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+describe('the menu on Import cookies', () => {
+  it('offers a browser and a file, and the file import stays as it was', async () => {
+    renderSection()
+    await openMenu()
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'From a browser…',
+      'From a file…'
+    ])
+    fireEvent.click(screen.getByRole('menuitem', { name: 'From a file…' }))
+    await waitFor(() => expect(importFile).toHaveBeenCalledExactlyOnceWith('p-1'))
+    expect(browserProfiles).not.toHaveBeenCalled()
+  })
+
+  it('opens for neither until the storage warning is acknowledged', async () => {
+    encryptionAvailable = false
+    renderSection()
+    const acknowledge = await screen.findByTestId('persona-unprotected-acknowledge')
+    fireEvent.click(screen.getByTestId('persona-import'))
+    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.click(acknowledge)
+    await openMenu()
+    expect(screen.getByRole('menu')).toBeTruthy()
+  })
+})
+
+describe('the browser import dialog', () => {
+  it('chooses the one profile, ticks nothing, and imports the ticked sites alone', async () => {
+    await openDialog()
+    const first = await site('example.com')
+    expect(screen.getByTestId('browser-import-profile').textContent).toBe(
+      'From the Firefox profile default-release'
+    )
+    expect(browserSites).toHaveBeenCalledExactlyOnceWith('f1')
+    const list = screen.getByRole('list', { name: 'Sites' })
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+    ).toEqual(['example.com 3 cookies', 'example.net 1 cookie', 'forum.test 2 cookies'])
+    expect(within(list).getAllByRole('checkbox', { checked: false })).toHaveLength(3)
+    expect(submit().disabled).toBe(true)
+    expect(submit().textContent).toBe('Import sites')
+    expect(status()).toBe('3 sites, none ticked.')
+
+    fireEvent.click(first)
+    expect(submit().textContent).toBe('Import 1 site')
+    fireEvent.click(await site('forum.test'))
+    fireEvent.click(await site('example.net'))
+    fireEvent.click(await site('example.net'))
+    expect(submit().textContent).toBe('Import 2 sites')
+    expect(status()).toBe('3 sites, 2 ticked.')
+
+    fireEvent.click(submit())
+    await closed()
+    expect(importFromBrowser).toHaveBeenCalledExactlyOnceWith({
+      personaId: 'p-1',
+      profileId: 'f1',
+      sites: ['example.com', 'forum.test']
+    })
+    expect(screen.getByTestId('persona-import-summary').textContent).toMatch(
+      /^Imported just now into the in-app session\./
+    )
+  })
+
+  it('reads no site until one of several profiles is chosen, and starts over for another', async () => {
+    browserProfiles.mockResolvedValue([MAIN, WORK])
+    await openDialog()
+    const work = await screen.findByRole('radio', { name: 'Work' })
+    expect(screen.getAllByRole('radio', { checked: false })).toHaveLength(2)
+    expect(browserSites).not.toHaveBeenCalled()
+    expect(submit().disabled).toBe(true)
+
+    fireEvent.click(work)
+    fireEvent.click(await site('example.com'))
+    fireEvent.click(alone())
+    expect(browserSites.mock.calls).toEqual([['f2']])
+
+    fireEvent.click(screen.getByRole('radio', { name: 'default-release' }))
+    expect((await site('example.com')).checked).toBe(false)
+    expect(alone().checked).toBe(false)
+    expect(submit().disabled).toBe(true)
+  })
+
+  it('searches the sites, and keeps a ticked one that the search hides', async () => {
+    await openDialog()
+    fireEvent.click(await site('example.com'))
+    const search = screen.getByRole('textbox', { name: 'Search sites' })
+    fireEvent.change(search, { target: { value: ' FORUM ' } })
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toContain(
+      'forum.test 2 cookies'
+    )
+    expect(screen.queryByRole('checkbox', { name: /^example.com/ })).toBeNull()
+    expect(status()).toBe('1 of 3 sites shown, 1 ticked.')
+    expect(submit().textContent).toBe('Import 1 site')
+    fireEvent.change(search, { target: { value: 'nowhere' } })
+    expect(screen.getByText('No site matches.')).toBeTruthy()
+  })
+
+  it('imports every site only under the statement, and brings the ticks back without it', async () => {
+    await openDialog()
+    fireEvent.click(await site('example.com'))
+    fireEvent.click(alone())
+    expect((await site('forum.test')).checked).toBe(true)
+    expect(submit().textContent).toBe('Import all 3 sites')
+    expect(status()).toBe('3 sites, all ticked.')
+    // The list does not change what "every site" means.
+    fireEvent.click(await site('forum.test'))
+    expect((await site('forum.test')).checked).toBe(true)
+
+    fireEvent.click(alone())
+    expect((await site('forum.test')).checked).toBe(false)
+    expect((await site('example.com')).checked).toBe(true)
+    expect(submit().textContent).toBe('Import 1 site')
+
+    fireEvent.click(alone())
+    fireEvent.click(submit())
+    await waitFor(() =>
+      expect(importFromBrowser).toHaveBeenCalledExactlyOnceWith({
+        personaId: 'p-1',
+        profileId: 'f1',
+        everySite: true,
+        profileServesPersonaAlone: true
+      })
+    )
+  })
+
+  it('asks for Firefox to be closed, and reads again on Try again', async () => {
+    browserSites.mockRejectedValueOnce(FIREFOX_OPEN)
+    await openDialog()
+    const problem = await screen.findByTestId('browser-import-problem')
+    expect(within(problem).getByRole('alert').textContent).toBe(
+      "Close Firefox to continue. Birdbrain can't read its cookies while it is open."
+    )
+    expect(screen.queryByTestId('browser-import-empty')).toBeNull()
+    expect(submit().disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await site('example.com')).toBeTruthy()
+    expect(screen.queryByTestId('browser-import-problem')).toBeNull()
+  })
+
+  it.each([
+    [
+      'a profile main cannot read',
+      refusal('COOKIE_STORE_UNREADABLE', 'Main says so.'),
+      'Main says so.'
+    ],
+    [
+      'any other failure',
+      new Error('secret path'),
+      'Birdbrain could not read this browser profile.'
+    ]
+  ])('shows %s as its own problem, not as empty', async (_, error, text) => {
+    browserSites.mockRejectedValue(error)
+    await openDialog()
+    expect((await screen.findByTestId('browser-import-problem')).textContent).toBe(
+      `${text}Try again`
+    )
+    expect(screen.queryByTestId('browser-import-empty')).toBeNull()
+  })
+
+  it('says when a profile has nothing to import, and when the profiles cannot be looked for', async () => {
+    browserSites.mockResolvedValue([])
+    await openDialog()
+    expect((await screen.findByTestId('browser-import-empty')).textContent).toBe(
+      'This profile has no cookies that can be imported. Those kept in a Firefox container can’t be.'
+    )
+    cleanup()
+    browserProfiles.mockRejectedValue(new Error('ipc down'))
+    await openDialog()
+    expect((await screen.findByTestId('browser-import-problem')).textContent).toBe(
+      'Birdbrain could not look for Firefox profiles.Try again'
+    )
+    expect(screen.queryByTestId('browser-import-none')).toBeNull()
+  })
+
+  it.each([
+    ['Win32', true],
+    ['Linux x86_64', false]
+  ])('offers a file when %s has no Firefox profile', async (platform, namesChrome) => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
+    browserProfiles.mockResolvedValue([])
+    await openDialog()
+    const none = await screen.findByTestId('browser-import-none')
+    expect(none.textContent).toMatch(/^Birdbrain found no Firefox profile with cookies/)
+    expect(none.textContent?.includes('Chrome and Edge do not let')).toBe(namesChrome)
+    fireEvent.click(within(none).getByRole('button', { name: 'Import from a file…' }))
+    await closed()
+    await waitFor(() => expect(importFile).toHaveBeenCalledExactlyOnceWith('p-1'))
+  })
+
+  it('keeps the ticked sites over a refused import, and shows why', async () => {
+    importFromBrowser.mockRejectedValueOnce(
+      refusal('PERSONA_BROWSER_OPEN', "Not imported. Ada's launched browser is open.")
+    )
+    await openDialog()
+    fireEvent.click(await site('example.com'))
+    fireEvent.click(submit())
+    expect((await screen.findByTestId('browser-import-refused')).textContent).toBe(
+      "Not imported. Ada's launched browser is open."
+    )
+    expect(submit().textContent).toBe('Import 1 site')
+    fireEvent.click(submit())
+    await closed()
+    expect(importFromBrowser).toHaveBeenCalledTimes(2)
+    expect(screen.queryByTestId('persona-import-error')).toBeNull()
+  })
+
+  it('leaves the outcome to the row when it is closed while the import runs', async () => {
+    let finish: (result: PersonaBrowserImportResult) => void = () => undefined
+    importFromBrowser.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+    await openDialog()
+    fireEvent.click(await site('example.com'))
+    fireEvent.click(submit())
+    await waitFor(() => expect(submit().textContent).toBe('Importing'))
+    expect(submit().disabled).toBe(true)
+    fireEvent.click(await site('forum.test'))
+    expect((await site('forum.test')).checked).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await closed()
+    expect(screen.getByTestId('persona-import').textContent).toBe('Importing')
+    finish(DONE)
+    expect(await screen.findByTestId('persona-import-summary')).toBeTruthy()
+  })
+
+  it('changes nothing when it is closed before the import, and reads again when reopened', async () => {
+    await openDialog()
+    fireEvent.click(await site('example.com'))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await closed()
+    expect(importFromBrowser).not.toHaveBeenCalled()
+    await openMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'From a browser…' }))
+    expect((await site('example.com')).checked).toBe(false)
+    expect(browserSites).toHaveBeenCalledTimes(2)
+  })
+
+  it('makes the list one Tab stop that the arrow keys walk', async () => {
+    await openDialog()
+    const first = await site('example.com')
+    const last = await site('forum.test')
+    const stops = () =>
+      within(screen.getByRole('list', { name: 'Sites' }))
+        .getAllByRole('checkbox')
+        .filter((box) => box.tabIndex === 0)
+    expect(stops()).toEqual([first])
+    first.focus()
+    for (const [key, target] of [
+      ['ArrowUp', first],
+      ['End', last],
+      ['ArrowDown', last],
+      ['Home', first],
+      ['ArrowDown', await site('example.net')]
+    ] as const) {
+      fireEvent.keyDown(document.activeElement as Element, { key })
+      expect(document.activeElement).toBe(target)
+      expect(stops()).toEqual([target])
+    }
+  })
+})
+
+describe("the row's summary of a browser import", () => {
+  async function summaryOf(result: Partial<PersonaBrowserImportResult>) {
+    importFromBrowser.mockResolvedValueOnce({ ...DONE, ...result })
+    await openDialog()
+    fireEvent.click(await site('example.com'))
+    fireEvent.click(submit())
+    return screen.findByTestId('persona-import-summary')
+  }
+
+  it.each([
+    [1, '1 cookie was left out, because Firefox keeps it in a container'],
+    [5, '5 cookies were left out, because Firefox keeps them in a container']
+  ])('says that %i were left out', async (isolated, text) => {
+    expect((await summaryOf({ isolated })).textContent).toContain(text)
+  })
+
+  it('says so as well when nothing was imported', async () => {
+    const summary = await summaryOf({
+      accepted: 0,
+      rejected: [{ line: 1, reason: 'expired' }],
+      profiles: { state: 'not-seeded', reason: 'no-cookies' },
+      isolated: 2
+    })
+    expect(summary.textContent).toContain('Imported 0 cookies just now, 1 skipped (1 expired).')
+    expect(summary.textContent).toContain('2 cookies were left out')
+  })
+
+  it('counts skipped cookies, not lines of a file', async () => {
+    await summaryOf({ rejected: [{ line: 1, reason: 'expired' }] })
+    await closed()
+    fireEvent.click(screen.getByTestId('persona-import-details'))
+    const panel = await screen.findByTestId('persona-import-details-panel')
+    expect(panel.textContent).toContain('1 cookie skipped: 1 expired.')
+    expect(panel.textContent).not.toContain('of the file')
+  })
+})

@@ -806,6 +806,31 @@ export interface PersonaImportResult {
   profiles: PersonaProfilesResult
 }
 
+// An installed browser a Persona's cookies can come from (#541, ADR-0052).
+export type ImportBrowser = 'firefox'
+
+// One profile of such a browser. `id` names it to main and holds no path.
+export interface BrowserImportProfile {
+  id: string
+  browser: ImportBrowser
+  // What the browser calls the profile.
+  name: string
+}
+
+// A site the profile has cookies for, as a registrable domain, with how many, expired ones
+// included and isolated ones not. Nothing else about the cookies reaches the renderer.
+export interface BrowserImportSite {
+  site: string
+  cookies: number
+}
+
+// `isolated` counts the picked sites' cookies that were left out because the browser keeps them
+// apart, by container or by the site they were set under. A `line` in `rejected` is a place among
+// the rows that were read.
+export interface PersonaBrowserImportResult extends PersonaImportResult {
+  isolated: number
+}
+
 // One browser family's Persona profile in an import (#1833), named by the browser the seeding
 // launch started. `rejected` holds only the lines that browser refused (`rejected-by-session`).
 export type PersonaProfileStore =

@@ -75,6 +75,7 @@ import {
   describePersona,
   openRenderSession,
   getPersonaStorageState,
+  importBrowserCookies,
   importCookies,
   partitionForPersona,
   PersonaNotFoundError,
@@ -84,7 +85,7 @@ import {
 } from '@main/services/persona/personaSessions'
 import type { PersonaProfilesResult } from '@shared/types'
 import { openPersonaProfile, personaProfileDir } from '@main/services/launchedBrowser/profiles'
-import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
+import { UnsupportedCookieFileError, type ImportedCookie } from '@main/services/persona/cookieFiles'
 import { logger } from '@main/services/logger'
 
 const FIXTURES = join(process.cwd(), 'tests/fixtures/cookies')
@@ -153,6 +154,61 @@ describe('partitionForPersona / cookieUrl', () => {
     expect(cookieUrl({ domain: 'forum.example.org', path: '/threads', secure: false })).toBe(
       'http://forum.example.org/threads'
     )
+  })
+})
+
+describe('importBrowserCookies', () => {
+  const cookie: ImportedCookie = {
+    line: 1,
+    name: 'sid',
+    value: 'INVENTED-browser',
+    domain: '.example.com',
+    hostOnly: false,
+    path: '/',
+    secure: true,
+    httpOnly: true,
+    expirationDate: 4102444800,
+    sameSite: 'lax'
+  }
+
+  it('loads the cookies as a file import does, and carries the isolated count', async () => {
+    const p = createPersona({ label: 'browser' })
+    ctl.rejectNames.add('refused')
+    const cookies = [cookie, { ...cookie, line: 3, name: 'refused' }]
+    const read = vi.fn(() => ({
+      cookies,
+      rejected: [{ line: 2, reason: 'expired' as const }],
+      isolated: 4
+    }))
+    const seedProfiles = vi.fn(async () => NO_BROWSER)
+    const result = await importBrowserCookies(p.id, read, { ...deps, seedProfiles })
+    expect(read).toHaveBeenCalledExactlyOnceWith(NOW)
+    expect(result).toMatchObject({
+      accepted: 1,
+      rejected: [
+        { line: 2, reason: 'expired' },
+        { line: 3, reason: 'rejected-by-session' }
+      ],
+      isolated: 4,
+      profiles: NO_BROWSER
+    })
+    expect(seedProfiles).toHaveBeenCalledExactlyOnceWith(cookies)
+    expect(await cookiesOn(p.id)).toMatchObject([{ name: 'sid', value: 'INVENTED-browser' }])
+    expect(getPersona(p.id)).toMatchObject({ lastImportCount: 1 })
+  })
+
+  it('changes nothing when the read is refused, or the Persona is gone', async () => {
+    const p = createPersona({ label: 'refused' })
+    const refusal = new Error('refused')
+    const read = vi.fn(() => {
+      throw refusal
+    })
+    await expect(importBrowserCookies(p.id, read, deps)).rejects.toBe(refusal)
+    expect(getPersona(p.id)).toMatchObject({ lastImportAt: null, lastImportCount: null })
+    expect(ctl.opened).toEqual([])
+    read.mockClear()
+    await expect(importBrowserCookies('missing', read, deps)).rejects.toThrow(PersonaNotFoundError)
+    expect(read).not.toHaveBeenCalled()
   })
 })
 

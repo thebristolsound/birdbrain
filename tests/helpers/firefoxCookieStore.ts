@@ -70,3 +70,23 @@ export function writeProfilesIni(folder: string, profiles: readonly [string, str
     [install, ...sections, '[General]\nStartWithLastProfile=1\nVersion=2\n'].join('\n')
   )
 }
+
+// The database of a group of profiles, each `[path, name]`, with the columns Firefox gives it.
+export function writeProfileGroup(
+  folder: string,
+  storeId: string,
+  profiles: readonly [string, string][]
+): void {
+  mkdirSync(join(folder, 'Profile Groups'), { recursive: true })
+  const db = new Database(join(folder, 'Profile Groups', `${storeId}.sqlite`))
+  try {
+    db.pragma('journal_mode = WAL')
+    db.exec(`CREATE TABLE Profiles (
+      id INTEGER NOT NULL, path TEXT NOT NULL UNIQUE, name TEXT NOT NULL, avatar TEXT NOT NULL,
+      themeId TEXT NOT NULL, themeFg TEXT NOT NULL, themeBg TEXT NOT NULL, PRIMARY KEY(id))`)
+    const insert = db.prepare(`INSERT INTO Profiles VALUES (NULL, ?, ?, 'star', '', '', '')`)
+    for (const profile of profiles) insert.run(...profile)
+  } finally {
+    db.close()
+  }
+}

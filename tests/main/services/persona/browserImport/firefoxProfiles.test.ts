@@ -3,7 +3,7 @@ import { spawn } from 'child_process'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { writeProfilesIni } from '../../../../helpers/firefoxCookieStore'
+import { writeProfileGroup, writeProfilesIni } from '../../../../helpers/firefoxCookieStore'
 import {
   firefoxProfileInUse,
   listFirefoxProfiles
@@ -86,6 +86,51 @@ describe('listFirefoxProfiles', () => {
       ].join('\n')
     )
     expect(list('linux').map(({ name }) => name)).toEqual(['Absolute'])
+  })
+})
+
+// Profiles made from Firefox's own profile menu, which `profiles.ini` holds one section for.
+describe('a group of profiles', () => {
+  const folder = () => join(home, '.mozilla/firefox')
+
+  function group(storeId: string): void {
+    mkdirSync(folder(), { recursive: true })
+    writeFileSync(
+      join(folder(), 'profiles.ini'),
+      `[Profile0]\nName=default-release\nIsRelative=1\nPath=b.work\nStoreID=${storeId}\n`
+    )
+    cookieFile('.mozilla/firefox/b.work')
+  }
+
+  it('lists each by its own name, not by the name of the section', () => {
+    group('0c8d1f2a')
+    const first = cookieFile('.mozilla/firefox/a.default-release')
+    const outside = cookieFile('elsewhere')
+    mkdirSync(join(folder(), 'c.empty'))
+    writeProfileGroup(folder(), '0c8d1f2a', [
+      ['a.default-release', 'Original profile'],
+      ['b.work', 'Work'],
+      ['c.empty', 'Never used'],
+      ['../../elsewhere', 'Moved']
+    ])
+    expect(list('linux').map(({ name, cookieFile: file }) => [name, file])).toEqual([
+      ['Original profile', first],
+      ['Work', join(folder(), 'b.work/cookies.sqlite')],
+      ['Moved', outside]
+    ])
+    expect(readdirSync(join(folder(), 'Profile Groups'))).toEqual(['0c8d1f2a.sqlite'])
+  })
+
+  it.each([
+    ['is missing', '0c8d1f2a'],
+    ['is damaged', 'damaged'],
+    ['has a name that is a path', '../0c8d1f2a']
+  ])('names the one profile it knows by its folder when the database %s', (_, storeId) => {
+    group(storeId)
+    mkdirSync(join(folder(), 'Profile Groups'))
+    writeFileSync(join(folder(), 'Profile Groups/damaged.sqlite'), 'x'.repeat(4096))
+    writeProfileGroup(join(folder(), 'x'), '0c8d1f2a', [['b.work', 'Not this one']])
+    expect(list('linux').map(({ name }) => name)).toEqual(['b.work'])
   })
 })
 

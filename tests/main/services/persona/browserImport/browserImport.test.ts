@@ -205,6 +205,19 @@ describe('readBrowserCookies', () => {
     })
   })
 
+  // A sign-in kept in a container is often on another host of the site than the ordinary cookies.
+  it.each([[['example.com']], ['every' as const]])(
+    'counts isolated cookies on a host that has no other, for %j',
+    (picked) => {
+      store([
+        cookie('.example.com'),
+        { ...cookie('accounts.example.com'), originAttributes: '^userContextId=2' },
+        { ...cookie('mail.example.com'), originAttributes: '^userContextId=3' }
+      ])
+      expect(read(picked)).toMatchObject({ cookies: [{ name: 'sid' }], isolated: 2 })
+    }
+  )
+
   it.each([
     [14, LATER],
     [15, LATER],

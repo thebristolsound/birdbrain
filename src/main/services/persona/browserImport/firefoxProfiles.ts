@@ -1,7 +1,8 @@
 import { closeSync, existsSync, openSync, readdirSync, readFileSync } from 'fs'
 import { homedir } from 'os'
-import { isAbsolute, join, relative, resolve } from 'path'
+import { basename, isAbsolute, join, relative, resolve } from 'path'
 import Database from 'better-sqlite3'
+import { readInMemory } from '@main/services/persona/browserImport/cookieStore'
 
 // The Firefox profiles on this computer (#2947). Finding them starts no browser and writes
 // nothing.
@@ -82,6 +83,44 @@ function profileDirOf(section: Map<string, string>, folder: string): string | nu
   return inside === '' || inside.startsWith('..') || isAbsolute(inside) ? null : dir
 }
 
+// The profiles made from Firefox's own profile menu. They are in a database that the section's
+// `StoreID` names, and not in `profiles.ini`: there the whole group has one section, whose path
+// moves to the group's default profile while its name stays. A change Firefox has not yet moved
+// out of its write-ahead log is missed until it closes.
+function groupProfiles(folder: string, storeId: string): { name: string; profileDir: string }[] {
+  if (!/^[\w-]+$/.test(storeId)) return []
+  try {
+    return readInMemory(join(folder, 'Profile Groups', `${storeId}.sqlite`), (db) =>
+      (db.prepare('SELECT path, name FROM Profiles ORDER BY id').all() as GroupRow[]).map(
+        ({ path, name }) => ({ name, profileDir: resolve(folder, path) })
+      )
+    )
+  } catch {
+    return []
+  }
+}
+
+interface GroupRow {
+  path: string
+  name: string
+}
+
+// The profiles one section stands for. A group's own section is named by its folder, because its
+// name can be that of another profile of the group.
+function profilesOf(
+  section: Map<string, string>,
+  folder: string
+): { name: string | undefined; profileDir: string }[] {
+  const profileDir = profileDirOf(section, folder)
+  const storeId = section.get('storeid')
+  const own = profileDir === null ? [] : [{ name: section.get('name'), profileDir }]
+  if (!storeId) return own
+  return [
+    ...groupProfiles(folder, storeId),
+    ...own.map((entry) => ({ ...entry, name: basename(entry.profileDir) }))
+  ]
+}
+
 // Every profile that has a cookie database, once each, by the name Firefox gives it.
 export function listFirefoxProfiles(deps: ProfileSearchDeps = {}): FirefoxProfile[] {
   const found = new Map<string, FirefoxProfile>()
@@ -92,13 +131,11 @@ export function listFirefoxProfiles(deps: ProfileSearchDeps = {}): FirefoxProfil
     } catch {
       continue
     }
-    for (const section of profileSections(ini)) {
-      const profileDir = profileDirOf(section, folder)
-      if (profileDir === null || found.has(profileDir)) continue
+    const listed = profileSections(ini).flatMap((section) => profilesOf(section, folder))
+    for (const { name, profileDir } of listed) {
       const cookieFile = join(profileDir, 'cookies.sqlite')
-      if (!existsSync(cookieFile)) continue
-      const name = section.get('name')?.trim() || 'Firefox'
-      found.set(profileDir, { name, profileDir, cookieFile })
+      if (found.has(profileDir) || !existsSync(cookieFile)) continue
+      found.set(profileDir, { name: name?.trim() || 'Firefox', profileDir, cookieFile })
     }
   }
   return [...found.values()]

@@ -817,8 +817,8 @@ export interface BrowserImportProfile {
   name: string
 }
 
-// A site the profile has cookies for, as a registrable domain, with how many an import could
-// take. Nothing else about the cookies reaches the renderer.
+// A site the profile has cookies for, as a registrable domain, with how many, expired ones
+// included and isolated ones not. Nothing else about the cookies reaches the renderer.
 export interface BrowserImportSite {
   site: string
   cookies: number

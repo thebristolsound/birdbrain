@@ -58,31 +58,41 @@ const MAX_COOKIE_STORE_BYTES = 256 * 1024 * 1024
 const hasUnfinishedChange = (file: string): boolean =>
   ['-journal', '-wal'].some((end) => existsSync(file + end) && statSync(file + end).size > 0)
 
-// Runs `read` over the database. The lock is checked before the file is read and after, because
-// the browser can start or close in between.
+// Runs `read` over a copy of a browser's database that is in memory alone.
+export function readInMemory<T>(path: string, read: (db: Database.Database) => T): T {
+  const file = readFileSync(path)
+  // Bytes 18 and 19 say whether the file uses a write-ahead log, which a database in memory
+  // cannot.
+  if (file[18] === 2 && file[19] === 2) file.fill(1, 18, 20)
+  const db = new Database(file, { readonly: true })
+  try {
+    // A sort that outgrows SQLite's cache would otherwise write rows to a temporary file.
+    db.pragma('temp_store = MEMORY')
+    return read(db)
+  } finally {
+    db.close()
+  }
+}
+
+// Runs `read` over a cookie database. The lock is checked before the file is read and after,
+// because the browser can start or close in between.
 export function withCookieStore<T>(
   { cookieFile, inUse }: CookieStoreSource,
   read: (db: Database.Database) => T
 ): T {
-  let db: Database.Database | undefined
   try {
     if (inUse()) throw new BrowserImportError('SOURCE_BROWSER_RUNNING')
     if (statSync(cookieFile).size > MAX_COOKIE_STORE_BYTES) {
       throw new BrowserImportError('COOKIE_STORE_UNREADABLE')
     }
-    const file = readFileSync(cookieFile)
-    if (inUse()) throw new BrowserImportError('SOURCE_BROWSER_RUNNING')
-    if (hasUnfinishedChange(cookieFile)) throw new BrowserImportError('COOKIE_STORE_UNREADABLE')
-    // Bytes 18 and 19 say whether the file uses a write-ahead log, which a database in memory
-    // cannot. The log is absent or empty here, so the file holds everything.
-    if (file[18] === 2 && file[19] === 2) file.fill(1, 18, 20)
-    db = new Database(file, { readonly: true })
-    return read(db)
+    return readInMemory(cookieFile, (db) => {
+      if (inUse()) throw new BrowserImportError('SOURCE_BROWSER_RUNNING')
+      if (hasUnfinishedChange(cookieFile)) throw new BrowserImportError('COOKIE_STORE_UNREADABLE')
+      return read(db)
+    })
   } catch (err) {
     if (err instanceof BrowserImportError) throw err
     throw new BrowserImportError('COOKIE_STORE_UNREADABLE')
-  } finally {
-    db?.close()
   }
 }
 
@@ -107,6 +117,13 @@ export function sitesOf(hosts: readonly HostCount[]): BrowserImportSite[] {
   return [...counts]
     .map(([site, cookies]) => ({ site, cookies }))
     .sort((a, b) => (a.site < b.site ? -1 : 1))
+}
+
+// How many of these cookies belong to a picked site, whichever of its hosts set them.
+export function countOfPicked(hosts: readonly HostCount[], sites: PickedSites): number {
+  return hosts
+    .filter(({ host }) => sites === 'every' || sites.includes(siteOf(host)))
+    .reduce((total, { cookies }) => total + cookies, 0)
 }
 
 // The hosts to put in the query's filter. Throws for a pick that is empty or that the profile

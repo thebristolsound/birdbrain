@@ -293,15 +293,16 @@ does not carry over to the background session.
 ### Where a Persona's cookies come from
 
 An import reads a cookie file you chose, or the cookie database of a Firefox
-profile on this computer. Firefox stores cookie values unencrypted and asks
-nobody before another program reads them, so Birdbrain's own dialog is the only
-consent for that import. Any other program running as you can read the same
+profile on this computer. A regular Firefox stores cookie values unencrypted and
+asks nobody before another program reads them, so Birdbrain's own dialog is the
+only consent for that import. Any other program running as you can read the same
 database without asking.
 
-- **What is read.** Birdbrain opens the database when the import dialog shows
-  that profile, and only while Firefox is closed. It reads the whole file into
-  memory, takes the cookies of the sites you ticked from it, and writes no copy
-  to disk.
+- **What is read.** Birdbrain reads the database twice: to list its sites, as
+  soon as the import dialog opens with one profile or you choose one of several,
+  and again when you import. It does so only while Firefox is closed. Each time
+  it reads the whole file into memory and writes no copy to disk. It imports the
+  cookies of the sites you ticked and no others.
 - **What the screen shows.** The dialog lists the names of the sites the profile
   has cookies for. Anyone who can see your screen can then see where that profile
   has been. Birdbrain saves no list of them.

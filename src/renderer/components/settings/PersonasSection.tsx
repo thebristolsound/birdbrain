@@ -461,6 +461,7 @@ function PersonaRow({
 }: PersonaRowProps) {
   const { update } = usePersonasMutations()
   const [label, setLabel] = useState(persona.label)
+  const [menuOpen, setMenuOpen] = useState(false)
   const cookies = useQuery(personaCookiesQueryOptions(persona.id))
   const recorded = recordedImport(persona, nowMs)
   // A failed read shows as unreadable even while an earlier answer is cached.
@@ -495,14 +496,17 @@ function PersonaRow({
           onBlur={() => void commitRename()}
           className="flex-1 bg-surface"
         />
-        <Menu>
+        <Menu open={menuOpen && !importing} onOpenChange={setMenuOpen}>
           <MenuTrigger asChild>
             <Button
               variant="outline"
               data-testid="persona-import"
-              disabled={importBlocked || importing}
+              disabled={importBlocked}
+              // Not `disabled`, so that a dialog closed during an import can hand focus back here.
+              aria-disabled={importing || undefined}
               aria-describedby={status?.hint ? statusId : undefined}
               className={cn(
+                importing && 'opacity-50',
                 status?.hint === 'expiring' &&
                   'ring-2 ring-accent ring-offset-2 ring-offset-surface'
               )}

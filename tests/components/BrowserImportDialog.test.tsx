@@ -46,6 +46,7 @@ let browserSites: ReturnType<typeof vi.fn>
 let importFromBrowser: ReturnType<typeof vi.fn>
 let importFile: ReturnType<typeof vi.fn>
 let encryptionAvailable: boolean
+let queryClient: QueryClient
 
 beforeEach(() => {
   encryptionAvailable = true
@@ -77,10 +78,9 @@ function renderSection() {
       list: vi.fn(async () => [])
     }
   })
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={queryClient}>
       <PersonasSection nowMs={Date.UTC(2026, 11, 1, 12)} />
     </QueryClientProvider>
   )
@@ -242,6 +242,7 @@ describe('the browser import dialog', () => {
     expect(screen.queryByTestId('browser-import-empty')).toBeNull()
     expect(submit().disabled).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(document.activeElement).toBe(screen.getByTestId('browser-import-status'))
     expect(await site('example.com')).toBeTruthy()
     expect(screen.queryByTestId('browser-import-problem')).toBeNull()
   })
@@ -270,7 +271,8 @@ describe('the browser import dialog', () => {
     browserSites.mockResolvedValue([])
     await openDialog()
     expect((await screen.findByTestId('browser-import-empty')).textContent).toBe(
-      'This profile has no cookies that can be imported. Those kept in a Firefox container can’t be.'
+      'This profile has no cookies that can be imported. Firefox does not save a sign-in that ends ' +
+        'when it closes, and one kept in a Firefox container can’t be imported.'
     )
     cleanup()
     browserProfiles.mockRejectedValue(new Error('ipc down'))
@@ -320,12 +322,18 @@ describe('the browser import dialog', () => {
     fireEvent.click(await site('example.com'))
     fireEvent.click(submit())
     await waitFor(() => expect(submit().textContent).toBe('Importing'))
-    expect(submit().disabled).toBe(true)
+    fireEvent.click(submit())
+    expect(importFromBrowser).toHaveBeenCalledTimes(1)
     fireEvent.click(await site('forum.test'))
     expect((await site('forum.test')).checked).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     await closed()
-    expect(screen.getByTestId('persona-import').textContent).toBe('Importing')
+    const row = screen.getByTestId('persona-import')
+    expect(row.textContent).toBe('Importing')
+    expect(row.getAttribute('aria-disabled')).toBe('true')
+    await waitFor(() => expect(document.activeElement).toBe(row))
+    fireEvent.click(row)
+    expect(screen.queryByRole('menu')).toBeNull()
     finish(DONE)
     expect(await screen.findByTestId('persona-import-summary')).toBeTruthy()
   })
@@ -340,6 +348,122 @@ describe('the browser import dialog', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'From a browser…' }))
     expect((await site('example.com')).checked).toBe(false)
     expect(browserSites).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the names of the sites no longer than it is open', async () => {
+    await openDialog()
+    await site('example.com')
+    const held = () =>
+      queryClient
+        .getQueryCache()
+        .findAll({ queryKey: ['browserImport'] })
+        .map(({ queryKey }) => queryKey[1])
+    expect(held()).toEqual(['profiles', 'sites'])
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await closed()
+    await waitFor(() => expect(held()).toEqual([]))
+  })
+
+  it('reads the sites again after a refusal, and drops a ticked one that has gone', async () => {
+    const gone = 'The browser no longer has cookies for a picked site.'
+    importFromBrowser.mockRejectedValueOnce(refusal('SITE_UNKNOWN', gone))
+    await openDialog()
+    fireEvent.click(await site('example.com'))
+    fireEvent.click(await site('forum.test'))
+    browserSites.mockResolvedValue(SITES.slice(0, 2))
+    fireEvent.click(submit())
+    const refused = await screen.findByTestId('browser-import-refused')
+    expect([refused.getAttribute('role'), refused.textContent]).toEqual(['alert', gone])
+    await waitFor(() => expect(submit().textContent).toBe('Import 1 site'))
+    expect(screen.queryByRole('checkbox', { name: /^forum.test/ })).toBeNull()
+    fireEvent.click(submit())
+    await closed()
+    expect(importFromBrowser.mock.calls[1][0].sites).toEqual(['example.com'])
+  })
+
+  it('asks for Firefox to be closed when it was opened before the import, and keeps the ticks', async () => {
+    importFromBrowser.mockRejectedValueOnce(FIREFOX_OPEN)
+    await openDialog()
+    fireEvent.click(await site('example.com'))
+    browserSites.mockRejectedValueOnce(FIREFOX_OPEN)
+    fireEvent.click(submit())
+    const again = await screen.findByRole('button', { name: 'Try again' })
+    expect(screen.queryByTestId('browser-import-refused')).toBeNull()
+    fireEvent.click(again)
+    expect((await site('example.com')).checked).toBe(true)
+    expect(screen.queryByTestId('browser-import-refused')).toBeNull()
+    expect(submit().textContent).toBe('Import 1 site')
+  })
+
+  it('takes a refusal away with the profile it was about', async () => {
+    browserProfiles.mockResolvedValue([MAIN, WORK])
+    importFromBrowser.mockRejectedValueOnce(refusal('PERSONA_BROWSER_OPEN', 'Not imported.'))
+    await openDialog()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Work' }))
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Search sites' }), {
+      target: { value: 'example' }
+    })
+    fireEvent.click(await site('example.com'))
+    fireEvent.click(submit())
+    await screen.findByTestId('browser-import-refused')
+    fireEvent.click(screen.getByRole('radio', { name: 'default-release' }))
+    expect(await site('forum.test')).toBeTruthy()
+    expect(screen.queryByTestId('browser-import-refused')).toBeNull()
+  })
+
+  it('does not show the refusal of an earlier import when it is opened again', async () => {
+    importFromBrowser.mockRejectedValueOnce(refusal('PERSONA_BROWSER_OPEN', 'Not imported.'))
+    await openDialog()
+    fireEvent.click(await site('example.com'))
+    fireEvent.click(submit())
+    await screen.findByTestId('browser-import-refused')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await closed()
+    expect(screen.getByTestId('persona-import-error').textContent).toContain('Not imported.')
+    await openMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'From a browser…' }))
+    await site('example.com')
+    expect(screen.queryByTestId('browser-import-refused')).toBeNull()
+    expect(screen.queryByTestId('persona-import-error')).toBeNull()
+  })
+
+  it('keeps the keyboard inside while an import runs, and says that it runs', async () => {
+    browserProfiles.mockResolvedValue([MAIN, WORK])
+    importFromBrowser.mockReturnValueOnce(new Promise(() => undefined))
+    await openDialog()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Work' }))
+    fireEvent.click(await site('example.com'))
+    submit().focus()
+    fireEvent.click(submit())
+    await waitFor(() => expect(status()).toBe('Importing…'))
+    expect(document.activeElement).toBe(submit())
+    expect(submit().getAttribute('aria-disabled')).toBe('true')
+    for (const radio of screen.getAllByRole('radio')) {
+      expect((radio as HTMLInputElement).disabled).toBe(true)
+    }
+    expect(alone().disabled).toBe(true)
+    expect((await site('example.com')).getAttribute('aria-disabled')).toBe('true')
+    const visited = [1, 2, 3, 4].map(() => {
+      fireEvent.keyDown(document.activeElement as Element, { key: 'Tab' })
+      return document.activeElement
+    })
+    expect(visited).toEqual([
+      screen.getByRole('textbox', { name: 'Search sites' }),
+      await site('example.com'),
+      screen.getByRole('button', { name: 'Close' }),
+      submit()
+    ])
+  })
+
+  it('tells a screen reader how the list works and what the statement means', async () => {
+    await openDialog()
+    await site('example.com')
+    const described = (element: HTMLElement) =>
+      document.getElementById(element.getAttribute('aria-describedby') ?? '')?.textContent
+    expect(described(screen.getByRole('list', { name: 'Sites' }))).toMatch(/^The arrow keys move/)
+    expect(described(alone())).toMatch(/^Tick this to import every site\./)
+    expect(screen.getByTestId('browser-import-status').getAttribute('role')).toBe('status')
+    expect(screen.getByText(/^A sign-in that ends when Firefox closes can’t be/)).toBeTruthy()
   })
 
   it('makes the list one Tab stop that the arrow keys walk', async () => {

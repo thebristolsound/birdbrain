@@ -589,10 +589,12 @@ prove and what they do not.
 - **Import cookies** on a persona reads a cookie file you exported, or Firefox on this computer. For
   Firefox, choose the profile and tick the sites whose sign-ins you want to bring over. Birdbrain
   imports the cookies of those sites only, and keeps no copy of the file or of Firefox's own
-  database. Close Firefox first. Some sign-ins stay behind: Firefox does not keep one that ends when
-  it closes with its saved cookies, and Birdbrain leaves out cookies kept in a Firefox container and counts them. To
-  import every site at once, confirm that the Firefox profile is used only for this persona. On
-  Windows, Chrome and Edge do not let other programs read their cookies, so those need a cookie file.
+  database. Close Firefox first. To import every site at once, confirm that the Firefox profile is
+  used only for this persona. On Windows, Chrome and Edge do not let other programs read their
+  cookies, so those need a cookie file.
+- Some sign-ins stay behind in an import from Firefox. Firefox does not keep a sign-in that ends when
+  it closes with its saved cookies. Birdbrain leaves out a cookie kept in a Firefox container, or that
+  a site set for use inside one other site, and counts those.
 - When you restore a database that does not hold one of your personas, Birdbrain keeps that persona's
   sign-in on the computer, so that restoring a newer database brings the persona back signed in.
   In **Settings**, **Personas** lists each kept sign-in with the date it was last used. **Clear**

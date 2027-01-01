@@ -122,7 +122,9 @@ export const IMPORT_ID_MAPS_DIRECTORY = 'import-id-maps'
 // 2026-12-01), which a launched browser in port mode must state, and the
 // optional `claimedTimestamp` on `capture`, the time the extension claims
 // (#931), and the `timestamping` entry type, the state of the trusted
-// timestamping switch (#586), neither of which any build writes yet.
+// timestamping switch (#586), neither of which any build writes yet. v9 adds
+// `highlights` to the inventory's present screenshot part on `capture`: the
+// picture shows the Case's Selector highlights (#2952). No build writes it yet.
 //
 // A per-entry `schemaVersion` is the MINIMUM reader version that entry needs,
 // NOT this constant: appendManifestEntry stamps each entry from the per-type
@@ -130,7 +132,7 @@ export const IMPORT_ID_MAPS_DIRECTORY = 'import-id-maps'
 // shapes a schema-2 verifier can still read. That separation is what lets this
 // reader ship before anything writes a v3 entry — a distributed verifier must
 // never meet a version it cannot read before it has had the chance to update.
-export const MANIFEST_SCHEMA_VERSION = 8
+export const MANIFEST_SCHEMA_VERSION = 9
 
 // Default RFC 3161 trusted-timestamp authority (#120, decision D6/#112).
 // DigiCert's unauthenticated endpoint: no account/API key, and its root is

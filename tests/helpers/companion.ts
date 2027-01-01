@@ -88,10 +88,10 @@ export const COMPANION_CAPTURE_BODY = {
 }
 
 // The chain of a re-exported Shared Case (#1199, shape 1): another member's
-// schema-2 entry and the frozen companion entry, both signed by that member,
+// schema-2 entry and `memberBody`, both signed by that member,
 // then this installation's import carrying the member's key. Verify it under
 // this installation's key, which must already be initialised.
-export function reExportedCompanionChain(): string[] {
+export function reExportedChain(memberBody: Record<string, unknown>): string[] {
   const member = generateKeyPairSync('rsa', {
     modulusLength: 2048,
     publicKeyEncoding: { type: 'spki', format: 'pem' },
@@ -123,7 +123,7 @@ export function reExportedCompanionChain(): string[] {
   }
   const steps: Array<[Record<string, unknown>, (hash: string) => string]> = [
     [SCHEMA_2_CAPTURE_BODY, signByMember],
-    [COMPANION_CAPTURE_BODY, signByMember],
+    [memberBody, signByMember],
     [importBody, signEntryHash]
   ]
   let prevHash = ''
@@ -134,3 +134,6 @@ export function reExportedCompanionChain(): string[] {
     return JSON.stringify({ ...full, entryHash, signature: sign(entryHash) })
   })
 }
+
+// The same with the frozen companion entry.
+export const reExportedCompanionChain = (): string[] => reExportedChain(COMPANION_CAPTURE_BODY)

@@ -865,7 +865,7 @@ describe('manifest schema v2 + grandfathering', () => {
     // `exhibit`, `derivation`, `renumber`, `member-add`, `member-revoke`,
     // `merge` and `exclude` entry types. What it WRITES is a separate
     // question, pinned by MIN_READER_SCHEMA_VERSION below.
-    expect(MANIFEST_SCHEMA_VERSION).toBe(8)
+    expect(MANIFEST_SCHEMA_VERSION).toBe(9)
   })
 
   it('verifies a legacy v1 entry on chain + entryHash only (no signature)', () => {

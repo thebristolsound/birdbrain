@@ -225,7 +225,7 @@ describe('recordPdfDerivations (#1190)', () => {
       outputHash: METADATA_SHA256,
       outputPath: join(folder, `${id}_metadata.json`)
     })
-    expect(MANIFEST_SCHEMA_VERSION).toBe(8)
+    expect(MANIFEST_SCHEMA_VERSION).toBe(9)
     expect(verifyManifestChain(caseDir()).valid).toBe(true)
 
     expect(readFileSync(stored(text.outputPath as string))).toEqual(Buffer.from(TEXT))

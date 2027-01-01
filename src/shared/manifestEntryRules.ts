@@ -152,6 +152,12 @@ function carriesCompanionValue({ method, inventory, scrollToLoad }: RuleSubject)
   )
 }
 
+// The schema-9 value: a screenshot that shows the Selector highlights (#2952). A
+// Duplicate copies its source's inventory, so it is read whatever the method.
+function carriesHighlights({ inventory }: RuleSubject): boolean {
+  return inventory?.screenshot.present === true && inventory.screenshot.highlights !== undefined
+}
+
 // The Persona fields are schema 7 on `capture` and `exhibit` entries alike
 // (ADR-0030, amended 2026-10-31).
 const PERSONA = rule({
@@ -224,6 +230,13 @@ export const FIELD_RULES = {
       fields: [],
       carriesValue: carriesCompanionValue,
       refusal: 'the companion values on a capture entry require'
+    }),
+    // Read before any build writes it (ADR-0023).
+    highlights: rule({
+      minReader: 9,
+      fields: [],
+      carriesValue: carriesHighlights,
+      refusal: 'a screenshot with highlights on a capture entry requires'
     }),
     persona: PERSONA
   },

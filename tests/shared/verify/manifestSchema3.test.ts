@@ -309,12 +309,12 @@ describe('manifest schema 3 — frozen entry hashes', () => {
 })
 
 describe('manifest schema 3 — the schema', () => {
-  it('reads up to schema version 8', () => {
+  it('reads up to schema version 9', () => {
     // Bumped from 3 by the Shared Case entry types (#1509), to 5 by the Egress
     // fields (#1694), to 6 by the capture engine's fields (#1904), to 7 by the
     // launched browser and Persona fields (#1830) and to 8 by the browser
     // connection; the schema-3 answers below are unchanged by each.
-    expect(MANIFEST_SCHEMA_VERSION).toBe(8)
+    expect(MANIFEST_SCHEMA_VERSION).toBe(9)
   })
 
   it('knows exactly the fourteen entry types', () => {
@@ -673,14 +673,14 @@ describe('manifest schema 3 — the verifier-too-old outcome', () => {
 
   it('reports a typeless entry from a newer schema without inventing a type', () => {
     const chain = verify(
-      buildChain([CAPTURE_BODY, { caseId: CASE_ID, ...OPERATOR, schemaVersion: 9 }])
+      buildChain([CAPTURE_BODY, { caseId: CASE_ID, ...OPERATOR, schemaVersion: 10 }])
     )
     expect(chain.unsupported).toEqual({
       index: 1,
-      schemaVersionSeen: 9,
+      schemaVersionSeen: 10,
       supportedSchemaVersion: MANIFEST_SCHEMA_VERSION
     })
-    expect(chain.reason).toContain('states schema version 9')
+    expect(chain.reason).toContain('states schema version 10')
     expect(chain.reason).toContain('verifier too old')
   })
 

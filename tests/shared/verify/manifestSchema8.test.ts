@@ -115,8 +115,8 @@ function verify(lines: string[]) {
 }
 
 describe('manifest schema 8 - frozen entry hashes', () => {
-  it('reads up to schema version 8', () => {
-    expect(MANIFEST_SCHEMA_VERSION).toBe(8)
+  it('reads up to schema version 9', () => {
+    expect(MANIFEST_SCHEMA_VERSION).toBe(9)
   })
 
   it('leaves the canonical hashes of the schema-7 launched entries unchanged', () => {

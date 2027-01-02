@@ -29,14 +29,16 @@ export function readsAsToolReport(row: InventoryRow): row is ToolReportRow {
   return row.entity !== 'derived-file' && row.kind === 'attachment'
 }
 
-// The adapter's id and version in the form the design names its reading's Derivation by
+// The reader's id and version in the form the design names its reading's Derivation by
 // (`transform:<adapter id>.v<version>`, #2299 decision 9), after the tool it reads.
 export function adapterName({ tool, id, version }: AdapterDescription): string {
-  return `${tool} adapter ${id}.v${version}`
+  return `${tool} reader ${id}.v${version}`
 }
 
-export function adapterShortName({ tool, id, version }: AdapterDescription): string {
-  return `${tool} ${id}.v${version}`
+// What the tab calls a report: its tool and how many records it lists.
+export function reportName({ adapter, records }: ToolReportSuccess): string {
+  const count = records.length
+  return `${adapter.tool} report, ${count.toLocaleString('en-US')} ${count === 1 ? 'record' : 'records'}`
 }
 
 type AnyRefusal = Extract<ExhibitToolReportResult, { status: 'refused' }>['reason']
@@ -46,10 +48,9 @@ type FileRefusal = Exclude<AnyRefusal, ListRefusal>
 // A recorded list is never replaced by a preview, and one that cannot be shown is not an empty one
 // (frame 9).
 const LIST_REASONS: Record<ListRefusal, string> = {
-  'list-changed': 'The recorded list does not match its hash in the Manifest, so it is not shown.',
-  'list-missing': 'The recorded list is not on disk, so it is not shown.',
-  'list-unreadable':
-    'The recorded list is in a form this version of Birdbrain does not read, so it is not shown.'
+  'list-changed': 'The stored list does not match its hash in the Manifest, so it is not shown.',
+  'list-missing': 'The stored list is not on disk.',
+  'list-unreadable': 'This version of Birdbrain cannot read the stored list.'
 }
 
 const isListRefusal = (reason: AnyRefusal): reason is ListRefusal =>
@@ -57,14 +58,14 @@ const isListRefusal = (reason: AnyRefusal): reason is ListRefusal =>
 
 const FILE_REASONS: Record<Exclude<FileRefusal, 'not_found'>, string> = {
   changed: 'The stored file does not match its recorded hash.',
-  missing: 'The stored file is gone, so it cannot be checked against its recorded hash.',
+  missing: 'The stored file is not on disk.',
   unverified: 'The Manifest does not confirm this file.',
   unsupported:
-    'The Manifest holds an entry from a newer version of Birdbrain, so this file could not be checked.'
+    'This file could not be checked. The Manifest has an entry from a newer version of Birdbrain.'
 }
 
 const NOT_FOUND: Record<ToolReportRow['entity'], string> = {
-  'staged-file': 'The file is no longer in the Staging Pool.',
+  'staged-file': 'This file is no longer uncommitted. It may have been committed or discarded.',
   exhibit: 'This Exhibit is no longer in the Case.'
 }
 
@@ -72,24 +73,24 @@ const NOT_FOUND: Record<ToolReportRow['entity'], string> = {
 export function refusalReason(refusal: ToolReportRefusal): string {
   switch (refusal.kind) {
     case 'empty-file':
-      return 'The file is empty, so no tool can be told from it.'
+      return 'The file is empty.'
     case 'unknown-format':
-      return "Birdbrain reads Maigret's NDJSON report and Sherlock's CSV report."
+      return 'Birdbrain reads Maigret NDJSON reports and Sherlock CSV reports.'
     case 'ambiguous-format':
-      return 'More than one adapter claims this file.'
+      return 'The file matches more than one report format.'
     case 'invalid-record':
       return refusal.line === undefined
-        ? 'The adapter that claims this file could not read one of its lines.'
-        : `The adapter that claims this file could not read line ${refusal.line}.`
+        ? 'A line in the file could not be read.'
+        : `Line ${refusal.line} could not be read.`
     case 'size-limit':
-      return 'The file is over 32 MB, the limit for a tool report.'
+      return 'The file is over the 32 MB limit for tool reports.'
     case 'record-limit':
-      return 'The report holds more than 25,000 records, the limit for one reading.'
+      return 'The report has more than 25,000 records, the limit.'
   }
 }
 
 // No adapter recognized these files, or none was asked because the Manifest did not confirm the
-// file. Each says so in one line in Properties (accepted answer 4 on #2299), so that no Tool
+// file. Each says so in one line in Details (accepted answer 4 on #2299), so that no Tool
 // report tab shows on every ordinary attachment.
 const NO_TAB: ReadonlySet<ToolReportRefusal['kind'] | FileRefusal> = new Set([
   'empty-file',
@@ -119,7 +120,7 @@ export type ToolReportOutcome =
   // A recorded list that cannot be shown, which is no word on the report.
   | { place: 'unshown'; reason: string }
 
-export const NOT_READ = 'Not read as a tool report.'
+export const NOT_READ = 'Could not read this as a tool report.'
 
 // A pooled row's size is the one recorded at arrival. Main answers the size limit before it
 // compares hashes (#2421), so a file that arrived within the limit and is over it now is not
@@ -168,14 +169,14 @@ export function offersRecording(
 }
 
 /**
- * What Properties says of the reading: why a file has no Tool report tab, or, beside the button,
+ * What Details says of the reading: why a file has no Tool report tab, or, beside the button,
  * that the Case holds no reading of it.
  */
 export function propertiesLine(outcome: ToolReportOutcome, offered: boolean): string | undefined {
   if (outcome.place === 'properties' || (offered && outcome.place === 'refused')) {
-    return `${NOT_READ} ${outcome.reason}`
+    return `Not read as a tool report. ${outcome.reason}`
   }
-  return offered ? 'The list of this report is not recorded.' : undefined
+  return offered ? "This report's list is not stored." : undefined
 }
 
 // Why the reading of a report was not stored and signed. The other reasons a recorder can give
@@ -183,12 +184,12 @@ export function propertiesLine(outcome: ToolReportOutcome, offered: boolean): st
 const UNRECORDED: Partial<
   Record<Extract<ToolReportRecording, { status: 'unrecorded' }>['reason'], string>
 > = {
-  'other-member': 'Only the installation that added this Exhibit can record a reading.',
+  'other-member': 'Only the member who added this file can store its list.',
   operator_name_required: 'Set an Operator name in Settings.',
   'exhibit-unconfirmed': 'The Manifest does not confirm this file.',
-  'already-recorded': 'A reading by this adapter is in the Manifest already.'
+  'already-recorded': 'A list from this reader version is already stored.'
 }
-const STOPPED = 'An error stopped it, and the log names it.'
+const STOPPED = 'An error occurred. See the log.'
 
 /** Why a recording came to nothing, or null when the reading was recorded. */
 export function unrecordedReason(result: ToolReportRecording): string | null {
@@ -211,9 +212,9 @@ export function unrecordedReason(result: ToolReportRecording): string | null {
 export function similarNotice({ adapter, records }: ToolReportSuccess): string | null {
   const count = records.filter(({ similar }) => similar).length
   if (count === 0) return null
-  return count === 1
-    ? `${adapter.tool} marks 1 of these records as a page of similar names, not as an account.`
-    : `${adapter.tool} marks ${count.toLocaleString('en-US')} of these records as pages of similar names, not as accounts.`
+  return `${adapter.tool} marks ${count.toLocaleString('en-US')} of these as ${
+    count === 1 ? 'a similar name' : 'similar names'
+  }, not as the account searched for.`
 }
 
 export type RecordFilter = 'all' | 'new' | 'queued' | 'held' | 'no-address'

@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { TriangleAlert } from 'lucide-react'
 import type { Capture, TlsCertChainResult, TlsCertSummary } from '@shared/types'
 import { captureMethodFactsQueryOptions } from '@renderer/lib/api/captures'
 import {
@@ -9,13 +9,14 @@ import {
   boundTlsRows,
   connectionValue
 } from '@renderer/components/captures/captureMethodModel'
+import { formatExactUtc } from '@renderer/components/data/dataFormat'
+import { Fact, FactList, MoreDetails } from '@renderer/components/data/MoreDetails'
 import { FactValueText } from '@renderer/components/captures/CaptureMethodSection'
 
-// The response headers and the corroboration-only TLS chain a Capture
-// recorded (#119, #123). Both are read off the Capture row, which mirrors the
-// signed entry; the tab states what each is and is not. The Bound TLS Details
-// (#1816) are read from the signed entry itself, in a block of their own: they
-// describe the connection the render used, and the chain a later one.
+// What a Capture recorded of the connection, the site's certificate and the response (#119, #123).
+// The page connection is the Bound TLS Details (#1816), read from the signed entry itself; the
+// site certificate is the corroboration-only chain, fetched later over a connection of its own.
+// Each section says which it is, and the two never share one.
 
 export function parseHeaders(raw: string | undefined): Array<[string, string]> {
   if (!raw?.trim()) return []
@@ -45,15 +46,26 @@ export function hasHeadersOrTls(capture: Capture): boolean {
   )
 }
 
-export type CertRole = 'leaf' | 'intermediate' | 'root'
+export type CertRole = 'Site' | 'Intermediate' | 'Root'
 
-// The card's role pill (#1552), read from the chain alone: the re-fetch
-// records it leaf first, so position 0 is the leaf, a later certificate that
-// names itself as issuer is the root, and anything between is an
-// intermediate. Nothing here checks a signature.
+// A certificate's place in the chain (#1552), read from the chain alone: it is recorded leaf
+// first, so position 0 is the site's, a later certificate that names itself as issuer is the
+// root, and anything between is an intermediate. Nothing here checks a signature.
 export function certRole(cert: TlsCertSummary, index: number): CertRole {
-  if (index === 0) return 'leaf'
-  return cert.subject === cert.issuer ? 'root' : 'intermediate'
+  if (index === 0) return 'Site'
+  return cert.subject === cert.issuer ? 'Root' : 'Intermediate'
+}
+
+// What stands out about the site's certificate, by its own dates and names and the time it was
+// fetched. A date that cannot be read says nothing.
+export function certNotes(cert: TlsCertSummary, fetchedAt: string): string[] {
+  const fetched = Date.parse(fetchedAt)
+  return [
+    Date.parse(cert.validTo) < fetched && 'The certificate had expired when it was fetched.',
+    Date.parse(cert.validFrom) > fetched &&
+      'The certificate was not valid yet when it was fetched.',
+    cert.subject === cert.issuer && 'The certificate names itself as its issuer.'
+  ].filter((note) => note !== false)
 }
 
 // The common name from a recorded distinguished name, for the card heading;
@@ -63,65 +75,74 @@ export function commonName(name: string): string {
   return match ? match[1].trim() : name
 }
 
-function CertField({ label, children }: { label: string; children: ReactNode }) {
+const validity = ({ validFrom, validTo }: TlsCertSummary): string =>
+  `${formatExactUtc(validFrom)} to ${formatExactUtc(validTo)}`
+
+const HEADING = 'mb-1 text-[13px] font-semibold text-text-primary'
+
+function SiteCertificate({ tls }: { tls: TlsCertChainResult }) {
+  if ('error' in tls) {
+    return (
+      <p className="text-xs text-text-muted" data-testid="tls-error">
+        Could not fetch the certificate from {tls.url} at {formatExactUtc(tls.refetchedAt)}:{' '}
+        {tls.error}
+      </p>
+    )
+  }
+  const { chain } = tls
+  const [site] = chain
   return (
-    <div className="flex gap-2.5 font-mono text-[11px] leading-[1.7]">
-      <span className="w-[66px] shrink-0 text-text-faint">{label}</span>
-      <span className="min-w-0 break-all text-text-muted">{children}</span>
+    <div data-testid="tls-chain">
+      <p className="mb-2 max-w-prose text-xs text-text-muted wrap-anywhere">
+        Fetched from {tls.url} at {formatExactUtc(tls.refetchedAt)}, in a separate connection after
+        the Capture. It does not show which certificate the captured page used.
+      </p>
+      {site && (
+        <FactList>
+          <Fact label="Name">{commonName(site.subject)}</Fact>
+          <Fact label="Issuer">{commonName(site.issuer)}</Fact>
+          <Fact label="Valid">{validity(site)}</Fact>
+        </FactList>
+      )}
+      <div className="mt-2">
+        <MoreDetails
+          label={`Full chain (${chain.length} ${chain.length === 1 ? 'certificate' : 'certificates'})`}
+          testId="tls-full-chain"
+        >
+          <ol className="space-y-3">
+            {chain.map((cert, index) => (
+              <li
+                key={cert.fingerprint256}
+                className="border-l-2 border-border pl-3"
+                data-testid={`tls-cert-${index}`}
+              >
+                <p className="mb-1 font-medium text-text-primary" data-testid="tls-cert-role">
+                  {certRole(cert, index)}
+                </p>
+                <FactList>
+                  <Fact label="Subject">{cert.subject}</Fact>
+                  <Fact label="Issuer">{cert.issuer}</Fact>
+                  <Fact label="Valid">{validity(cert)}</Fact>
+                  <Fact label="SHA-256 fingerprint" mono>
+                    {cert.fingerprint256}
+                  </Fact>
+                </FactList>
+              </li>
+            ))}
+          </ol>
+        </MoreDetails>
+      </div>
     </div>
   )
 }
 
-function TlsBlock({ tls }: { tls: TlsCertChainResult }) {
-  if ('error' in tls) {
-    return (
-      <p className="text-xs text-text-muted" data-testid="tls-error">
-        Re-fetch at {tls.refetchedAt} failed: {tls.error}
-      </p>
-    )
-  }
-  return (
-    <ol className="space-y-2" data-testid="tls-chain">
-      {tls.chain.map((cert, index) => (
-        <li
-          key={cert.fingerprint256}
-          className="rounded border border-border bg-card px-3 py-2.5"
-          style={{ marginLeft: index * 12 }}
-          data-testid={`tls-cert-${index}`}
-        >
-          <div className="mb-1.5 flex items-center gap-2">
-            <span
-              className="shrink-0 rounded bg-elevated px-1.5 py-px font-mono text-[10px] text-text-muted"
-              data-testid="tls-cert-role"
-            >
-              {certRole(cert, index)}
-            </span>
-            <span
-              className="min-w-0 truncate font-mono text-xs font-semibold text-text-primary"
-              title={cert.subject}
-            >
-              {commonName(cert.subject)}
-            </span>
-          </div>
-          <CertField label="issuer">{cert.issuer}</CertField>
-          <CertField label="valid">
-            {cert.validFrom} → {cert.validTo}
-          </CertField>
-          <CertField label="fingerprint">{cert.fingerprint256}</CertField>
-        </li>
-      ))}
-    </ol>
-  )
-}
+const SHOWN_CONNECTION_ROWS = new Set(['Protocol', 'Issuer', 'Valid'])
 
-const EYEBROW =
-  'mb-2 font-display text-[10px] font-semibold uppercase tracking-label text-text-faint'
-
-function BoundTlsBody({ capture }: { capture: Capture }) {
+function PageConnection({ capture }: { capture: Capture }) {
   const read = useQuery(captureMethodFactsQueryOptions(capture.id))
-  if (read.isPending) return <p className="text-xs text-text-faint">{READING_TEXT}</p>
+  if (read.isPending) return <p className="text-xs text-text-muted">{READING_TEXT}</p>
   if (!read.isSuccess || read.data === null) {
-    return <p className="text-xs text-text-faint">{UNREADABLE_TEXT}</p>
+    return <p className="text-xs text-text-muted">{UNREADABLE_TEXT}</p>
   }
   if (read.data.status === 'withheld') {
     return (
@@ -133,36 +154,81 @@ function BoundTlsBody({ capture }: { capture: Capture }) {
   const facts = read.data.status === 'recorded' ? read.data.facts : {}
   if (!facts.boundTls) {
     return (
-      <p className="text-[11px]">
+      <p className="text-xs">
         <FactValueText value={connectionValue(facts, capture.method === 'duplicate')} />
       </p>
     )
   }
+  const rows = boundTlsRows(facts.boundTls)
+  const list = (shown: boolean) => (
+    <FactList>
+      {rows
+        .filter(([label]) => SHOWN_CONNECTION_ROWS.has(label) === shown)
+        .map(([label, value]) => (
+          <Fact key={label} label={label}>
+            {value}
+          </Fact>
+        ))}
+    </FactList>
+  )
   return (
-    <dl
-      className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-[11px]"
-      data-testid="bound-tls-details"
-    >
-      {boundTlsRows(facts.boundTls).map(([label, value]) => (
-        <div key={label} className="contents">
-          <dt className="text-text-muted">{label}</dt>
-          <dd className="break-all text-text-primary">{value}</dd>
-        </div>
-      ))}
-    </dl>
+    <div data-testid="bound-tls-details">
+      <p className="mb-2 text-xs text-text-muted">Reported by the browser during the Capture.</p>
+      {list(true)}
+      <div className="mt-2">
+        <MoreDetails>{list(false)}</MoreDetails>
+      </div>
+    </div>
   )
 }
 
 export function HeadersTlsTab({ capture }: { capture: Capture }) {
   const headers = parseHeaders(capture.headers)
   const tls = capture.tlsCertChain
+  const notes =
+    tls && 'chain' in tls && tls.chain[0] ? certNotes(tls.chain[0], tls.refetchedAt) : []
   return (
-    <div className="space-y-5 p-4 @container" data-testid="headers-tls-tab">
-      <section>
-        <h3 className={EYEBROW}>Response headers</h3>
+    <div className="space-y-5 p-4" data-testid="headers-tls-tab">
+      {(capture.httpStatus !== undefined || notes.length > 0) && (
+        <div className="space-y-1 text-xs">
+          {capture.httpStatus !== undefined && (
+            <p className="font-medium text-text-primary" data-testid="http-status">
+              HTTP {capture.httpStatus}
+            </p>
+          )}
+          {notes.map((note) => (
+            <p
+              key={note}
+              className="flex items-start gap-1.5 text-warning-fg"
+              data-testid="tls-note"
+            >
+              <TriangleAlert aria-hidden size={12} className="mt-0.5 shrink-0" />
+              {note}
+            </p>
+          ))}
+        </div>
+      )}
+      <section data-testid="bound-tls">
+        <h3 className={HEADING}>Page connection</h3>
+        <PageConnection capture={capture} />
+      </section>
+      <section data-testid="tls-section">
+        <h3 className={HEADING}>Site certificate</h3>
+        {tls ? (
+          <SiteCertificate tls={tls} />
+        ) : (
+          <p className="text-xs text-text-muted">
+            No site certificate was fetched for this Capture.
+          </p>
+        )}
+      </section>
+      <section data-testid="response-headers">
+        <h3 className={HEADING}>
+          {headers.length > 0 ? `Response headers (${headers.length})` : 'Response headers'}
+        </h3>
         {headers.length === 0 ? (
-          <p className="text-xs text-text-faint">
-            Not recorded here. A Transaction Record, when present, holds response headers, with
+          <p className="max-w-prose text-xs text-text-muted">
+            Not recorded here. If this Capture has a Transaction Record, the headers are in it, with
             Set-Cookie values replaced.
           </p>
         ) : (
@@ -177,35 +243,6 @@ export function HeadersTlsTab({ capture }: { capture: Capture }) {
           </dl>
         )}
       </section>
-      <div className="grid gap-4 @2xl:grid-cols-2">
-        <section className="rounded border border-border bg-card p-3" data-testid="bound-tls">
-          <h3 className={EYEBROW}>Bound TLS Details</h3>
-          <p className="text-xs font-semibold text-text-primary">
-            The connection that carried the page
-          </p>
-          <p className="mb-2 text-[11px] text-text-faint">
-            The browser's summary, recorded during the Capture and signed with it.
-          </p>
-          <BoundTlsBody capture={capture} />
-        </section>
-        <section className="rounded border border-border bg-surface p-3" data-testid="tls-section">
-          <h3 className={EYEBROW}>TLS certificate chain</h3>
-          {tls ? (
-            <>
-              <p className="text-xs font-semibold text-text-secondary">
-                A later connection, for corroboration
-              </p>
-              <p className="mb-2 text-[11px] text-text-faint">
-                Corroboration only: re-fetched from {tls.url} at {tls.refetchedAt}, after the
-                capture, and not bound to the captured transaction.
-              </p>
-              <TlsBlock tls={tls} />
-            </>
-          ) : (
-            <p className="text-xs text-text-faint">No certificate chain was re-fetched.</p>
-          )}
-        </section>
-      </div>
     </div>
   )
 }

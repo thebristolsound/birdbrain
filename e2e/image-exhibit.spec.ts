@@ -188,7 +188,7 @@ test.describe('Image Exhibit', () => {
 
     // A pooled image shows before it is committed.
     await showRow(page, 'photo.jpg')
-    await expect(page.getByTestId('artifact-tabs-subtitle')).toContainText('staging')
+    await expect(page.getByTestId('artifact-tabs-subtitle')).toContainText('added')
     await picture(page, 'photo.jpg')
 
     await commitAll(page, names)
@@ -212,10 +212,8 @@ test.describe('Image Exhibit', () => {
     }
 
     await showRow(page, 'scan.tif')
-    await expect(notice(page)).toHaveText(
-      "Birdbrain cannot display TIFF images. The file's details are in Properties."
-    )
-    await tabs(page).getByRole('tab', { name: 'Properties' }).click()
+    await expect(notice(page)).toHaveText('Birdbrain cannot display TIFF images.')
+    await tabs(page).getByRole('tab', { name: 'Details' }).click()
     await expect(page.getByTestId('properties-tab')).toContainText(
       createHash('sha256').update(files['scan.tif']).digest('hex')
     )
@@ -269,8 +267,11 @@ test.describe('Image Exhibit', () => {
 
     expect(await caseFiles(page, caseId)).toEqual(before)
     await page.getByTestId('row-verify').click()
-    await openNode(page, 'integrity-exceptions')
-    await expect(page.getByTestId('bucket-verified')).toHaveText('1 matched when last checked')
+    await expect(page.locator('[data-testid^="last-check-"]')).toHaveText('Matched')
+    await openNode(page, 'summary')
+    await expect(page.getByTestId('summary-no-problems')).toHaveText(
+      'The Exhibit in this Case matched its recorded hash when last checked.'
+    )
   })
 
   // The unit tests call the EXIF reader in-process (#47). Here the app forks its process for it.
@@ -301,7 +302,7 @@ test.describe('Image Exhibit', () => {
     const exif = page.getByTestId('exif-data')
     const showExif = async (name: string) => {
       await showRow(page, name)
-      await tabs(page).getByRole('tab', { name: 'Properties' }).click()
+      await tabs(page).getByRole('tab', { name: 'Details' }).click()
     }
     const stated = [
       'Acme',
@@ -314,11 +315,11 @@ test.describe('Image Exhibit', () => {
     await showExif('photo.jpg')
     for (const text of stated) await expect(exif).toContainText(text)
     await showExif('plain.jpg')
-    await expect(exif).toContainText('No EXIF data was found in this file.')
+    await expect(exif).toContainText('No EXIF data found.')
     await showExif('broken.jpg')
     await expect(exif).toContainText('could not be read')
     await showExif('undated.jpg')
-    await expect(exif).toContainText('recorded, not a valid date')
+    await expect(exif).toContainText('Recorded, but not a valid date')
 
     const signed = async () => {
       const files = await caseFiles(page, caseId)
@@ -392,21 +393,21 @@ test.describe('Image Exhibit', () => {
 
     const expected: Record<string, string> = {
       'gone.png': 'The stored file is not on disk at',
-      'header-only.png': 'The stored file could not be decoded as an image.',
-      'replaced.png': 'The stored file does not start as any image format Birdbrain knows.',
-      'heavy.png': 'The stored file is 104,857,601 bytes, over the 104,857,600-byte limit',
-      'huge.png': 'The image is 20,000 by 20,000 pixels, over the 100,000,000-pixel limit'
+      'header-only.png': 'This image could not be read.',
+      'replaced.png': 'This file is not an image Birdbrain can read.',
+      'heavy.png': 'The file is 104,857,601 bytes. Birdbrain shows images up to 104,857,600 bytes.',
+      'huge.png': 'The image is 20,000 by 20,000 pixels.'
     }
     for (const [name, text] of Object.entries(expected)) {
       await showRow(page, name)
       await expect(notice(page)).toContainText(text)
-      await tabs(page).getByRole('tab', { name: 'Properties' }).click()
+      await tabs(page).getByRole('tab', { name: 'Details' }).click()
       await expect(page.getByTestId('properties-tab')).toContainText('SHA-256')
     }
     // Chromium reports this one as loaded and paints nothing.
     await showRow(page, 'bad-pixels.png')
     await expect(page.getByTestId('image-tab-incomplete')).toContainText(
-      'The stored file could not be decoded in full.'
+      'Only part of this image could be read.'
     )
   })
 
@@ -453,7 +454,7 @@ test.describe('Image Exhibit', () => {
       }
       for (const name of ['drawing.svg', 'drawing.png']) {
         await row(page, name).getByText(name, { exact: true }).click()
-        await expect(page.getByTestId('properties-tab')).toContainText('Attachment (not anchored)')
+        await expect(page.getByTestId('properties-tab')).toContainText('Other file')
         await expect(tabs(page).getByRole('tab', { name: 'Image' })).toHaveCount(0)
       }
       await page.waitForTimeout(500)

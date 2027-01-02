@@ -16,6 +16,7 @@ import type {
   InventoryExhibitRow,
   InventoryStagedRow,
   MhtmlPartsListing,
+  Selector,
   StagingToolReportResult,
   ToolReportRecording
 } from '@shared/types'
@@ -30,7 +31,6 @@ vi.mock('@renderer/lib/notify', () => ({
 
 import { DataExplorer } from '@renderer/components/dashboard/cases/DataExplorer'
 import { notify } from '@renderer/lib/notify'
-import { PARTS_CAPTION, UNANCHORED_PARTS_CAPTION } from '@renderer/components/data/mhtmlPartsModel'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { queryClient as appQueryClient } from '@renderer/lib/queryClient'
 import { useAppStore } from '@renderer/stores/appStore'
@@ -39,9 +39,11 @@ import {
   CAPTURE_A,
   CAPTURES,
   HASH_A,
+  HASH_THUMB,
   INVENTORY,
   LEDGER_PDF,
-  STAGED_PDF
+  STAGED_PDF,
+  THUMB_A
 } from '../renderer/dataFixtures'
 
 function renderExplorer(
@@ -83,7 +85,10 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  useAppStore.setState({ exhibitChecks: {} })
+})
 
 // The suite has no jest-dom matchers; text() reads a node's content for
 // a plain toContain, and a nextSibling is the <dd> after a <dt>.
@@ -95,29 +100,48 @@ async function tree() {
   return within(await screen.findByRole('tree', { name: 'Case data' }))
 }
 
+async function pick(key: string) {
+  const node = await (await tree()).findByTestId(`data-tree-node-${key}`)
+  fireEvent.click(node.querySelector('button:last-of-type')!)
+}
+
+/** The screen on its Files list; it opens on the Summary. */
+async function openFiles(client?: QueryClient) {
+  const used = renderExplorer(client)
+  await pick('data-sources')
+  return used
+}
+
+/** The thumbnail of `cap-a`, by the route from its Capture's details. */
+async function openThumbnail() {
+  fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
+  fireEvent.click(await screen.findByRole('tab', { name: 'Details' }))
+  fireEvent.click(await screen.findByTestId('made-file-thumb-a'))
+}
+
+const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
+const subtitle = () => text(screen.getByTestId('artifact-tabs-subtitle'))
+const factValue = (label: string) =>
+  text(within(screen.getByTestId('properties-tab')).getByText(label).nextSibling)
+
 describe('DataExplorer (#1149)', () => {
-  it('renders the five groups without counts, and counts on the rows under them', async () => {
+  it('lists its nodes in a fixed order, with a count only where there is something to count', async () => {
     renderExplorer()
     const rail = await tree()
-    expect(text(rail.getByTestId('data-tree-node-data-sources'))).toContain('Data Sources')
-    expect(text(rail.getByTestId('data-tree-node-staging'))).toContain('Staging')
-    for (const group of ['data-sources', 'staging', 'views', 'indicators', 'results']) {
-      expect(rail.queryByTestId(`data-tree-count-${group}`)).toBeNull()
-    }
-    expect(text(rail.getByTestId('data-tree-count-kind:capture'))).toContain('3')
-    expect(rail.getByTestId('data-tree-node-views')).toBeTruthy()
-    expect(rail.getByTestId('data-tree-node-results')).toBeTruthy()
-    expect(text(rail.getByTestId('data-tree-node-kind:capture'))).toContain('Captures')
-    await waitFor(() =>
-      expect(text(rail.getByTestId('data-tree-count-keyword-hits'))).toContain('2')
-    )
-    await waitFor(() =>
-      expect(text(rail.getByTestId('data-tree-count-indicator-category:emails'))).toContain('1')
-    )
-    expect(text(rail.getByTestId('data-tree-count-manifest-ledger'))).toContain('1')
-    // One Capture's persisted verify state is tampered; its thumbnail has no
-    // persisted state and the renderer infers none for it (X36).
-    expect(text(rail.getByTestId('data-tree-count-integrity-exceptions'))).toContain('1')
+    await rail.findByTestId('data-tree-count-manifest-ledger')
+    expect(rail.getAllByRole('treeitem').map((item) => item.textContent)).toEqual([
+      'Summary',
+      'Files2',
+      'Captures2',
+      'By file type',
+      'Problems2',
+      'Uncommitted files1',
+      'Unreviewed Captures',
+      'Selector matches',
+      'Extracted data',
+      'Manifest1'
+    ])
+    expect(rail.getByRole('img', { name: 'Has problems' })).toBeTruthy()
   })
 
   it('rows read the density token for their height', async () => {
@@ -127,59 +151,79 @@ describe('DataExplorer (#1149)', () => {
     expect(row?.className).toContain('h-[var(--d-tree)]')
   })
 
-  it('shows every anchored row in the table with the six columns, and a pooled row only under Staging', async () => {
-    renderExplorer()
+  it('lists the Exhibits under Files, and a pooled file only under Uncommitted files', async () => {
+    await openFiles()
     const table = within(await screen.findByTestId('artifact-table'))
-    expect(table.getByText('Name')).toBeTruthy()
-    for (const head of ['Source', 'Kind', 'Size', 'SHA-256', 'Captured']) {
-      expect(table.getByText(head)).toBeTruthy()
-    }
-    expect(text(table.getByTestId('artifact-row-cap-a'))).not.toContain('example.com')
-    expect(text(table.getByTestId('artifact-row-thumb-a'))).toContain('Exhibit 1')
-    expect(text(table.getByTestId('artifact-row-cap-a'))).toContain(`${HASH_A.slice(0, 14)}…`)
-    expect(text(table.getByTestId('artifact-row-cap-a'))).toContain('Exhibit 1')
-    expect(text(table.getByTestId('artifact-row-thumb-a'))).toContain('thumbnail')
-    // CAPTURED is the Capture's capture time on the Capture and on its Derived
-    // File, read from the Capture row and not the inventory's commit time.
-    expect(text(table.getByTestId('artifact-row-cap-a'))).toContain('2026-09-01 09:58')
-    expect(text(table.getByTestId('artifact-row-thumb-a'))).toContain('2026-09-01 09:58')
+    expect(table.getAllByRole('columnheader').map(text)).toEqual([
+      'Name',
+      'Exhibit',
+      'Kind',
+      'Last check',
+      'Date (UTC)'
+    ])
+    // The date is the Capture's capture time, read from the Capture row and not the inventory's
+    // commit time.
+    expect(
+      within(table.getByTestId('artifact-row-cap-a')).getAllByRole('gridcell').map(text)
+    ).toEqual(['Example page', '1', 'Capture', 'Changed', '2026-09-01 09:58'])
+    expect(text(table.getByTestId('last-check-cap-legacy'))).toBe('Missing')
+    expect(table.queryByTestId('artifact-row-thumb-a')).toBeNull()
     expect(table.queryByTestId('artifact-row-staged-1')).toBeNull()
 
-    // A legacy Capture with no entry and no file says both.
-    const legacy = table.getByTestId('artifact-row-cap-legacy')
-    expect(text(within(legacy).getByTestId('unanchored-cap-legacy'))).toContain('unanchored')
-    expect(within(legacy).getByLabelText('File missing on disk')).toBeTruthy()
-
-    fireEvent.click(
-      (await tree()).getByTestId('data-tree-node-staging').querySelector('button:last-of-type')!
-    )
+    await pick('staging')
     const staged = await screen.findByTestId('artifact-row-staged-1')
-    expect(text(within(staged).getByTestId('not-anchored-staged-1'))).toContain('not anchored')
+    expect(within(staged).getAllByRole('gridcell').slice(0, 4).map(text)).toEqual([
+      'report.pdf',
+      'PDF',
+      '4.0 KB',
+      '2026-09-10 12:00'
+    ])
+    expect(screen.getByText(/^The Manifest has no record of these files\./)).toBeTruthy()
     expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull()
   })
 
-  it('renders the Staging group with Upload, and inline Commit and Discard on the pooled row', async () => {
+  it('offers Add files, and Commit and Discard on the pooled row and in its details', async () => {
     renderExplorer()
-    fireEvent.click(
-      (await tree()).getByTestId('data-tree-node-staging').querySelector('button:last-of-type')!
-    )
-    expect(((await screen.findByTestId('staging-upload')) as HTMLButtonElement).disabled).toBe(
-      false
-    )
-    expect((screen.getByTestId('staging-commit-staged-1') as HTMLButtonElement).disabled).toBe(
-      false
-    )
-    expect((screen.getByTestId('staging-discard-staged-1') as HTMLButtonElement).disabled).toBe(
-      false
-    )
+    await pick('staging')
+    fireEvent.click(await screen.findByTestId('artifact-row-staged-1'))
+    for (const id of [
+      'staging-upload',
+      'staging-commit-staged-1',
+      'staging-discard-staged-1',
+      'details-commit',
+      'details-discard'
+    ]) {
+      expect((screen.getByTestId(id) as HTMLButtonElement).disabled).toBe(false)
+    }
   })
 
-  it('search filters the table by name, kind, hash and Exhibit, and never says text', async () => {
+  it('shows the added files once they are in, and stays put when none was added', async () => {
+    const upload = vi.fn(async () => [] as InventoryStagedRow[])
+    Object.assign(window.birdbrain.staging, { upload })
+    await openFiles()
+    fireEvent.click(await screen.findByTestId('staging-upload'))
+    await waitFor(() => expect(upload).toHaveBeenCalledOnce())
+    await waitFor(() =>
+      expect((screen.getByTestId('staging-upload') as HTMLButtonElement).disabled).toBe(false)
+    )
+    expect(screen.getByTestId('data-node-title').textContent).toBe('Files')
+
+    upload.mockResolvedValue([STAGED_PDF])
+    fireEvent.click(screen.getByTestId('staging-upload'))
+    await waitFor(() =>
+      expect(screen.getByTestId('data-node-title').textContent).toBe('Uncommitted files')
+    )
+    expect(screen.getByTestId('artifact-row-staged-1')).toBeTruthy()
+  })
+
+  it('searches the files by name, kind, hash and Exhibit from the Summary, and never says text', async () => {
     renderExplorer()
     const input = await screen.findByTestId('data-search')
     expect((input as HTMLInputElement).placeholder).not.toMatch(/text/i)
+    expect(screen.getByTestId('summary-view')).toBeTruthy()
     fireEvent.change(input, { target: { value: HASH_A.slice(0, 10) } })
     expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
+    expect(screen.getByTestId('data-node-title').textContent).toBe('Files')
     expect(screen.queryByTestId('artifact-row-cap-legacy')).toBeNull()
     fireEvent.change(input, { target: { value: 'Exhibit 2' } })
     expect(await screen.findByTestId('artifact-row-cap-legacy')).toBeTruthy()
@@ -188,111 +232,144 @@ describe('DataExplorer (#1149)', () => {
     expect(await screen.findByText('No files match this search.')).toBeTruthy()
   })
 
-  // The strip used to close when the search hid the selected row and to be
-  // absent until a row was clicked; the mock falls back to the first file
-  // (#1552), and the strip is now absent only when the table is empty.
-  it('shows the first row in the strip with nothing selected, with the breadcrumb', async () => {
-    renderExplorer()
-    const strip = within(await screen.findByTestId('artifact-tabs'))
-    expect(strip.getByText('Example page')).toBeTruthy()
-    expect(text(strip.getByTestId('artifact-tabs-subtitle'))).toBe('Exhibit 1 / raw')
-    expect(screen.getByTestId('artifact-row-cap-a').getAttribute('aria-selected')).toBe('false')
-
-    fireEvent.click(screen.getByTestId('artifact-row-thumb-a'))
-    await waitFor(() =>
-      expect(text(screen.getByTestId('artifact-tabs-subtitle'))).toBe('Exhibit 1 / derived')
-    )
+  it('finds a made file by its hash, though Files does not list it', async () => {
+    await openFiles()
+    fireEvent.change(screen.getByTestId('data-search'), {
+      target: { value: HASH_THUMB.slice(0, 12) }
+    })
+    expect(text(await screen.findByTestId('artifact-row-thumb-a'))).toContain('Thumbnail')
+    expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull()
   })
 
-  it('falls back to the first visible row when the search hides the selected one', async () => {
-    renderExplorer()
-    fireEvent.click(await screen.findByTestId('artifact-row-thumb-a'))
+  it('shows no details until a file is picked, and none once they are closed', async () => {
+    await openFiles()
+    expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
+    expect(screen.queryByTestId('artifact-tabs')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('artifact-row-cap-a'))
+    expect(
+      within(await screen.findByTestId('artifact-tabs')).getByText('Example page')
+    ).toBeTruthy()
+    expect(subtitle()).toBe('Exhibit 1 · Capture · 2026-09-01 09:58 UTC')
+
+    fireEvent.click(screen.getByTestId('close-details'))
+    expect(screen.queryByTestId('artifact-tabs')).toBeNull()
+    expect(screen.getByTestId('artifact-row-cap-a').getAttribute('aria-selected')).toBe('false')
+  })
+
+  it('opens a made file from the details of its Capture', async () => {
+    await openFiles()
+    await openThumbnail()
+    await waitFor(() => expect(subtitle()).toBe('Made by Birdbrain from Example page'))
+    expect(screen.getByTestId('data-node-title').textContent).toBe('Thumbnail')
+    expect(screen.getByTestId('data-node-subtitle').textContent).toBe('From Example page')
+  })
+
+  it('closes the details when the search hides the selected file', async () => {
+    await openFiles()
+    fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
+    expect(await screen.findByTestId('artifact-tabs')).toBeTruthy()
     fireEvent.change(screen.getByTestId('data-search'), { target: { value: 'Old page' } })
-    await waitFor(() =>
-      expect(within(screen.getByTestId('artifact-tabs')).getByText('Old page')).toBeTruthy()
-    )
-    expect(text(screen.getByTestId('artifact-tabs-subtitle'))).toBe('Exhibit 2 / raw')
-    fireEvent.change(screen.getByTestId('data-search'), { target: { value: 'zzz' } })
     await waitFor(() => expect(screen.queryByTestId('artifact-tabs')).toBeNull())
+    expect(screen.getByTestId('artifact-row-cap-legacy')).toBeTruthy()
   })
 
   // X47 (#1332): a row main marks as waiting on an operator name shows no number anywhere on
-  // the Data screen, and the Properties tab says why.
-  it('shows a row waiting on an operator name as unnumbered, with the reason', async () => {
+  // the Data screen, and its details say why.
+  it('shows a row waiting on an operator name without a number, with the reason', async () => {
     vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
       caseId: 'case1',
       rows: INVENTORY.map((row) =>
         row.id === 'cap-a' ? { ...row, unnumberedReason: 'operator_name_required' } : row
       )
     })
-    renderExplorer()
-    const table = within(await screen.findByTestId('artifact-table'))
-    const row = table.getByTestId('artifact-row-cap-a')
-    expect(text(row)).toContain('Unnumbered')
-    expect(text(row)).not.toContain('Exhibit 1')
+    await openFiles()
+    const row = await screen.findByTestId('artifact-row-cap-a')
+    expect(within(row).getAllByRole('gridcell').map(text)[1]).toBe('No number')
 
     fireEvent.click(row)
-    const strip = within(await screen.findByTestId('artifact-tabs'))
-    expect(text(strip.getByTestId('artifact-tabs-subtitle'))).toBe('Unnumbered / raw')
-    const props = within(strip.getByTestId('properties-tab'))
-    expect(text(props.getByText('Exhibit Number').nextSibling)).toContain(
-      'Unnumbered until an operator name is set in Settings'
+    await screen.findByTestId('artifact-tabs')
+    expect(subtitle()).toBe('No number · Capture · 2026-09-01 09:58 UTC')
+    expect(screen.getAllByTestId('artifact-note').map(text)).toContain(
+      'No number yet. Set an operator name in Settings.'
     )
 
-    const rail = await tree()
-    fireEvent.click(rail.getByLabelText('Expand Captures'))
-    fireEvent.click(
-      rail.getByTestId('data-tree-node-exhibit:cap-a').querySelector('button:last-of-type')!
-    )
-    expect(screen.getByTestId('data-node-subtitle').textContent).toBe('Unnumbered')
+    fireEvent.click((await tree()).getByLabelText('Expand Captures'))
+    await pick('exhibit:cap-a')
+    expect(screen.getByTestId('data-node-subtitle').textContent).toBe('No number')
   })
 
-  it('selecting a row opens the strip with the Properties tab', async () => {
-    const client = renderExplorer()
+  it('opens the details with what matters first and the rest closed', async () => {
+    const client = await openFiles()
     fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
-    const strip = within(await screen.findByTestId('artifact-tabs'))
+    await screen.findByTestId('artifact-tabs')
     await waitFor(() =>
       expect(client.getQueryState(queryKeys.captureContent('cap-a', 'txt'))?.status).toBe('success')
     )
     // No extracted text and no headers are stubbed, and the stubbed snapshot's
     // only line is unreadable, so no entry names the row, and the Capture has no
-    // stored MHTML path, so it has no MHTML Parts: Properties alone (#1150, a
+    // stored MHTML path, so it has no MHTML parts: Details alone (#1150, a
     // tab with no data is absent).
-    expect(strip.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Properties'])
-    const props = within(strip.getByTestId('properties-tab'))
-    expect(text(props.getByText('Exhibit Number').nextSibling)).toContain('Exhibit 1')
-    expect(text(props.getByText('Origin').nextSibling)).toContain('extension')
-    expect(text(props.getByText('Size (recorded at ingest)').nextSibling)).toContain('2.0 KB')
-    expect(text(props.getByText('Relative path').nextSibling)).toContain('case1/cap-a.mhtml')
-    expect(text(props.getByText('Collector').nextSibling)).toContain(
+    await waitFor(() => expect(tabNames()).toEqual(['Details']))
+    const key = within(screen.getByTestId('key-facts'))
+    expect(key.getAllByRole('term').map(text)).toEqual([
+      'Address',
+      'Captured',
+      'Size when added',
+      'SHA-256'
+    ])
+    expect(factValue('Size when added')).toBe('2.0 KB')
+    expect(factValue('SHA-256')).toContain(HASH_A)
+    expect((screen.getByTestId('more-details') as HTMLDetailsElement).open).toBe(false)
+    expect(factValue('Source')).toBe('Browser extension')
+    expect(factValue('Stored path')).toContain('case1/cap-a.mhtml')
+    expect(factValue('Captured with')).toBe(
       'Birdbrain 1.4.2 · extension 1.4.0 · browser Chrome 140'
     )
-    expect(text(props.getByText('SHA-256').nextSibling)).toContain(HASH_A)
   })
 
-  it('shows parent and derivation for a Derived File', async () => {
-    renderExplorer()
-    fireEvent.click(await screen.findByTestId('artifact-row-thumb-a'))
-    fireEvent.click(await screen.findByRole('tab', { name: 'Properties' }))
-    const props = within(await screen.findByTestId('properties-tab'))
-    expect(text(props.getByText('Parent').nextSibling)).toContain('Example page')
-    expect(text(props.getByText('Derivation').nextSibling)).toContain('thumbnail')
-    expect(props.queryByText('Collector')).toBeNull()
+  it('states every problem of the selected file above its tabs', async () => {
+    await openFiles()
+    fireEvent.click(await screen.findByTestId('artifact-row-cap-legacy'))
+    await screen.findByTestId('artifact-tabs')
+    expect(screen.getAllByTestId('artifact-note').map(text)).toEqual([
+      'The stored file is not on disk at case1/cap-legacy.html.',
+      'This older HTML Capture has no Manifest entry, so it cannot be checked.'
+    ])
   })
 
-  it('opens the IOC browser from the Extracted Data group', async () => {
+  it('notes an error answer from the server on a Capture', async () => {
+    vi.mocked(window.birdbrain.captures.list).mockResolvedValue(
+      CAPTURES.map((capture) => ({ ...capture, httpStatus: 404 }))
+    )
+    await openFiles()
+    fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
+    await screen.findByTestId('artifact-tabs')
+    expect(screen.getAllByTestId('artifact-note').map(text)).toContain(
+      'The server answered HTTP 404.'
+    )
+  })
+
+  it('says what a made file was made from, and how', async () => {
+    await openFiles()
+    await openThumbnail()
+    await waitFor(() => expect(factValue('Made from')).toBe('Example page'))
+    expect(factValue('Type')).toBe('thumbnail')
+    expect(within(screen.getByTestId('properties-tab')).queryByText('Captured with')).toBeNull()
+  })
+
+  it('opens the IOC browser from the Extracted data group', async () => {
     renderExplorer()
     fireEvent.click(
       (await tree()).getByTestId('data-tree-node-indicators').querySelector('button:last-of-type')!
     )
-    expect(await screen.findByPlaceholderText('Search Extracted Data…')).toBeTruthy()
-    expect(screen.getByRole('button', { name: /Reprocess/ })).toBeTruthy()
+    expect(await screen.findByPlaceholderText('Search extracted data')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Extract again/ })).toBeTruthy()
     expect(screen.queryByTestId('artifact-table')).toBeNull()
   })
 
-  // #2346: the group's view asks for a category from the rail, so picking the
-  // collapsed group has to show its categories.
-  it('opens the collapsed Extracted Data group when its label is picked', async () => {
+  // #2346: with no category picked, the view lists the categories, and the tree opens on them.
+  it('opens the closed Extracted data node when it is picked, and lists its categories', async () => {
     window.birdbrain.extractedData.subcategories = vi.fn(async () => [
       { subcategory: 'personal', count: 1 }
     ])
@@ -300,59 +377,61 @@ describe('DataExplorer (#1149)', () => {
     const rail = await tree()
     const emailsKey = 'data-tree-node-indicator-category:emails'
     const group = () => within(rail.getByTestId('data-tree-node-indicators')).getByRole('treeitem')
-    await rail.findByTestId(emailsKey)
-    fireEvent.click(rail.getByLabelText('Collapse Extracted Data'))
+    const inView = async () =>
+      (await screen.findAllByText('emails')).find((element) => !element.closest('[role="tree"]'))
     expect(rail.queryByTestId(emailsKey)).toBeNull()
 
     fireEvent.click(group())
-    expect(await screen.findByText('Select a category under Extracted Data')).toBeTruthy()
+    expect(await rail.findByTestId(emailsKey)).toBeTruthy()
     expect(group().getAttribute('aria-selected')).toBe('true')
     expect(group().getAttribute('aria-expanded')).toBe('true')
-    fireEvent.click(within(rail.getByTestId(emailsKey)).getByRole('treeitem'))
-    expect(await screen.findByText('personal')).toBeTruthy()
+    fireEvent.click((await inView())!)
+    expect(await screen.findAllByText('personal')).toHaveLength(2)
+    expect(
+      within(rail.getByTestId(emailsKey)).getByRole('treeitem').getAttribute('aria-selected')
+    ).toBe('true')
 
-    // The chevron still closes the selected group, and the selection stays on it.
+    // The chevron still closes the selected node, and the selection stays on it.
     fireEvent.click(group())
-    fireEvent.click(rail.getByLabelText('Collapse Extracted Data'))
+    fireEvent.click(rail.getByLabelText('Collapse Extracted data'))
     expect(rail.queryByTestId(emailsKey)).toBeNull()
     expect(group().getAttribute('aria-selected')).toBe('true')
     expect(group().getAttribute('aria-expanded')).toBe('false')
 
-    // A re-pick of the group during a search ends the search and opens it again.
-    const input = screen.getByPlaceholderText('Search Extracted Data…') as HTMLInputElement
+    // A re-pick of the node during a search ends the search and opens it again.
+    const input = screen.getByPlaceholderText('Search extracted data') as HTMLInputElement
     fireEvent.change(input, { target: { value: 'someone' } })
     expect(await screen.findByText(/No values match/)).toBeTruthy()
     fireEvent.click(group())
-    expect(await screen.findByText('Select a category under Extracted Data')).toBeTruthy()
-    expect(input.value).toBe('')
-    expect(group().getAttribute('aria-selected')).toBe('true')
+    await waitFor(() => expect(input.value).toBe(''))
+    expect(await inView()).toBeTruthy()
     expect(rail.getByTestId(emailsKey)).toBeTruthy()
   })
 
-  // #2346 opens only Indicators on a pick; every other group with children keeps the
-  // state its chevron left. Staging has no children, so it has no open state to keep.
-  it('leaves every other collapsed group closed when its label is picked', async () => {
+  // #2346 opens only the two nodes that ask for a choice under them; the others keep the state
+  // their chevron left.
+  it('opens Selector matches when it is picked, and leaves Files closed', async () => {
     renderExplorer()
     const rail = await tree()
-    const groups = [
-      { key: 'data-sources', label: 'Data Sources', child: 'kind:capture' },
-      { key: 'views', label: 'Views', child: 'file-types' },
-      { key: 'results', label: 'Results', child: 'keyword-hits' }
-    ]
-    for (const { key, label, child } of groups) {
-      const group = () => within(rail.getByTestId(`data-tree-node-${key}`)).getByRole('treeitem')
-      await rail.findByTestId(`data-tree-node-${child}`)
-      fireEvent.click(rail.getByLabelText(`Collapse ${label}`))
-      fireEvent.click(group())
-      expect(group().getAttribute('aria-selected')).toBe('true')
-      expect(group().getAttribute('aria-expanded')).toBe('false')
-      expect(rail.queryByTestId(`data-tree-node-${child}`)).toBeNull()
-    }
+    const item = (key: string) =>
+      within(rail.getByTestId(`data-tree-node-${key}`)).getByRole('treeitem')
+    await rail.findByLabelText('Expand Selector matches')
+    await pick('keyword-hits')
+    expect(item('keyword-hits').getAttribute('aria-expanded')).toBe('true')
+    expect(
+      screen.getByText('Choose a Selector on the left to see the Captures it matched.')
+    ).toBeTruthy()
+
+    fireEvent.click(rail.getByLabelText('Collapse Files'))
+    await pick('data-sources')
+    expect(item('data-sources').getAttribute('aria-selected')).toBe('true')
+    expect(item('data-sources').getAttribute('aria-expanded')).toBe('false')
+    expect(rail.queryByTestId('data-tree-node-kind:capture')).toBeNull()
   })
 
   // The unreviewed view (docs/plans/2026-10-09-case-retrieval-first-slice.md, D8): its
-  // rail row under Views replaces the table and the strip, and takes the view's total.
-  it('opens the unreviewed view from its row under Views, with no Verify there', async () => {
+  // tree row replaces the table and the details, and takes the view's total.
+  it('opens the unreviewed view from its row, with no Verify there', async () => {
     const listUnreviewed = vi.fn(async () => ({
       captures: 3,
       total: 2,
@@ -392,11 +471,8 @@ describe('DataExplorer (#1149)', () => {
     ])
     renderExplorer()
     const rail = await tree()
-    fireEvent.click(
-      (await rail.findByTestId('data-tree-node-indicator-category:emails')).querySelector(
-        'button:last-of-type'
-      )!
-    )
+    await pick('indicators')
+    await pick('indicator-category:emails')
     // The rail's pick selects the category column and lists its subcategories.
     expect(await screen.findByText('personal')).toBeTruthy()
     expect(screen.queryByTestId('artifact-table')).toBeNull()
@@ -413,18 +489,19 @@ describe('DataExplorer (#1149)', () => {
   })
 
   // Re-picking the node already showing changes no selection, so only the rail
-  // click count can tell the Extracted Data view to leave search mode.
-  describe('a rail re-pick of the Extracted Data node already showing ends a search', () => {
+  // click count can tell the Extracted data view to leave search mode.
+  describe('a rail re-pick of the Extracted data node already showing ends a search', () => {
     async function searchOnEmails() {
       window.birdbrain.extractedData.subcategories = vi.fn(async () => [
         { subcategory: 'personal', count: 1 }
       ])
       renderExplorer()
       const rail = await tree()
+      await pick('indicators')
       const emails = await rail.findByTestId('data-tree-node-indicator-category:emails')
       fireEvent.click(emails.querySelector('button:last-of-type')!)
       expect(await screen.findByText('personal')).toBeTruthy()
-      const input = screen.getByPlaceholderText('Search Extracted Data…') as HTMLInputElement
+      const input = screen.getByPlaceholderText('Search extracted data') as HTMLInputElement
       fireEvent.change(input, { target: { value: 'someone' } })
       expect(await screen.findByText(/No values match/)).toBeTruthy()
       return { emails, input }
@@ -437,7 +514,7 @@ describe('DataExplorer (#1149)', () => {
       expect(input.value).toBe('')
     })
 
-    it('from Show only this in its menu', async () => {
+    it('from Show in its menu', async () => {
       const { emails, input } = await searchOnEmails()
       fireEvent.contextMenu(emails)
       const menu = await screen.findByRole('menu')
@@ -448,67 +525,63 @@ describe('DataExplorer (#1149)', () => {
   })
 
   it('titles the main pane for every node kind, and collapses a subtree from its twist', async () => {
+    vi.mocked(window.birdbrain.selectors.list).mockResolvedValue([
+      { id: 's1', label: 'Harbor', pattern: 'harbor' }
+    ] as Selector[])
     renderExplorer()
     const rail = await tree()
-    const select = (key: string) =>
-      fireEvent.click(
-        rail.getByTestId(`data-tree-node-${key}`).querySelector('button:last-of-type')!
-      )
     const heading = () => screen.getByTestId('data-node-title').textContent
 
-    expect(heading()).toBe('All data sources')
-    select('kind:capture')
+    expect(heading()).toBe('Summary')
+    await pick('data-sources')
+    expect(heading()).toBe('Files')
+    await pick('kind:capture')
     expect(heading()).toBe('Captures')
-    select('views')
-    expect(heading()).toBe('File types')
-    fireEvent.click(rail.getByLabelText('Expand File Types'))
-    select('file-type:MHTML')
+    await pick('file-types')
+    expect(heading()).toBe('By file type')
+    fireEvent.click(rail.getByLabelText('Expand By file type'))
+    await pick('file-type:MHTML')
     expect(heading()).toBe('MHTML')
-    select('results')
-    expect(heading()).toBe('Results')
-    select('keyword-hits')
+    await pick('keyword-hits')
     expect(heading()).toBe('Selector matches')
-    select('integrity-exceptions')
-    expect(heading()).toBe('Integrity exceptions')
+    await pick('keyword:s1')
+    expect(heading()).toBe('Matches for Harbor')
+    await pick('integrity-exceptions')
+    expect(heading()).toBe('Problems')
     expect(screen.getByTestId('artifact-row-cap-a')).toBeTruthy()
-    expect(screen.queryByTestId('artifact-row-cap-legacy')).toBeNull()
-    expect(screen.queryByTestId('artifact-row-thumb-a')).toBeNull()
-    select('manifest-ledger')
+    expect(screen.getByTestId('artifact-row-cap-legacy')).toBeTruthy()
+    expect(text(screen.getByTestId('problem-counts'))).toBe('2 of 2 Exhibits have a problem.')
+    await pick('manifest-ledger')
     expect(heading()).toBe('Manifest')
-    expect(await rail.findByRole('treeitem', { name: /^Manifest\s*1$/ })).toBeTruthy()
 
     fireEvent.click(rail.getByLabelText('Expand Captures'))
-    select('exhibit:cap-a')
+    await pick('exhibit:cap-a')
     expect(heading()).toBe('Example page')
     expect(screen.getByTestId('data-node-subtitle').textContent).toBe('Exhibit 1')
     fireEvent.click(rail.getByLabelText('Expand Example page'))
-    select('derived:thumb-a')
-    expect(heading()).toBe('thumbnail')
-    expect(screen.getByTestId('data-node-subtitle').textContent).toBe('Derived File')
+    await pick('derived:thumb-a')
+    expect(heading()).toBe('Thumbnail')
+    expect(screen.getByTestId('data-node-subtitle').textContent).toBe('From Example page')
 
-    // Collapsing Data Sources hides the kind subgroup and the rows under it.
-    fireEvent.click(rail.getByLabelText('Collapse Data Sources'))
+    // Collapsing Files hides the kinds and the rows under them.
+    fireEvent.click(rail.getByLabelText('Collapse Files'))
     expect(rail.queryByTestId('data-tree-node-kind:capture')).toBeNull()
     expect(rail.queryByTestId('data-tree-node-exhibit:cap-a')).toBeNull()
   })
 
   it('modifier-click builds a multi-selection that a node change clears (#1552)', async () => {
-    renderExplorer()
+    await openFiles()
     fireEvent.click(await screen.findByTestId('artifact-row-cap-a'), { ctrlKey: true })
-    fireEvent.click(screen.getByTestId('artifact-row-thumb-a'), { metaKey: true })
+    fireEvent.click(screen.getByTestId('artifact-row-cap-legacy'), { metaKey: true })
     const multi = () =>
-      ['cap-a', 'cap-legacy', 'thumb-a'].filter(
+      ['cap-a', 'cap-legacy'].filter(
         (id) =>
           screen.getByTestId(`artifact-row-${id}`).getAttribute('data-multi-selected') === 'true'
       )
-    expect(multi()).toEqual(['cap-a', 'thumb-a'])
+    expect(multi()).toEqual(['cap-a', 'cap-legacy'])
     fireEvent.click(screen.getByTestId('artifact-row-cap-a'), { ctrlKey: true })
-    expect(multi()).toEqual(['thumb-a'])
-    fireEvent.click(
-      (await tree())
-        .getByTestId('data-tree-node-kind:capture')
-        .querySelector('button:last-of-type')!
-    )
+    expect(multi()).toEqual(['cap-legacy'])
+    await pick('kind:capture')
     await waitFor(() => expect(multi()).toEqual([]))
   })
 
@@ -522,56 +595,56 @@ describe('DataExplorer (#1149)', () => {
     expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
   })
 
-  it('says the search matches no file when it hides every integrity exception', async () => {
+  it('opens a made file from its Exhibit after a search that the made file does not match', async () => {
     renderExplorer()
-    fireEvent.click(
-      (await tree())
-        .getByTestId('data-tree-node-integrity-exceptions')
-        .querySelector('button:last-of-type')!
-    )
+    const input = (await screen.findByTestId('data-search')) as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'Exhibit 1' } })
+    await openThumbnail()
+    expect(input.value).toBe('')
+    expect(factValue('Made from')).toBe('Example page')
+  })
+
+  it('says the search matches no file when it hides every problem', async () => {
+    renderExplorer()
+    await pick('integrity-exceptions')
     expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
     fireEvent.change(screen.getByTestId('data-search'), { target: { value: 'zzz' } })
 
     expect(await screen.findByText('No files match this search.')).toBeTruthy()
-    expect(screen.queryByText(/^No exceptions among/)).toBeNull()
-    expect(text(screen.getByTestId('bucket-exception'))).toMatch(/^1 integrity exception/)
+    expect(text(screen.getByTestId('problem-counts'))).toBe('2 of 2 Exhibits have a problem.')
   })
 
-  it('still says there are no exceptions when the search is only spaces', async () => {
+  it('takes a search of only spaces as none', async () => {
     vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({ caseId: 'case1', rows: [] })
     renderExplorer()
-    fireEvent.click(
-      (await tree())
-        .getByTestId('data-tree-node-integrity-exceptions')
-        .querySelector('button:last-of-type')!
-    )
+    await pick('integrity-exceptions')
     const input = (await screen.findByTestId('data-search')) as HTMLInputElement
     fireEvent.change(input, { target: { value: '   ' } })
 
     expect(input.value).toBe('   ')
-    expect(screen.getByText('No exceptions among the verified rows.')).toBeTruthy()
+    expect(screen.getByText('No files in this Case. Capture a page or add a file.')).toBeTruthy()
     expect(screen.queryByText('No files match this search.')).toBeNull()
   })
 
-  it('shows a pooled row’s properties as not anchored, with its stated source', async () => {
+  it('says a pooled file is not committed, and how it was added', async () => {
     renderExplorer()
-    fireEvent.click(
-      (await tree()).getByTestId('data-tree-node-staging').querySelector('button:last-of-type')!
-    )
+    await pick('staging')
     fireEvent.click(await screen.findByTestId('artifact-row-staged-1'))
-    expect(text(screen.getByTestId('artifact-tabs-subtitle'))).toBe('manual-upload / staging')
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['PDF', 'Properties'])
-    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
-    const props = within(await screen.findByTestId('properties-tab'))
-    expect(text(props.getByText('Kind').nextSibling)).toBe('Document (not anchored)')
-    expect(text(props.getByText('Origin').nextSibling)).toBe('manual-upload')
-    expect(text(props.getByText('Arrived').nextSibling)).toBe('2026-09-10T12:00:00.000Z')
-    expect(props.queryByText('Exhibit Number')).toBeNull()
+    expect(subtitle()).toBe('PDF · added 2026-09-10 12:00 UTC')
+    expect(screen.getAllByTestId('artifact-note').map(text)).toEqual([
+      'Not committed. The Manifest has no record of this file.'
+    ])
+    expect(tabNames()).toEqual(['PDF', 'Details'])
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }))
+    await screen.findByTestId('properties-tab')
+    expect(factValue('Kind')).toBe('PDF')
+    expect(factValue('Source')).toBe('Added from a file')
+    expect(factValue('Added')).toBe('2026-09-10 12:00:00 UTC')
   })
 })
 
-// A failed inventory read used to look like a clean Case ("No exceptions among
-// the verified rows."), and a failed snapshot read like one still in flight.
+// A failed inventory read used to look like a Case with no problems, and a
+// failed snapshot read like one still in flight.
 describe('DataExplorer failed reads (#1656)', () => {
   const EMPTY_SNAPSHOT: CaseManifestSnapshot = {
     caseId: 'case1',
@@ -580,12 +653,6 @@ describe('DataExplorer failed reads (#1656)', () => {
     signers: [],
     head: null,
     citationRule: { prefixed: false, localMemberCode: null }
-  }
-
-  async function selectNode(key: string) {
-    fireEvent.click(
-      (await tree()).getByTestId(`data-tree-node-${key}`).querySelector('button:last-of-type')!
-    )
   }
 
   function deferred<T>() {
@@ -605,60 +672,60 @@ describe('DataExplorer failed reads (#1656)', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
   }
 
-  // In this test and the next, the rail is gone, so no node but the default is
-  // in reach, and "No exceptions among the verified rows." renders inside the
-  // table: the absence of both is what proves no node can show the all-clear.
+  // In this test and the next, the tree is gone, so no other node is in reach, and the
+  // Summary with it: the absence of both is what proves that nothing can say all is well.
   it('replaces the screen with the error and a retry when the inventory read fails', async () => {
     const inventory = vi.mocked(window.birdbrain.exhibits.inventory)
     inventory.mockRejectedValueOnce(new Error('database is locked'))
     inventory.mockResolvedValue({ caseId: 'case1', rows: [] })
     renderExplorer()
 
-    expect(await screen.findByText('Failed to load case data: database is locked')).toBeTruthy()
+    expect(await screen.findByText('Failed to load the files: database is locked')).toBeTruthy()
     expect(screen.queryByRole('tree')).toBeNull()
-    expect(screen.queryByTestId('artifact-table')).toBeNull()
+    expect(screen.queryByTestId('summary-view')).toBeNull()
 
     // The retry reads an empty Case, which keeps its existing empty message.
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    await selectNode('integrity-exceptions')
-    expect(await screen.findByText('No exceptions among the verified rows.')).toBeTruthy()
+    expect(
+      await screen.findByText('No files in this Case. Capture a page or add a file.')
+    ).toBeTruthy()
     expect(screen.queryByText(/Failed to load/)).toBeNull()
   })
 
   // The captures carry each Capture's persisted verify state; without them a
-  // tampered Capture used to drop out of the exceptions.
+  // changed Capture used to drop out of the problems.
   it('replaces the screen with the error and a retry when the captures read fails', async () => {
     vi.mocked(window.birdbrain.captures.list).mockRejectedValueOnce(new Error('disk offline'))
     renderExplorer()
 
-    expect(await screen.findByText('Failed to load captures: disk offline')).toBeTruthy()
+    expect(await screen.findByText('Failed to load the Captures: disk offline')).toBeTruthy()
     expect(screen.queryByRole('tree')).toBeNull()
-    expect(screen.queryByTestId('artifact-table')).toBeNull()
+    expect(screen.queryByTestId('summary-view')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    await selectNode('integrity-exceptions')
+    await pick('integrity-exceptions')
     expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
     expect(screen.queryByText(/Failed to load/)).toBeNull()
   })
 
-  // Until the captures arrive every Capture reads as unverified, so Integrity
-  // Exceptions used to say "No exceptions" for a tampered one meanwhile.
+  // Until the captures arrive no Capture has a check result, so the list of
+  // problems used to leave out a changed one meanwhile.
   it('holds the loading screen until the first captures read settles', async () => {
     const captures = deferred<Capture[]>()
     vi.mocked(window.birdbrain.captures.list).mockReturnValueOnce(captures.promise)
     const client = renderExplorer()
     await inventorySettled(client)
 
-    expect(screen.getByText('Loading case data...')).toBeTruthy()
+    expect(screen.getByText('Loading files…')).toBeTruthy()
     expect(screen.queryByRole('tree')).toBeNull()
 
     await act(async () => captures.resolve(CAPTURES))
-    await selectNode('integrity-exceptions')
+    await pick('integrity-exceptions')
     expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
   })
 
   // With the network down, a paused inventory read used to skip the loading
-  // screen and let Integrity Exceptions say "No exceptions" with nothing read.
+  // screen and report no problems with nothing read.
   it('loads and then shows the data while the network is down (#1665)', async () => {
     const captures = deferred<Capture[]>()
     vi.mocked(window.birdbrain.captures.list).mockReturnValueOnce(captures.promise)
@@ -666,11 +733,11 @@ describe('DataExplorer failed reads (#1656)', () => {
     try {
       renderExplorer(new QueryClient({ defaultOptions: appQueryClient.getDefaultOptions() }))
 
-      expect(await screen.findByText('Loading case data...')).toBeTruthy()
-      expect(screen.queryByText('No exceptions among the verified rows.')).toBeNull()
+      expect(await screen.findByText('Loading files…')).toBeTruthy()
+      expect(screen.queryByTestId('summary-view')).toBeNull()
 
       await act(async () => captures.resolve(CAPTURES))
-      await selectNode('integrity-exceptions')
+      await pick('integrity-exceptions')
       expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
     } finally {
       onlineManager.setOnline(true)
@@ -687,11 +754,11 @@ describe('DataExplorer failed reads (#1656)', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(screen.queryByText(/Failed to load/)).toBeNull())
-    expect(screen.getByText('Loading case data...')).toBeTruthy()
+    expect(screen.getByText('Loading files…')).toBeTruthy()
     expect(screen.queryByRole('tree')).toBeNull()
 
     await act(async () => retried.resolve(CAPTURES))
-    await selectNode('integrity-exceptions')
+    await pick('integrity-exceptions')
     expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
   })
 
@@ -700,7 +767,7 @@ describe('DataExplorer failed reads (#1656)', () => {
     snapshot.mockRejectedValueOnce(new Error('manifest unreadable'))
     snapshot.mockResolvedValue(EMPTY_SNAPSHOT)
     renderExplorer()
-    await selectNode('manifest-ledger')
+    await pick('manifest-ledger')
 
     expect(await screen.findByText('Failed to load the Manifest: manifest unreadable')).toBeTruthy()
     expect(screen.queryByText('Loading the Manifest…')).toBeNull()
@@ -715,8 +782,8 @@ describe('DataExplorer failed reads (#1656)', () => {
 
   it('withdraws the verdict and the Manifest count when a later snapshot read fails', async () => {
     const client = renderExplorer()
-    await selectNode('manifest-ledger')
-    expect((await screen.findAllByTestId('chain-verdict')).length).toBeGreaterThan(0)
+    await pick('manifest-ledger')
+    expect(await screen.findAllByTestId('chain-verdict')).toHaveLength(1)
     expect(text(screen.getByTestId('data-tree-count-manifest-ledger'))).toContain('1')
 
     vi.mocked(window.birdbrain.manifest.snapshot).mockRejectedValueOnce(
@@ -739,14 +806,6 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     vi.mocked(window.birdbrain.selectors.matchingCaptures).mockResolvedValue(['cap-a'])
   })
 
-  async function selectNode(key: string) {
-    fireEvent.click(
-      (await (await tree()).findByTestId(`data-tree-node-${key}`)).querySelector(
-        'button:last-of-type'
-      )!
-    )
-  }
-
   async function expectFailure(what: string) {
     expect((await screen.findByTestId('read-failed')).textContent).toContain(
       `Failed to load ${what}: database is locked`
@@ -767,27 +826,34 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     await waitFor(() => expect(screen.queryByTestId('read-failed')).toBeNull())
   }
 
-  it('gives Selector matches no count, not 0, until the selectors are read', async () => {
+  it('says nothing of the Selectors, not that there are none, until they are read', async () => {
     vi.mocked(window.birdbrain.selectors.list).mockRejectedValueOnce(locked())
     renderExplorer()
     const rail = await tree()
 
-    await expectRailFailure('selectors')
-    expect(rail.getByTestId('data-tree-node-keyword-hits')).toBeTruthy()
-    expect(rail.queryByTestId('data-tree-count-keyword-hits')).toBeNull()
+    await expectRailFailure('Selectors')
+    await pick('keyword-hits')
+    expect(screen.queryByText('No Selectors in this Case.')).toBeNull()
+    expect(rail.queryByTestId('data-tree-node-keyword:s1')).toBeNull()
 
     await retry()
-    expect(text(await rail.findByTestId('data-tree-count-keyword-hits'))).toBe('2')
+    expect(await rail.findByTestId('data-tree-node-keyword:s1')).toBeTruthy()
+  })
+
+  it('says a Case has no Selectors once they are read as none', async () => {
+    vi.mocked(window.birdbrain.selectors.list).mockResolvedValue([])
+    renderExplorer()
+    await pick('keyword-hits')
+    expect(await screen.findByText('No Selectors in this Case.')).toBeTruthy()
   })
 
   it('gives each keyword no count, not 0, until the match counts are read', async () => {
     vi.mocked(window.birdbrain.selectors.matchCounts).mockRejectedValueOnce(locked())
     renderExplorer()
     const rail = await tree()
-    await rail.findByTestId('data-tree-count-keyword-hits')
-    fireEvent.click(rail.getByLabelText('Expand Selector matches'))
+    fireEvent.click(await rail.findByLabelText('Expand Selector matches'))
 
-    await expectRailFailure('selector match counts')
+    await expectRailFailure('the Selector match counts')
     expect(rail.getByTestId('data-tree-node-keyword:s1')).toBeTruthy()
     expect(rail.queryByTestId('data-tree-count-keyword:s1')).toBeNull()
     expect(rail.queryByTestId('data-tree-count-keyword:s2')).toBeNull()
@@ -798,16 +864,17 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     expect(text(rail.getByTestId('data-tree-count-keyword:s2'))).toBe('0')
   })
 
-  it('gives Selector matches no count, not 0, while the selectors are being read', async () => {
+  it('says nothing of the Selectors while they are being read', async () => {
     vi.mocked(window.birdbrain.selectors.list).mockReturnValue(new Promise(() => {}))
     renderExplorer()
     const rail = await tree()
-    // The other reads behind the rail have answered, so only this one is still out.
+    await pick('indicators')
+    // The other reads behind the tree have answered, so only this one is still out.
     await rail.findByTestId('data-tree-node-indicator-category:emails')
+    await pick('keyword-hits')
 
     expect(window.birdbrain.selectors.list).toHaveBeenCalledOnce()
-    expect(rail.getByTestId('data-tree-node-keyword-hits')).toBeTruthy()
-    expect(rail.queryByTestId('data-tree-count-keyword-hits')).toBeNull()
+    expect(screen.queryByText('No Selectors in this Case.')).toBeNull()
     expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 
@@ -815,8 +882,7 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     vi.mocked(window.birdbrain.selectors.matchCounts).mockReturnValue(new Promise(() => {}))
     renderExplorer()
     const rail = await tree()
-    await rail.findByTestId('data-tree-count-keyword-hits')
-    fireEvent.click(rail.getByLabelText('Expand Selector matches'))
+    fireEvent.click(await rail.findByLabelText('Expand Selector matches'))
 
     expect(window.birdbrain.selectors.matchCounts).toHaveBeenCalledOnce()
     for (const id of ['s1', 's2']) {
@@ -836,23 +902,21 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
         expect(client.getQueryState(key)?.status).toBe('error')
       }
     })
-    await expectRailFailure('selectors')
+    await expectRailFailure('Selectors')
 
     await retry()
-    expect(text(await rail.findByTestId('data-tree-count-keyword-hits'))).toBe('2')
-    fireEvent.click(rail.getByLabelText('Expand Selector matches'))
+    fireEvent.click(await rail.findByLabelText('Expand Selector matches'))
     expect(text(await rail.findByTestId('data-tree-count-keyword:s1'))).toBe('3')
   })
 
-  it('shows a failed Extracted Data categories read in the rail, and the rows after a Retry', async () => {
+  it('shows a failed Extracted data categories read in the rail, and the rows after a Retry', async () => {
     vi.mocked(window.birdbrain.extractedData.categories).mockRejectedValueOnce(locked())
     renderExplorer()
     const rail = await tree()
 
-    await expectRailFailure('Extracted Data categories')
-    expect(rail.queryByTestId('data-tree-node-indicator-category:emails')).toBeNull()
-
+    await expectRailFailure('the extracted data categories')
     await retry()
+    await pick('indicators')
     expect(await rail.findByTestId('data-tree-node-indicator-category:emails')).toBeTruthy()
   })
 
@@ -867,9 +931,10 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     vi.mocked(window.birdbrain.extractedData.subcategories).mockRejectedValueOnce(locked())
     renderExplorer()
     const rail = await tree()
+    await pick('indicators')
     fireEvent.click(await rail.findByLabelText('Expand emails'))
 
-    await expectFailure('subcategories')
+    await expectFailure('the types')
     const order = Array.from(
       document.querySelectorAll('[data-testid^="data-tree-node-"], [data-testid="read-failed"]')
     ).map((element) => element.getAttribute('data-testid'))
@@ -901,6 +966,7 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     vi.mocked(window.birdbrain.extractedData.subcategories).mockReturnValue(new Promise(() => {}))
     renderExplorer()
     const rail = await tree()
+    await pick('indicators')
     fireEvent.click(await rail.findByLabelText('Expand emails'))
 
     await waitFor(() => expect(window.birdbrain.extractedData.subcategories).toHaveBeenCalledOnce())
@@ -913,6 +979,7 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     ])
     const client = renderExplorer()
     const rail = await tree()
+    await pick('indicators')
     fireEvent.click(await rail.findByLabelText('Expand emails'))
     await rail.findByTestId('data-tree-node-indicator-subcategory:emails/personal')
 
@@ -932,12 +999,11 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     vi.mocked(window.birdbrain.selectors.matchingCaptures).mockRejectedValueOnce(locked())
     renderExplorer()
     const rail = await tree()
-    await rail.findByTestId('data-tree-count-keyword-hits')
-    fireEvent.click(rail.getByLabelText('Expand Selector matches'))
-    await selectNode('keyword:s1')
+    fireEvent.click(await rail.findByLabelText('Expand Selector matches'))
+    await pick('keyword:s1')
 
-    await expectFailure('the matching captures')
-    expect(screen.queryByText('No files under this node.')).toBeNull()
+    await expectFailure('the matching Captures')
+    expect(screen.queryByText('No files here.')).toBeNull()
 
     await retry()
     expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
@@ -952,15 +1018,14 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     )
     renderExplorer()
     const rail = await tree()
-    await rail.findByTestId('data-tree-count-keyword-hits')
-    fireEvent.click(rail.getByLabelText('Expand Selector matches'))
-    await selectNode('keyword:s1')
+    fireEvent.click(await rail.findByLabelText('Expand Selector matches'))
+    await pick('keyword:s1')
 
     expect(await screen.findByText('Loading matches…')).toBeTruthy()
-    expect(screen.queryByText('No files under this node.')).toBeNull()
+    expect(screen.queryByText('No files here.')).toBeNull()
 
     await act(async () => answer([]))
-    expect(await screen.findByText('No files under this node.')).toBeTruthy()
+    expect(await screen.findByText('No files here.')).toBeTruthy()
     expect(screen.queryByText('Loading matches…')).toBeNull()
     expect(screen.queryByTestId('read-failed')).toBeNull()
   })
@@ -968,10 +1033,10 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
   it('keeps the counts, the categories and the matched files when every refetch fails', async () => {
     const client = renderExplorer()
     const rail = await tree()
+    await pick('indicators')
     await rail.findByTestId('data-tree-node-indicator-category:emails')
-    await rail.findByTestId('data-tree-count-keyword-hits')
-    fireEvent.click(rail.getByLabelText('Expand Selector matches'))
-    await selectNode('keyword:s1')
+    fireEvent.click(await rail.findByLabelText('Expand Selector matches'))
+    await pick('keyword:s1')
     await screen.findByTestId('artifact-row-cap-a')
 
     vi.mocked(window.birdbrain.selectors.list).mockRejectedValueOnce(locked())
@@ -991,7 +1056,6 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
     })
 
     for (const key of keys) expect(client.getQueryState(key)?.status).toBe('error')
-    expect(text(rail.getByTestId('data-tree-count-keyword-hits'))).toBe('2')
     expect(text(rail.getByTestId('data-tree-count-keyword:s1'))).toBe('3')
     expect(rail.getByTestId('data-tree-node-indicator-category:emails')).toBeTruthy()
     expect(screen.getByTestId('artifact-row-cap-a')).toBeTruthy()
@@ -999,10 +1063,9 @@ describe('DataExplorer when a rail or keyword read fails (#683)', () => {
   })
 })
 
-// The MHTML Parts tab (#991): present for a Capture with a stored MHTML, read only while it
-// shows, and only once the text read has settled, so a tab that would lead for a moment never
-// starts a read the strip then drops.
-describe('DataExplorer MHTML Parts tab (#991)', () => {
+// The MHTML parts tab (#991): present for a Capture with a stored MHTML, and read only while it
+// shows.
+describe('DataExplorer MHTML parts tab (#991)', () => {
   const STORED: Capture[] = CAPTURES.map((capture) => ({
     ...capture,
     mhtmlPath: `case1/${capture.id}.mhtml`
@@ -1048,85 +1111,30 @@ describe('DataExplorer MHTML Parts tab (#991)', () => {
     return listMhtmlParts
   }
 
-  async function stripTabs(expected: string[]) {
-    await waitFor(() =>
-      expect(
-        within(screen.getByTestId('artifact-tabs'))
-          .getAllByRole('tab')
-          .map((tab) => tab.textContent)
-      ).toEqual(expected)
-    )
+  async function openParts(id = 'cap-a', client?: QueryClient) {
+    await openFiles(client)
+    fireEvent.click(await screen.findByTestId(`artifact-row-${id}`))
+    fireEvent.click(await screen.findByRole('tab', { name: 'MHTML parts' }))
   }
 
-  it('leads with the tab for a Capture with no text, and reads it as it shows', async () => {
-    const listMhtmlParts = stub()
-    renderExplorer()
-    await screen.findByTestId('artifact-tabs')
-    await stripTabs(['MHTML Parts', 'Properties'])
-    expect(await screen.findByTestId('mhtml-parts-table')).toBeTruthy()
-    expect(listMhtmlParts).toHaveBeenCalledWith('cap-a')
-    expect(text(screen.getByTestId('artifact-tabs'))).toContain('read when shown')
-  })
-
-  it('gives no tab to a Capture stored as HTML', async () => {
-    const listMhtmlParts = stub()
-    const client = renderExplorer()
-    fireEvent.click(await screen.findByTestId('artifact-row-cap-legacy'))
-    await waitFor(() =>
-      expect(text(screen.getByTestId('artifact-tabs-subtitle'))).toBe('Exhibit 2 / raw')
-    )
-    // The tab waits for the text read, so its absence counts only once that read has settled.
-    await waitFor(() =>
-      expect(client.getQueryState(queryKeys.captureContent('cap-legacy', 'txt'))?.status).toBe(
-        'success'
-      )
-    )
-    await stripTabs(['Properties'])
-    expect(listMhtmlParts).not.toHaveBeenCalledWith('cap-legacy')
-  })
-
-  it('says nothing is anchored for an MHTML Capture the row shows as unanchored', async () => {
-    stub()
-    window.birdbrain.captures.list = vi.fn(async () =>
-      STORED.map((capture) => ({ ...capture, format: 'mhtml' as const }))
-    )
-    renderExplorer()
-    fireEvent.click(await screen.findByTestId('artifact-row-cap-legacy'))
-    await waitFor(() =>
-      expect(text(screen.getByTestId('artifact-tabs-subtitle'))).toBe('Exhibit 2 / raw')
-    )
-    await stripTabs(['MHTML Parts', 'Properties'])
-    expect(text(await screen.findByTestId('mhtml-parts-caption'))).toBe(UNANCHORED_PARTS_CAPTION)
-  })
-
-  it('says only the whole file is anchored for an MHTML Capture the row shows as anchored', async () => {
-    stub()
-    renderExplorer()
-    fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
-    await waitFor(() =>
-      expect(text(screen.getByTestId('artifact-tabs-subtitle'))).toBe('Exhibit 1 / raw')
-    )
-    await stripTabs(['MHTML Parts', 'Properties'])
-    expect(text(await screen.findByTestId('mhtml-parts-caption'))).toBe(PARTS_CAPTION)
-  })
-
-  it('with extracted text, leads with the text and reads the parts only when picked', async () => {
+  it('reads the parts only when the tab is picked, and again at each showing', async () => {
     const listMhtmlParts = stub(async () => 'line one\nline two')
     // The app's client keeps a read fresh for 30 s, so only the tab's own query options make
     // each showing read the file again.
-    renderExplorer(new QueryClient({ defaultOptions: appQueryClient.getDefaultOptions() }))
-    await screen.findByTestId('artifact-tabs')
-    await stripTabs(['Extracted Text', 'MHTML Parts', 'Properties'])
+    await openFiles(new QueryClient({ defaultOptions: appQueryClient.getDefaultOptions() }))
+    fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
+    expect(await screen.findByText('line one')).toBeTruthy()
+    expect(tabNames()).toEqual(['Text', 'Details', 'MHTML parts'])
     expect(listMhtmlParts).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('tab', { name: 'MHTML Parts' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'MHTML parts' }))
     expect(await screen.findByTestId('mhtml-parts-table')).toBeTruthy()
     expect(listMhtmlParts).toHaveBeenCalledTimes(1)
     expect(listMhtmlParts).toHaveBeenCalledWith('cap-a')
 
     // Nothing is kept between showings, so showing the tab again reads the file again, and the
     // earlier listing is not shown while that read runs.
-    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }))
     await screen.findByTestId('properties-tab')
     // A query with gcTime 0 is dropped on the next timer tick after its tab unmounts.
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
@@ -1136,54 +1144,64 @@ describe('DataExplorer MHTML Parts tab (#991)', () => {
         resolveReread = resolve
       })
     )
-    fireEvent.click(screen.getByRole('tab', { name: 'MHTML Parts' }))
-    expect(await screen.findByText('Reading the stored MHTML…')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: 'MHTML parts' }))
+    expect(await screen.findByText('Reading the file…')).toBeTruthy()
     expect(screen.queryByTestId('mhtml-parts-table')).toBeNull()
     expect(listMhtmlParts).toHaveBeenCalledTimes(2)
     await act(async () => resolveReread(LISTING))
     expect(await screen.findByTestId('mhtml-parts-table')).toBeTruthy()
   })
 
-  it('places the tab between Extracted Text and Headers & TLS', async () => {
+  it('gives no tab to a Capture stored as HTML', async () => {
+    stub()
+    await openFiles()
+    fireEvent.click(await screen.findByTestId('artifact-row-cap-legacy'))
+    await waitFor(() => expect(tabNames()).toEqual(['Details']))
+  })
+
+  it('places the tab after Headers & TLS', async () => {
     stub(async () => 'line one')
     window.birdbrain.captures.list = vi.fn(async () =>
       STORED.map((capture) => ({ ...capture, headers: '{"content-type":"text/html"}' }))
     )
-    renderExplorer()
-    await screen.findByTestId('artifact-tabs')
-    await stripTabs(['Extracted Text', 'MHTML Parts', 'Headers & TLS', 'Properties'])
+    await openFiles()
+    fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
+    await waitFor(() =>
+      expect(tabNames()).toEqual(['Text', 'Details', 'Headers & TLS', 'MHTML parts'])
+    )
   })
 
-  it('adds no tab and starts no read while the text is loading', async () => {
+  it('holds the Text tab open while the text is read, and drops it when there is none', async () => {
     let resolveText!: (value: string | null) => void
-    const pending = new Promise<string | null>((resolve) => {
-      resolveText = resolve
-    })
-    const listMhtmlParts = stub(() => pending)
-    renderExplorer()
-    await screen.findByTestId('artifact-tabs')
-    await stripTabs(['Properties'])
-    expect(listMhtmlParts).not.toHaveBeenCalled()
+    stub(
+      () =>
+        new Promise<string | null>((resolve) => {
+          resolveText = resolve
+        })
+    )
+    await openFiles()
+    fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
+    await waitFor(() => expect(tabNames()).toEqual(['Text', 'Details', 'MHTML parts']))
+    expect(screen.queryByTestId('properties-tab')).toBeNull()
 
     await act(async () => resolveText(null))
-    await stripTabs(['MHTML Parts', 'Properties'])
-    await waitFor(() => expect(listMhtmlParts).toHaveBeenCalledWith('cap-a'))
+    await waitFor(() => expect(tabNames()).toEqual(['Details', 'MHTML parts']))
+    expect(screen.getByTestId('properties-tab')).toBeTruthy()
   })
 
-  it('counts a failed text read as settled', async () => {
-    const listMhtmlParts = stub(async () => {
+  it('counts a failed text read as none', async () => {
+    stub(async () => {
       throw new Error('sidecar unreadable')
     })
-    renderExplorer()
-    await screen.findByTestId('artifact-tabs')
-    await stripTabs(['MHTML Parts', 'Properties'])
-    await waitFor(() => expect(listMhtmlParts).toHaveBeenCalledWith('cap-a'))
+    await openFiles()
+    fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
+    await waitFor(() => expect(tabNames()).toEqual(['Details', 'MHTML parts']))
   })
 
   it('shows a failed read with a Retry that reads again', async () => {
     const listMhtmlParts = stub()
     listMhtmlParts.mockRejectedValueOnce(new Error('EACCES: permission denied'))
-    renderExplorer()
+    await openParts()
     expect(
       await screen.findByText('Failed to load the MHTML parts: EACCES: permission denied')
     ).toBeTruthy()
@@ -1197,7 +1215,8 @@ describe('DataExplorer MHTML Parts tab (#991)', () => {
     const writeText = vi.fn<(value: string) => Promise<void>>(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     stub()
-    renderExplorer()
+    await openParts()
+    fireEvent.click(await screen.findByTestId('mhtml-parts-technical'))
     fireEvent.click(await screen.findByTestId('mhtml-part-copy-sha256'))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(HASH_A))
   })
@@ -1207,16 +1226,17 @@ describe('DataExplorer MHTML Parts tab (#991)', () => {
     [
       'malformed',
       'not-a-digest',
-      "Copied the stored SHA-256 (computed now, not anchored), but it isn't a 64-character hex digest"
+      'Copied the stored SHA-256 of the part (computed now), but it is not a valid SHA-256'
     ],
-    ['empty', '', 'Nothing was copied: the stored SHA-256 (computed now, not anchored) is empty']
+    ['empty', '', 'Nothing was copied: the stored SHA-256 of the part (computed now) is empty']
   ])('warns on a part’s %s hash rather than announcing a copy', async (_case, sha256, warning) => {
     const writeText = vi.fn<(value: string) => Promise<void>>(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     vi.mocked(notify.warn).mockClear()
     vi.mocked(notify.success).mockClear()
     stub().mockResolvedValue({ ...LISTING, parts: [{ ...LISTING.parts[0], sha256 }] })
-    renderExplorer()
+    await openParts()
+    fireEvent.click(await screen.findByTestId('mhtml-parts-technical'))
     fireEvent.click(await screen.findByTestId('mhtml-part-copy-sha256'))
 
     await waitFor(() => expect(notify.warn).toHaveBeenCalledExactlyOnceWith(warning))
@@ -1243,12 +1263,6 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
 
   const verifiedIds = () => verify.mock.calls.map(([, exhibitId]) => exhibitId)
 
-  async function select(key: string) {
-    fireEvent.click(
-      (await tree()).getByTestId(`data-tree-node-${key}`).querySelector('button:last-of-type')!
-    )
-  }
-
   // Clicks, then waits for the run to end, so the ids read are the whole run.
   async function press(testId: string) {
     const button = (await screen.findByTestId(testId)) as HTMLButtonElement
@@ -1258,44 +1272,38 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
     return verifiedIds()
   }
 
-  it.each(['data-sources', 'views', 'file-types', 'results'])(
-    'node-verify on the top-level node %s passes every anchored Exhibit and nothing else',
+  it.each(['data-sources', 'file-types', 'kind:capture'])(
+    'node-verify on %s passes every Exhibit and nothing else',
     async (key) => {
       renderExplorer()
-      await screen.findByTestId('artifact-row-cap-a')
-      await select(key)
-      // The table lists the Derived File too; it is not passed.
-      expect(screen.getByTestId('artifact-row-thumb-a')).toBeTruthy()
-
+      await pick(key)
       expect(await press('node-verify')).toEqual(['cap-a', 'cap-legacy'])
     }
   )
 
-  it('node-verify on a top-level node passes the Exhibits Verify all passes', async () => {
-    renderExplorer()
-    await screen.findByTestId('artifact-row-cap-a')
-    const fromNode = await press('node-verify')
-    verify.mockClear()
-
-    await select('integrity-exceptions')
-    expect(screen.queryByTestId('node-verify')).toBeNull()
-    expect(await press('verify-all')).toEqual(fromNode)
-  })
+  it.each(['summary', 'integrity-exceptions'])(
+    'verify-all on %s passes every Exhibit, and stands in for node-verify',
+    async (key) => {
+      renderExplorer()
+      await pick(key)
+      expect(screen.queryByTestId('node-verify')).toBeNull()
+      expect(await press('verify-all')).toEqual(['cap-a', 'cap-legacy'])
+    }
+  )
 
   it('node-verify on a narrower node passes only the Exhibits under that node', async () => {
     renderExplorer()
-    const rail = await tree()
-    await screen.findByTestId('artifact-row-cap-a')
-    fireEvent.click(rail.getByLabelText('Expand Captures'))
-    await select('exhibit:cap-a')
+    fireEvent.click((await tree()).getByLabelText('Expand Captures'))
+    await pick('exhibit:cap-a')
     expect(screen.queryByTestId('artifact-row-cap-legacy')).toBeNull()
+    // The table lists the made file too; it is not passed.
     expect(screen.getByTestId('artifact-row-thumb-a')).toBeTruthy()
 
     expect(await press('node-verify')).toEqual(['cap-a'])
   })
 
   it('node-verify passes only the Exhibits a search has left in the table', async () => {
-    renderExplorer()
+    await openFiles()
     await screen.findByTestId('artifact-row-cap-a')
     fireEvent.change(screen.getByTestId('data-search'), { target: { value: 'Exhibit 2' } })
     await waitFor(() => expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull())
@@ -1305,7 +1313,7 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
   })
 
   it('has no node-verify while a search leaves no Exhibit in the table', async () => {
-    renderExplorer()
+    await openFiles()
     await screen.findByTestId('artifact-row-cap-a')
     expect(screen.getByTestId('node-verify')).toBeTruthy()
     fireEvent.change(screen.getByTestId('data-search'), { target: { value: 'no-such-row' } })
@@ -1315,93 +1323,67 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
   })
 
   it('row-verify passes the selected Exhibit alone', async () => {
-    renderExplorer()
+    await openFiles()
     fireEvent.click(await screen.findByTestId('artifact-row-cap-legacy'))
 
     expect(await press('row-verify')).toEqual(['cap-legacy'])
   })
 
-  it('row-verify on a Derived File passes its parent Exhibit, not the file', async () => {
-    renderExplorer()
-    fireEvent.click(await screen.findByTestId('artifact-row-thumb-a'))
-
-    expect(await press('row-verify')).toEqual(['cap-a'])
-  })
-
-  it('a Derived File node has no node-verify, and its row-verify passes the parent', async () => {
-    renderExplorer()
-    const rail = await tree()
-    await screen.findByTestId('artifact-row-cap-a')
-    fireEvent.click(rail.getByLabelText('Expand Captures'))
-    fireEvent.click(rail.getByLabelText('Expand Example page'))
-    await select('derived:thumb-a')
-    expect(screen.getByTestId('artifact-row-thumb-a')).toBeTruthy()
-    expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull()
+  it('a made file has no node-verify, and its row-verify names and passes its Exhibit', async () => {
+    await openFiles()
+    await openThumbnail()
+    await waitFor(() => expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull())
     expect(screen.queryByTestId('node-verify')).toBeNull()
+    expect(screen.getByTestId('row-verify').textContent).toBe('Verify Exhibit 1')
 
     expect(await press('row-verify')).toEqual(['cap-a'])
   })
 
-  describe('the empty Integrity Exceptions table after a check that did not finish', () => {
-    const NONE_UNFINISHED = 'No exceptions among the verified rows.'
-    const unfinished = (count: string) =>
-      `No exceptions among the verified rows. A check did not finish for ${count}.`
-
-    // Rejects the check of each named Exhibit; every other one verifies.
-    function throwFor(...ids: string[]) {
-      verify.mockImplementation(async (_caseId: string, exhibitId: string) => {
-        if (ids.includes(exhibitId)) throw new Error('EBUSY')
-        return { exhibitId, caseId: 'case1', kind: 'capture', status: 'verified' }
-      })
-    }
-
-    it('says a check did not finish for 1 Exhibit when the only exception’s recheck throws', async () => {
-      throwFor('cap-a')
-      renderExplorer()
-      await select('integrity-exceptions')
-      expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
-      expect(screen.queryByTestId('artifact-row-cap-legacy')).toBeNull()
-
-      expect(await press('verify-all')).toEqual(['cap-a', 'cap-legacy'])
-      expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull()
-      expect(screen.getByText(unfinished('1 Exhibit'))).toBeTruthy()
-      expect(screen.queryByText(NONE_UNFINISHED)).toBeNull()
+  // Rejects the check of each named Exhibit; every other one matches.
+  function throwFor(...ids: string[]) {
+    verify.mockImplementation(async (_caseId: string, exhibitId: string) => {
+      if (ids.includes(exhibitId)) throw new Error('EBUSY')
+      return { exhibitId, caseId: 'case1', kind: 'capture', status: 'verified' }
     })
+  }
 
-    it('says a check did not finish for 2 Exhibits when the rechecks of both exceptions throw', async () => {
-      vi.mocked(window.birdbrain.captures.list).mockResolvedValue(
-        CAPTURES.map((capture) => ({ ...capture, lastVerifiedStatus: 'tampered' }))
-      )
-      throwFor('cap-a', 'cap-legacy')
-      renderExplorer()
-      await select('integrity-exceptions')
-      expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
-      expect(screen.getByTestId('artifact-row-cap-legacy')).toBeTruthy()
+  it('keeps a file whose check did not finish under Problems until a later check matches', async () => {
+    throwFor('cap-a')
+    renderExplorer()
+    await pick('integrity-exceptions')
+    expect(text(await screen.findByTestId('last-check-cap-a'))).toBe('Changed')
 
-      expect(await press('verify-all')).toEqual(['cap-a', 'cap-legacy'])
-      expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull()
-      expect(screen.getByText(unfinished('2 Exhibits'))).toBeTruthy()
-      expect(screen.queryByText(NONE_UNFINISHED)).toBeNull()
-    })
+    await press('verify-all')
+    expect(text(screen.getByTestId('last-check-cap-a'))).toBe('Did not finish')
 
-    it('drops the unfinished count once a later check of that row verifies it', async () => {
-      throwFor('cap-a')
-      renderExplorer()
-      await select('integrity-exceptions')
-      await press('verify-all')
-      expect(screen.getByText(unfinished('1 Exhibit'))).toBeTruthy()
-
-      verify.mockClear()
-      throwFor()
-      expect(await press('verify-all')).toEqual(['cap-a', 'cap-legacy'])
-      expect(screen.getByText(NONE_UNFINISHED)).toBeTruthy()
-      expect(screen.queryByText(/A check did not finish/)).toBeNull()
-    })
+    throwFor()
+    await press('verify-all')
+    await waitFor(() => expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull())
+    expect(text(screen.getByTestId('problem-counts'))).toBe(
+      '1 of 2 Exhibits has a problem. 1 matched when last checked. ' +
+        '1 file made by Birdbrain has no check result.'
+    )
   })
 
-  // Nothing stores the result of a check of an Exhibit that is not a Capture, so
-  // the exception is gone when the screen opens again, and the row is unverified.
-  it('speaks only of verified rows once a found exception is forgotten with the screen', async () => {
+  // What a restart leaves: the stored result of the Capture, and none of the file made from it.
+  it('does not let a match speak for a made file that was not checked', async () => {
+    vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
+      caseId: 'case1',
+      rows: [CAPTURE_A, THUMB_A]
+    })
+    vi.mocked(window.birdbrain.captures.list).mockResolvedValue(
+      CAPTURES.map((capture) => ({ ...capture, lastVerifiedStatus: 'verified' as const }))
+    )
+    renderExplorer()
+    expect(text(await screen.findByTestId('summary-no-problems'))).toBe(
+      'The Exhibit in this Case matched its recorded hash when last checked. ' +
+        '1 file made by Birdbrain has no check result.'
+    )
+  })
+
+  // Nothing stores the result of a check of an Exhibit that is not a Capture, so it lasts as
+  // long as the app runs, and after that the file has no result.
+  it('keeps a found problem for another visit, and claims nothing once it is forgotten', async () => {
     const document: InventoryExhibitRow = {
       ...CAPTURE_A,
       id: 'doc-a',
@@ -1422,17 +1404,21 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
       status: 'tampered'
     })
     renderExplorer()
-    await select('integrity-exceptions')
+    await pick('integrity-exceptions')
     expect(await press('verify-all')).toEqual(['doc-a'])
     expect(await screen.findByTestId('artifact-row-doc-a')).toBeTruthy()
     cleanup()
 
     renderExplorer()
-    await select('integrity-exceptions')
-    expect(await screen.findByText('No exceptions among the verified rows.')).toBeTruthy()
+    await pick('integrity-exceptions')
+    expect(text(await screen.findByTestId('last-check-doc-a'))).toBe('Changed')
+    cleanup()
+
+    useAppStore.setState({ exhibitChecks: {} })
+    renderExplorer()
+    await pick('integrity-exceptions')
+    expect(await screen.findByText(/^No Exhibit has a check result yet\./)).toBeTruthy()
     expect(screen.queryByTestId('artifact-row-doc-a')).toBeNull()
-    expect(text(screen.getByTestId('bucket-unverified'))).toBe('1 unverified')
-    expect(screen.queryByText(/checked so far/)).toBeNull()
     expect(verify).toHaveBeenCalledOnce()
   })
 
@@ -1449,70 +1435,32 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
     return () => release()
   }
 
-  it('labels node-verify "Verify listed", at rest and while a run is in flight', async () => {
-    renderExplorer()
-    const button = (await screen.findByTestId('node-verify')) as HTMLButtonElement
-    expect(button.textContent).toBe('Verify listed')
-    expect(button.getAttribute('title')).toBe('Verify every Exhibit the table lists')
-    expect(button.getAttribute('aria-label')).toBeNull()
-    expect(button.disabled).toBe(false)
-
-    const release = holdVerify()
-    fireEvent.click(screen.getByTestId('row-verify'))
-    await waitFor(() => expect(button.disabled).toBe(true))
-    expect(button.textContent).toBe('Verify listed')
-    release()
-    await waitFor(() => expect(button.disabled).toBe(false))
-    expect(button.textContent).toBe('Verify listed')
-  })
-
-  it('labels row-verify "Verify Exhibit", at rest and while a run is in flight', async () => {
-    renderExplorer()
+  it('names how many Exhibits node-verify covers, and turns every Verify off while one runs', async () => {
+    await openFiles()
     fireEvent.click(await screen.findByTestId('artifact-row-cap-legacy'))
-    const button = (await screen.findByTestId('row-verify')) as HTMLButtonElement
-    expect(button.textContent).toBe('Verify Exhibit')
-    expect(button.getAttribute('title')).toBeNull()
-    expect(button.getAttribute('aria-label')).toBeNull()
-    expect(button.disabled).toBe(false)
+    const node = (await screen.findByTestId('node-verify')) as HTMLButtonElement
+    const row = screen.getByTestId('row-verify') as HTMLButtonElement
+    expect([text(node), text(row)]).toEqual(['Verify 2 Exhibits', 'Verify'])
+    expect([node.disabled, row.disabled]).toEqual([false, false])
 
     const release = holdVerify()
-    fireEvent.click(button)
-    await waitFor(() => expect(button.disabled).toBe(true))
-    expect(button.textContent).toBe('Verify Exhibit')
+    fireEvent.click(row)
+    await waitFor(() => expect([node.disabled, row.disabled]).toEqual([true, true]))
+    expect(text(screen.getByTestId('verify-all-progress'))).toBe('0 of 1')
     release()
-    await waitFor(() => expect(button.disabled).toBe(false))
-    expect(button.textContent).toBe('Verify Exhibit')
+    await waitFor(() => expect([node.disabled, row.disabled]).toEqual([false, false]))
+    expect(screen.queryByTestId('verify-all-progress')).toBeNull()
     expect(verifiedIds()).toEqual(['cap-legacy'])
-  })
 
-  it('labels row-verify "Verify Exhibit" on a Derived File, whose parent it verifies', async () => {
-    renderExplorer()
-    fireEvent.click(await screen.findByTestId('artifact-row-thumb-a'))
-    expect((await screen.findByTestId('row-verify')).textContent).toBe('Verify Exhibit')
-  })
-
-  it('leaves no button on the Data screen named "Verify" alone', async () => {
-    renderExplorer()
-    fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
-    await screen.findByTestId('row-verify')
-    expect(screen.getAllByRole('button', { name: /^Verify/ }).map(text)).toEqual([
-      'Verify listed',
-      'Verify Exhibit'
-    ])
-
-    await select('integrity-exceptions')
-    expect(screen.getAllByRole('button', { name: /^Verify/ }).map(text)).toEqual([
-      'Verify all',
-      'Verify Exhibit'
-    ])
+    fireEvent.change(screen.getByTestId('data-search'), { target: { value: 'Old page' } })
+    await waitFor(() => expect(text(screen.getByTestId('node-verify'))).toBe('Verify 1 Exhibit'))
   })
 
   it('a pooled file has neither button', async () => {
     renderExplorer()
-    await screen.findByTestId('artifact-row-cap-a')
-    await select('staging')
+    await pick('staging')
     fireEvent.click(await screen.findByTestId('artifact-row-staged-1'))
-    await screen.findByRole('tab', { name: 'Properties' })
+    await screen.findByRole('tab', { name: 'Details' })
 
     expect(screen.queryByTestId('node-verify')).toBeNull()
     expect(screen.queryByTestId('row-verify')).toBeNull()
@@ -1569,21 +1517,14 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     fireEvent.click(await screen.findByTestId(`artifact-row-${id}`))
   }
 
-  const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
-
-  it('reads a pooled attachment once, and adds the tab after Properties with the count', async () => {
+  it('reads a pooled attachment once, and leads with its records', async () => {
     renderExplorer()
     await openPooled('staged-report')
-    await waitFor(() => expect(tabNames()).toEqual(['Properties', 'Tool report']))
+    await waitFor(() => expect(tabNames()).toEqual(['Tool report', 'Details']))
     expect(readToolReport.mock.calls).toEqual([['case1', 'staged-report']])
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Tool report' }))
     const strip = within(screen.getByTestId('artifact-tabs'))
-    // The count alone, as frames 1, 3 and 5 of the drawing show it.
-    expect(await within(strip.getByRole('tablist')).findByText('2')).toBeTruthy()
-    expect(strip.getByTestId('tool-report-adapter').textContent).toBe(
-      'Preview · read by the Sherlock adapter sherlock-csv.v1'
-    )
+    expect(text(strip.getByTestId('tool-report'))).toContain('Sherlock report, 2 records')
     // ExampleForum's address is cap-a's under a trailing slash: the Case holds it.
     fireEvent.click(strip.getByTestId('tool-report-held-0'))
     expect(useAppStore.getState().selectedCaptureId).toBe('cap-a')
@@ -1593,11 +1534,11 @@ describe('DataExplorer Tool report tab (#2443)', () => {
   it('does not read a pooled PDF as a tool report', async () => {
     renderExplorer()
     await openPooled('staged-1')
-    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Properties']))
+    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Details']))
     expect(readToolReport).not.toHaveBeenCalled()
   })
 
-  it('says in Properties that a file no adapter recognized was not read, with no tab', async () => {
+  it('says in the details that a file no adapter recognized was not read, with no tab', async () => {
     readToolReport.mockResolvedValue({
       status: 'report',
       report: { ok: false, refusal: { kind: 'unknown-format', message: 'main says' } }
@@ -1607,12 +1548,12 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     const props = within(await screen.findByTestId('properties-tab'))
     expect(text((await props.findByText('Tool report')).nextSibling)).toBe(
       'Not read as a tool report. ' +
-        "Birdbrain reads Maigret's NDJSON report and Sherlock's CSV report."
+        'Birdbrain reads Maigret NDJSON reports and Sherlock CSV reports.'
     )
-    expect(tabNames()).toEqual(['Properties'])
+    expect(tabNames()).toEqual(['Details'])
   })
 
-  it('shows a pool refusal in the tab with its reason, and no Properties line', async () => {
+  it('shows a pool refusal in the tab with its reason, and no line in the details', async () => {
     readToolReport.mockResolvedValue({ status: 'refused', reason: 'changed' })
     renderExplorer()
     await openPooled('staged-report')
@@ -1621,8 +1562,7 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     )
     fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
     expect(text(await screen.findByTestId('tool-report-refused'))).toBe(
-      'Not read as a tool report. The stored file does not match its recorded hash. ' +
-        'No records are shown.'
+      'Could not read this as a tool report. The stored file does not match its recorded hash.'
     )
   })
 
@@ -1639,14 +1579,13 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     await openPooled('staged-report')
     fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
     expect(text(await screen.findByTestId('tool-report-refused'))).toBe(
-      'Not read as a tool report. The stored file does not match its recorded hash. ' +
-        'No records are shown.'
+      'Could not read this as a tool report. The stored file does not match its recorded hash.'
     )
-    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }))
     expect(within(screen.getByTestId('properties-tab')).queryByText('Tool report')).toBeNull()
   })
 
-  it('says in Properties that a file which arrived over the size limit was not read', async () => {
+  it('says in the details that a file which arrived over the size limit was not read', async () => {
     readToolReport.mockResolvedValue(SIZE_LIMIT)
     vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
       caseId: 'case1',
@@ -1656,12 +1595,12 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     await openPooled('staged-report')
     const props = within(await screen.findByTestId('properties-tab'))
     expect(text((await props.findByText('Tool report')).nextSibling)).toBe(
-      'Not read as a tool report. The file is over 32 MB, the limit for a tool report.'
+      'Not read as a tool report. The file is over the 32 MB limit for tool reports.'
     )
-    expect(tabNames()).toEqual(['Properties'])
+    expect(tabNames()).toEqual(['Details'])
   })
 
-  it('shows the reading state, then a failed read with a Retry that reads again', async () => {
+  it('adds the tab only once the read has an answer, and a failed read has a Retry', async () => {
     let fail!: (reason: Error) => void
     readToolReport.mockImplementationOnce(
       () =>
@@ -1671,10 +1610,11 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     )
     renderExplorer()
     await openPooled('staged-report')
-    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
-    expect(await screen.findByTestId('tool-report-reading')).toBeTruthy()
+    await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(1))
+    expect(tabNames()).toEqual(['Details'])
 
-    fail(new Error('database is locked'))
+    await act(async () => fail(new Error('database is locked')))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
     expect(
       await screen.findByText('Failed to load the tool report: database is locked')
     ).toBeTruthy()
@@ -1696,8 +1636,7 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     return (result: StagingToolReportResult) => act(() => answer(result))
   }
   const CHANGED =
-    'Not read as a tool report. The stored file does not match its recorded hash. ' +
-    'No records are shown.'
+    'Could not read this as a tool report. The stored file does not match its recorded hash.'
 
   it('reads the file again when the row is opened again, showing nothing of the earlier reading', async () => {
     renderExplorer()
@@ -1707,7 +1646,7 @@ describe('DataExplorer Tool report tab (#2443)', () => {
 
     const answer = readOnce()
     fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
-    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Properties']))
+    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Details']))
     fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
     await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
     fireEvent.click(screen.getByRole('tab', { name: 'Tool report' }))
@@ -1733,7 +1672,7 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     await openPooled('staged-report')
     fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
     expect(text(await screen.findByTestId('tool-report-refused'))).toContain(
-      'The stored file is gone'
+      'The stored file is not on disk.'
     )
     expect(readToolReport).toHaveBeenCalledTimes(2)
   })
@@ -1794,18 +1733,18 @@ describe('DataExplorer Tool report tab (#2443)', () => {
 
     const answer = readOnce()
     fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
-    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Properties']))
+    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Details']))
     fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
     await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
-    expect(tabNames()).toEqual(['Properties'])
+    expect(tabNames()).toEqual(['Details'])
     await answer(unknown)
     expect(
       await within(screen.getByTestId('properties-tab')).findByText('Tool report')
     ).toBeTruthy()
-    expect(tabNames()).toEqual(['Properties'])
+    expect(tabNames()).toEqual(['Details'])
   })
 
-  it('shows nothing of an earlier reading under Properties while the file is read again', async () => {
+  it('shows nothing of an earlier reading in the details while the file is read again', async () => {
     readToolReport.mockResolvedValue({
       status: 'report',
       report: { ok: false, refusal: { kind: 'unknown-format', message: 'main says' } }
@@ -1817,20 +1756,20 @@ describe('DataExplorer Tool report tab (#2443)', () => {
 
     const answer = readOnce()
     fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
-    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Properties']))
+    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Details']))
     fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
     await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
     expect(line()).toBeNull()
 
-    // The file changed on disk, and the refusal shows in the tab, not under Properties.
+    // The file changed on disk, and the refusal shows in the tab, not in the details.
     await answer({ status: 'refused', reason: 'changed' })
     fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
     expect(text(await screen.findByTestId('tool-report-refused'))).toBe(CHANGED)
-    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }))
     expect(line()).toBeNull()
   })
 
-  it('keeps main’s reasons when Properties is opened before the queue answers, until another row', async () => {
+  it('keeps main’s reasons when the details are opened before the queue answers, until another row', async () => {
     let answer!: (result: EnqueueResult) => void
     const enqueue = vi.fn(
       () =>
@@ -1847,14 +1786,14 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     fireEvent.click(screen.getByTestId('tool-report-capture'))
     await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1))
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }))
     expect(screen.queryByTestId('tool-report')).toBeNull()
     const reason = 'Set an operator name in Settings first'
     await act(async () =>
       answer({ batchId: 'b1', accepted: 0, jobIds: [], rejected: [{ url: CODE, reason }] })
     )
     fireEvent.click(screen.getByRole('tab', { name: 'Tool report' }))
-    expect(text(await screen.findByTestId('tool-report-sent'))).toContain('0 queued, 1 rejected')
+    expect(text(await screen.findByTestId('tool-report-sent'))).toContain('0 queued, 1 not queued')
     expect(
       within(screen.getByTestId('tool-report-rejections'))
         .getAllByRole('listitem')
@@ -1862,7 +1801,7 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     ).toEqual([`${CODE}: ${reason}`])
 
     fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
-    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Properties']))
+    await waitFor(() => expect(tabNames()).toEqual(['PDF', 'Details']))
     fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
     fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
     expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
@@ -2010,7 +1949,6 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
     })
   })
 
-  const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
   const openRow = async (id: string) =>
     fireEvent.click(await screen.findByTestId(`artifact-row-${id}`))
   const openTab = async () =>
@@ -2018,38 +1956,38 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
   const properties = async () => within(await screen.findByTestId('properties-tab'))
 
   it('reads a committed attachment once, and lists its records with Capture', async () => {
-    renderExplorer()
+    await openFiles()
     await openRow('report-a')
     await openTab()
 
     expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
     expect(readToolReport.mock.calls).toEqual([['case1', 'report-a']])
     expect(readPooled).not.toHaveBeenCalled()
-    expect(text(screen.getByTestId('tool-report-not-anchored'))).toBe('not anchored')
+    expect(text(screen.getByTestId('tool-report-not-anchored'))).toBe('Preview')
     expect(text(screen.getByTestId('tool-report-notice'))).toBe(
-      'This preview is not stored. A Capture made from it carries no record of this report. ' +
-        'Choose Read as tool report in Properties to store the list.'
+      'This preview is not stored. To store it, choose Read as tool report in Details. ' +
+        'Captures you make here do not record that they came from it.'
     )
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select ExampleCode' }))
     expect((screen.getByTestId('tool-report-capture') as HTMLButtonElement).disabled).toBe(false)
   })
 
-  const openProperties = () => fireEvent.click(screen.getByRole('tab', { name: /^Properties/ }))
+  const openProperties = () => fireEvent.click(screen.getByRole('tab', { name: /^Details/ }))
   const recordWith = (answer: ToolReportRecording) => {
     const recordToolReport = vi.fn(async () => answer)
     Object.assign(window.birdbrain.exhibits, { recordToolReport })
     return recordToolReport
   }
 
-  it('records the reading from Properties, and then shows the recorded list', async () => {
+  it('records the reading from the details, and then shows the recorded list', async () => {
     const adapter = { ...SHERLOCK_V1 }
     const record = recordWith({ status: 'recorded', adapter, recordCount: 1 })
-    renderExplorer()
+    await openFiles()
     await openRow('report-a')
     await screen.findByRole('tab', { name: 'Tool report' })
     openProperties()
     expect(text((await (await properties()).findByText('Tool report')).nextSibling)).toContain(
-      'The list of this report is not recorded.'
+      "This report's list is not stored."
     )
     if (READING.status !== 'report' || !READING.report.ok) throw new Error('unreachable')
     readToolReport.mockResolvedValue({
@@ -2064,7 +2002,7 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
     await waitFor(() => expect(screen.queryByTestId('read-as-tool-report')).toBeNull())
     expect(screen.queryByTestId('tool-report-recording-failure')).toBeNull()
     await openTab()
-    expect(text(await screen.findByTestId('tool-report-anchored'))).toBe('anchored')
+    expect(text(await screen.findByTestId('tool-report-anchored'))).toBe('Stored')
   })
 
   it('says beside the button why nothing was recorded, and not on another row', async () => {
@@ -2073,13 +2011,13 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
       caseId: 'case1',
       rows: [...INVENTORY, REPORT, { ...REPORT, id: 'report-b', name: 'sherlock-2.csv' }]
     })
-    renderExplorer()
+    await openFiles()
     await openRow('report-a')
     await screen.findByRole('tab', { name: 'Tool report' })
     openProperties()
     fireEvent.click(await screen.findByTestId('read-as-tool-report'))
     expect(text(await screen.findByTestId('tool-report-recording-failure'))).toBe(
-      'Set an Operator name in Settings. Nothing was recorded.'
+      'Set an Operator name in Settings. Nothing was stored.'
     )
     expect((await screen.findByTestId('read-as-tool-report')).textContent).toBe(
       'Read as tool report'
@@ -2102,7 +2040,7 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
       queuedAt: '2026-12-28T09:00:00.000Z'
     }
     Object.assign(window.birdbrain.recapture, { listJobs: vi.fn(async () => [waiting]) })
-    renderExplorer()
+    await openFiles()
     await openRow('report-a')
     await openTab()
 
@@ -2124,7 +2062,7 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
       caseId: 'case1',
       rows: [...INVENTORY, REPORT, { ...REPORT, id: 'report-b', name: 'sherlock-2.csv' }]
     })
-    renderExplorer()
+    await openFiles()
     await openRow('report-a')
     await openTab()
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select ExampleCode' }))
@@ -2141,7 +2079,7 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
   })
 
   it('reads no committed PDF and no Capture', async () => {
-    renderExplorer()
+    await openFiles()
     await openRow('file-a')
     await waitFor(() => expect(tabNames()).toContain('PDF'))
     await openRow('cap-a')
@@ -2150,25 +2088,25 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
     expect(readToolReport).not.toHaveBeenCalled()
   })
 
-  it('says in Properties that a file no adapter recognized was not read, with no tab', async () => {
+  it('says in the details that a file no adapter recognized was not read, with no tab', async () => {
     readToolReport.mockResolvedValue({
       status: 'report',
       report: { ok: false, refusal: { kind: 'unknown-format', message: 'main says' } },
       recording: 'other-member'
     })
-    renderExplorer()
+    await openFiles()
     await openRow('report-a')
     expect(text((await (await properties()).findByText('Tool report')).nextSibling)).toBe(
       'Not read as a tool report. ' +
-        "Birdbrain reads Maigret's NDJSON report and Sherlock's CSV report."
+        'Birdbrain reads Maigret NDJSON reports and Sherlock CSV reports.'
     )
     expect(screen.queryByTestId('read-as-tool-report')).toBeNull()
     expect(tabNames()).not.toContain('Tool report')
   })
 
-  it('says in Properties that the Manifest does not confirm a file, with no tab', async () => {
+  it('says in the details that the Manifest does not confirm a file, with no tab', async () => {
     readToolReport.mockResolvedValue({ status: 'refused', reason: 'unverified' })
-    renderExplorer()
+    await openFiles()
     await openRow('report-a')
     expect(text((await (await properties()).findByText('Tool report')).nextSibling)).toBe(
       'Not read as a tool report. The Manifest does not confirm this file.'
@@ -2185,7 +2123,7 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
         status: 'tampered'
       }))
     })
-    renderExplorer()
+    await openFiles()
     await openRow('report-a')
     await openTab()
     expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
@@ -2193,8 +2131,7 @@ describe('DataExplorer Tool report tab of a committed file (#2299)', () => {
     readToolReport.mockResolvedValue({ status: 'refused', reason: 'changed' })
     fireEvent.click(screen.getByTestId('row-verify'))
     expect(text(await screen.findByTestId('tool-report-refused'))).toBe(
-      'Not read as a tool report. The stored file does not match its recorded hash. ' +
-        'No records are shown.'
+      'Could not read this as a tool report. The stored file does not match its recorded hash.'
     )
     expect(screen.queryByTestId('tool-report-list')).toBeNull()
     expect(readToolReport).toHaveBeenCalledTimes(2)
@@ -2233,7 +2170,7 @@ describe('a file asked for from a Mention', () => {
     expect(useAppStore.getState().fileRequest).toBeNull()
 
     cleanup()
-    renderExplorer()
+    await openFiles()
     expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
     expect(selected('file-a')).toBe('false')
   })
@@ -2270,7 +2207,7 @@ describe('a file asked for from a Mention', () => {
   it('drops a request for a file this Case does not hold', async () => {
     seedFiles()
     useAppStore.getState().openFileExhibit('gone')
-    renderExplorer()
+    await openFiles()
     expect(await screen.findByTestId('artifact-row-file-a')).toBeTruthy()
     await waitFor(() => expect(useAppStore.getState().fileRequest).toBeNull())
     expect(rowIds()).toContain('artifact-row-cap-a')
@@ -2293,7 +2230,7 @@ describe('a file asked for from a Mention', () => {
         })
     )
     useAppStore.getState().openFileExhibit('file-a')
-    renderExplorer(client)
+    await openFiles(client)
     expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
     expect(useAppStore.getState().fileRequest).toBe('file-a')
 

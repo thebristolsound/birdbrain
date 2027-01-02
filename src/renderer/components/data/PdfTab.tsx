@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle } from 'lucide-react'
 import type { StoredPdfFilesResult, StoredPdfVersionsResult } from '@shared/ipc'
 import { ReadFailed } from '@renderer/components/ui'
+import { formatBytes } from '@renderer/components/data/dataFormat'
+import { Fact, FactList, MoreDetails } from '@renderer/components/data/MoreDetails'
 import {
   storedPdfFilesQueryOptions,
   storedPdfQueryOptions,
@@ -17,6 +19,7 @@ import {
   FILES_SCOPE,
   filesNotices,
   hasNoText,
+  NO_FILES_FOUND,
   readingNotices,
   refusalSentence,
   TEXT_SCOPE,
@@ -38,15 +41,23 @@ import type {
 } from '../../../packages/pdf-document/types'
 
 function Heading({ children }: { children: string }) {
-  return <h3 className="mb-1.5 text-[11px] font-semibold text-text-primary">{children}</h3>
+  return <h3 className="mb-1.5 text-xs font-semibold text-text-primary">{children}</h3>
 }
 
 function Caption({ children }: { children: string }) {
-  return <p className="mb-2 text-[11px] leading-relaxed text-text-faint">{children}</p>
+  return <p className="mb-2 text-xs leading-relaxed text-text-muted">{children}</p>
 }
 
-function Rows({ children }: { children: ReactNode }) {
-  return <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-xs">{children}</dl>
+function Facts({ rows }: { rows: [label: string, value: string][] }) {
+  return (
+    <FactList>
+      {rows.map(([label, value]) => (
+        <Fact key={label} label={label}>
+          {value}
+        </Fact>
+      ))}
+    </FactList>
+  )
 }
 
 const VALUE = 'whitespace-pre-wrap wrap-anywhere text-text-secondary'
@@ -62,7 +73,7 @@ function Page({ number, of, text }: { number: number; of: number; text: string |
       <Heading>{`Page ${countText(number)} of ${countText(of)}`}</Heading>
       {blank ? (
         <p className="text-xs text-text-faint">
-          {text === null ? 'This page could not be read.' : 'No text was read from this page.'}
+          {text === null ? 'This page could not be read.' : 'No text found on this page.'}
         </p>
       ) : (
         <div className="whitespace-pre-wrap wrap-anywhere font-mono text-xs leading-[1.75] text-text-secondary">
@@ -74,18 +85,15 @@ function Page({ number, of, text }: { number: number; of: number; text: string |
 }
 
 function Stated({ metadata }: { metadata: PdfMetadata | null }) {
-  if (metadata === null) return <Caption>The metadata could not be read.</Caption>
+  if (metadata === null) return <Caption>The PDF properties could not be read.</Caption>
   const { info, language, xmp } = metadata
   return (
     <>
-      <Caption>
-        The file says this of itself, and whoever made or edited it could write anything. Text is
-        shown as written, and a number by its value.
-      </Caption>
+      <Caption>Written by whoever made or edited the file. Birdbrain does not check it.</Caption>
       {info.length === 0 && language === null ? (
-        <p className="text-xs text-text-muted">No properties were read.</p>
+        <p className="text-xs text-text-muted">No properties found.</p>
       ) : (
-        <Rows>
+        <FactList>
           {info.map(({ name, value, custom }) => (
             <div key={`${custom} ${name}`} className="contents">
               <dt className="max-w-[140px] wrap-anywhere text-text-faint">
@@ -107,15 +115,17 @@ function Stated({ metadata }: { metadata: PdfMetadata | null }) {
               <dd className={VALUE}>{language}</dd>
             </div>
           )}
-        </Rows>
+        </FactList>
       )}
       {xmp === null ? (
         <p className="mt-3 text-xs text-text-muted">
-          No XMP was read. The file may hold some in a form the reader does not take.
+          No XMP metadata was read. The file may hold some in a form Birdbrain does not read.
         </p>
       ) : (
         <>
-          <p className="mb-1 mt-3 text-xs text-text-faint">XMP, as the reader repaired it</p>
+          <p className="mb-1 mt-3 text-xs text-text-muted">
+            XMP metadata, after repairs by the PDF reader
+          </p>
           <pre
             className="whitespace-pre-wrap wrap-anywhere rounded border border-border bg-canvas p-2 font-mono text-[11px] text-text-secondary"
             data-testid="pdf-xmp"
@@ -151,7 +161,7 @@ function Text({ text, notices }: { text: PdfText; notices: string[] }) {
       ))}
       {hasNoText(text) ? (
         <p className="p-9 text-center text-xs text-text-muted" data-testid="pdf-no-text">
-          No text was found on the pages of this PDF. They may be scans, or damaged.
+          No text found. The pages may be scans, or the file may be damaged.
         </p>
       ) : (
         text.pages.map((page, index) => (
@@ -237,7 +247,7 @@ function Versions(props: {
 }) {
   const { result, shown, onShow } = props
   if (result.status !== 'read') {
-    return <Caption>{`Earlier versions were not looked for. ${refusalSentence(result)}`}</Caption>
+    return <Caption>{`Not checked for earlier versions. ${refusalSentence(result)}`}</Caption>
   }
   const { found, versions } = result
   return (
@@ -252,8 +262,8 @@ function Versions(props: {
         {versions.length > 0 && (
           <>
             <VersionButton
-              name={`${versionName(found + 1, result)}, the latest`}
-              detail="The whole file"
+              name={`${versionName(found + 1, result)}, latest`}
+              detail="Whole file"
               shown={shown === null}
               onShow={() => onShow(null)}
             />
@@ -284,9 +294,11 @@ function PackedFile({ file: { name, page, content } }: { file: PdfFile }) {
       )}
       {content.status === 'read' ? (
         <>
-          <p className="text-text-secondary">{`${countText(content.size)} bytes`}</p>
+          <p className="text-text-secondary" title={`${countText(content.size)} bytes`}>
+            {formatBytes(content.size)}
+          </p>
           <p className="wrap-anywhere font-mono text-[11px] text-text-secondary">
-            {`SHA-256 ${content.sha256}`}
+            {`SHA-256 (computed now) ${content.sha256}`}
           </p>
           {content.damaged && <p className="text-warning-fg">{FILE_DAMAGED}</p>}
         </>
@@ -299,13 +311,11 @@ function PackedFile({ file: { name, page, content } }: { file: PdfFile }) {
 
 function PackedFiles({ result }: { result: StoredPdfFilesResult }) {
   if (result.status !== 'read') {
-    return <Caption>{`Files inside were not looked for. ${refusalSentence(result)}`}</Caption>
+    return <Caption>{`Not checked for files inside. ${refusalSentence(result)}`}</Caption>
   }
   const { files } = result
   return (
     <>
-      <Caption>{FILES_SCOPE}</Caption>
-      {files.length > 0 && <Caption>{FILES_MEASURED}</Caption>}
       <div className="space-y-1.5">
         {filesNotices(result).map((notice) => (
           <Notice key={notice} testId="pdf-files-notice">
@@ -314,7 +324,7 @@ function PackedFiles({ result }: { result: StoredPdfFilesResult }) {
         ))}
       </div>
       {files.length === 0 ? (
-        <p className="text-xs text-text-muted">No files were found.</p>
+        <Caption>{NO_FILES_FOUND}</Caption>
       ) : (
         <ul>
           {files.map((file, index) => (
@@ -331,7 +341,7 @@ function Reading({ caseId, id, reading }: { caseId: string; id: string; reading:
   const files = useQuery(storedPdfFilesQueryOptions(caseId, id))
   // The earlier version whose text shows. Null for the file as it is.
   const [shown, setShown] = useState<PdfVersion | null>(null)
-  const facts = factRows(reading)
+  const { notable, other } = factRows(reading)
   return (
     <div className="flex h-full min-h-0">
       <div
@@ -341,7 +351,7 @@ function Reading({ caseId, id, reading }: { caseId: string; id: string; reading:
         data-testid="pdf-text"
       >
         <p
-          className="border-b border-border px-4 py-2 text-[11px] leading-relaxed text-text-faint"
+          className="border-b border-border px-4 py-2 text-xs leading-relaxed text-text-muted"
           data-testid="pdf-scope"
         >
           {TEXT_SCOPE}
@@ -354,7 +364,7 @@ function Reading({ caseId, id, reading }: { caseId: string; id: string; reading:
       </div>
       <aside className="w-[340px] shrink-0 overflow-auto border-l border-border px-4 py-3">
         <section className="mb-5" data-testid="pdf-versions">
-          <Heading>Saved versions</Heading>
+          <Heading>Earlier versions</Heading>
           <Answer query={versions} what="earlier versions">
             {(result) => <Versions result={result} shown={shown} onShow={setShown} />}
           </Answer>
@@ -365,24 +375,25 @@ function Reading({ caseId, id, reading }: { caseId: string; id: string; reading:
             {(result) => <PackedFiles result={result} />}
           </Answer>
         </section>
-        <section className="mb-5" data-testid="pdf-stated">
-          <Heading>Stated in the file</Heading>
-          <Stated metadata={reading.metadata} />
-        </section>
-        <section data-testid="pdf-facts">
-          <Heading>Worked out by the reader</Heading>
-          {reading.facts === null && (
-            <Caption>The facts about this file could not be worked out.</Caption>
-          )}
-          <Rows>
-            {facts.map(([label, value]) => (
-              <div key={label} className="contents">
-                <dt className="text-text-faint">{label}</dt>
-                <dd className={VALUE}>{value}</dd>
-              </div>
-            ))}
-          </Rows>
-        </section>
+        {notable.length > 0 && (
+          <section className="mb-5" data-testid="pdf-notable">
+            <Heading>Also in this file</Heading>
+            <Facts rows={notable} />
+          </section>
+        )}
+        <div className="space-y-1.5">
+          <MoreDetails label="PDF properties" testId="pdf-stated">
+            <Stated metadata={reading.metadata} />
+          </MoreDetails>
+          <MoreDetails label="Other facts" testId="pdf-facts">
+            {reading.facts === null && <Caption>These facts could not be read.</Caption>}
+            <Facts rows={other} />
+          </MoreDetails>
+          <MoreDetails label="How files are found" testId="pdf-files-method">
+            <Caption>{FILES_SCOPE}</Caption>
+            <Caption>{FILES_MEASURED}</Caption>
+          </MoreDetails>
+        </div>
       </aside>
     </div>
   )

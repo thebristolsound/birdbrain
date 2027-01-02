@@ -27,13 +27,6 @@ export const extractedDataItemsQueryOptions = (
     enabled: !!caseId && !!category && !!subcategory
   })
 
-export const extractedDataCountQueryOptions = (caseId: string) =>
-  queryOptions({
-    queryKey: queryKeys.extractedDataCount(caseId),
-    queryFn: () => birdbrain.extractedData.count(caseId),
-    enabled: !!caseId
-  })
-
 export const extractedDataSearchQueryOptions = (caseId: string, query: string) =>
   queryOptions({
     queryKey: queryKeys.extractedDataSearch(caseId, query),

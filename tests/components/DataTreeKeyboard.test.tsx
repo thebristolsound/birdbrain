@@ -9,31 +9,28 @@ const nodes: DataTreeNode[] = [
     key: 'data-sources',
     label: 'Data Sources',
     depth: 0,
-    group: true,
     hasChildren: true,
     expanded: true,
     count: null,
-    alert: false
+    alert: null
   },
   {
     key: 'kind:capture',
     label: 'Captures',
     depth: 1,
-    group: false,
     hasChildren: true,
     expanded: false,
     count: 2,
-    alert: false
+    alert: null
   },
   {
     key: 'staging',
     label: 'Staging',
     depth: 1,
-    group: false,
     hasChildren: false,
     expanded: false,
     count: 0,
-    alert: false
+    alert: null
   }
 ]
 

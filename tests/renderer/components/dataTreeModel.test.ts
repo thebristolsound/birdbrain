@@ -2,17 +2,31 @@ import { describe, it, expect } from 'vitest'
 import {
   buildDataTree,
   DEFAULT_EXPANDED,
+  derivedFilesOf,
+  derivedName,
   descendantKeys,
   fileTypeOf,
   indicatorCategoryKey,
   indicatorSelection,
   indicatorSubcategoryKey,
   kindLabel,
-  kindSingular
+  kindSingular,
+  type ResultCounts
 } from '@renderer/components/data/dataTreeModel'
 import { CAPTURE_A, CAPTURE_LEGACY, INVENTORY, STAGED_PDF, THUMB_A } from '../dataFixtures'
 
-const RESULTS = { keywordHits: 2, integrityExceptions: 1, manifestLedger: 7 }
+const RESULTS: ResultCounts = { problems: { count: 1, alert: 'danger' }, manifestLedger: 7 }
+
+const TOP_LEVEL = [
+  'summary',
+  'data-sources',
+  'integrity-exceptions',
+  'staging',
+  'unreviewed',
+  'keyword-hits',
+  'indicators',
+  'manifest-ledger'
+]
 
 const INDICATORS = [
   { category: 'Accounts', count: 70 },
@@ -24,18 +38,23 @@ const INDICATORS = [
 ]
 
 describe('buildDataTree', () => {
-  it('renders the five groups with Staging beside Data Sources, never under it', () => {
+  it('starts with Summary and keeps Uncommitted files beside Files, never under it', () => {
     const nodes = buildDataTree({ rows: INVENTORY, expanded: new Set(), results: RESULTS })
-    expect(nodes.filter((n) => n.group).map((n) => [n.key, n.depth])).toEqual([
-      ['data-sources', 0],
-      ['staging', 0],
-      ['views', 0],
-      ['indicators', 0],
-      ['results', 0]
+    expect(nodes.map((n) => n.key)).toEqual(TOP_LEVEL)
+    expect(nodes.every((n) => n.depth === 0)).toBe(true)
+    expect(nodes.map((n) => n.label)).toEqual([
+      'Summary',
+      'Files',
+      'Problems',
+      'Uncommitted files',
+      'Unreviewed Captures',
+      'Selector matches',
+      'Extracted data',
+      'Manifest'
     ])
   })
 
-  it('lists the indicator categories under their own group, with subcategories once opened', () => {
+  it('lists the extracted data categories, with subcategories once opened', () => {
     const tracking = indicatorCategoryKey('Tracking Code')
     const nodes = buildDataTree({
       rows: INVENTORY,
@@ -45,14 +64,13 @@ describe('buildDataTree', () => {
     })
     const keys = nodes.map((n) => n.key)
     const gtm = indicatorSubcategoryKey('Tracking Code', 'Google Tag Manager')
-    expect(keys.slice(keys.indexOf('indicators'), keys.indexOf('results'))).toEqual([
+    expect(keys.slice(keys.indexOf('indicators'), keys.indexOf('manifest-ledger'))).toEqual([
       'indicators',
       indicatorCategoryKey('Accounts'),
       tracking,
       gtm
     ])
     expect(nodes.find((n) => n.key === 'indicators')).toMatchObject({
-      group: true,
       hasChildren: true,
       count: null
     })
@@ -75,8 +93,6 @@ describe('buildDataTree', () => {
       indicators: INDICATORS
     })
     expect(loading.filter((n) => n.depth === 2)).toEqual([])
-    // Results no longer holds Indicators.
-    expect(keys.slice(keys.indexOf('results'))).not.toContain('indicators')
   })
 
   it('reads the Indicators view selection back out of a node key, whatever the names hold', () => {
@@ -89,69 +105,47 @@ describe('buildDataTree', () => {
       category: 'a/b',
       subcategory: 'c/d'
     })
-    expect(indicatorSelection('results')).toBeNull()
+    expect(indicatorSelection('summary')).toBeNull()
   })
 
-  it('counts every selectable row and no group head: file types and the Results nodes', () => {
+  it('counts Exhibits alone: not the files made from them, and not the uncommitted ones', () => {
     const nodes = buildDataTree({
       rows: INVENTORY,
-      expanded: new Set([...DEFAULT_EXPANDED, 'file-types']),
+      expanded: new Set([...DEFAULT_EXPANDED, 'kind:capture', 'file-types']),
       results: RESULTS
     })
     const count = (key: string) => nodes.find((n) => n.key === key)?.count
-    // The mock draws no count on a group eyebrow (#1552); the four heads
-    // carried one before, which was the superseded design.
-    for (const group of ['data-sources', 'staging', 'views', 'indicators', 'results']) {
-      expect(count(group)).toBeNull()
-    }
-    // Two Captures and one thumbnail are anchored rows; the pooled PDF is not,
-    // and no file-type count includes it (X16).
-    expect(count('file-types')).toBe(3)
+    // Two Captures. The thumbnail and the pooled PDF are neither (X16).
+    expect(count('data-sources')).toBe(2)
+    expect(count('kind:capture')).toBe(2)
     expect(count('file-type:MHTML')).toBe(1)
-    expect(nodes.find((n) => n.key === 'file-type:PDF')).toBeUndefined()
-    expect(count('keyword-hits')).toBe(2)
+    expect(count('file-type:HTML')).toBe(1)
+    for (const type of ['PDF', 'JPG']) {
+      expect(nodes.find((n) => n.key === `file-type:${type}`)).toBeUndefined()
+    }
+    expect(count('staging')).toBe(1)
     expect(count('integrity-exceptions')).toBe(1)
     expect(count('manifest-ledger')).toBe(7)
-  })
-
-  // The unreviewed view (docs/plans/2026-10-09-case-retrieval-first-slice.md, D8, Ruling 1):
-  // last under Views, so it sits directly above Indicators.
-  it('puts Unreviewed Captures last under Views, its count absent until the view reports', () => {
-    const viewsOnly = (unreviewed?: number | null, expanded = ['views']) => {
-      const nodes = buildDataTree({
-        rows: INVENTORY,
-        expanded: new Set(expanded),
-        results: { ...RESULTS, unreviewed }
-      })
-      const keys = nodes.map((n) => n.key)
-      return { nodes, keys, row: nodes.find((n) => n.key === 'unreviewed') }
+    // One that no count belongs to shows none.
+    for (const key of ['summary', `exhibit:${CAPTURE_A.id}`, 'file-types', 'keyword-hits']) {
+      expect(count(key)).toBeNull()
     }
-    const { keys, row } = viewsOnly()
-    expect(keys.slice(keys.indexOf('views'), keys.indexOf('indicators') + 1)).toEqual([
-      'views',
-      'file-types',
-      'unreviewed',
-      'indicators'
-    ])
-    expect(row).toMatchObject({
-      label: 'Unreviewed Captures',
-      depth: 1,
-      group: false,
-      hasChildren: false,
-      count: null
-    })
-    expect(viewsOnly(null).row?.count).toBeNull()
-    expect(viewsOnly(631).row?.count).toBe(631)
-    expect(viewsOnly(0).row?.count).toBe(0)
-    // With File Types open, the row follows its file types.
-    const open = viewsOnly(4, ['views', 'file-types']).keys
-    expect(open[open.indexOf('indicators') - 1]).toBe('unreviewed')
-    expect(open[open.indexOf('unreviewed') - 1]).toMatch(/^file-type:/)
-    // Collapsed with Views.
-    expect(viewsOnly(4, []).row).toBeUndefined()
   })
 
-  it('groups Data Sources by kind with Derived Files as child rows and no raw/derived folders', () => {
+  it('gives Unreviewed Captures a count once its view reports', () => {
+    const row = (unreviewed?: number | null) =>
+      buildDataTree({
+        rows: INVENTORY,
+        expanded: new Set(),
+        results: { ...RESULTS, unreviewed }
+      }).find((n) => n.key === 'unreviewed')
+    expect(row()).toMatchObject({ label: 'Unreviewed Captures', hasChildren: false, count: null })
+    expect(row(null)?.count).toBeNull()
+    expect(row(631)?.count).toBe(631)
+    expect(row(0)?.count).toBe(0)
+  })
+
+  it('groups Files by kind, with the files Birdbrain made under their Exhibit', () => {
     const nodes = buildDataTree({
       rows: INVENTORY,
       expanded: new Set(['data-sources', 'kind:capture', `exhibit:${CAPTURE_A.id}`]),
@@ -162,13 +156,12 @@ describe('buildDataTree', () => {
     expect(keys.indexOf(`exhibit:${CAPTURE_A.id}`)).toBeGreaterThan(keys.indexOf('kind:capture'))
     expect(keys.indexOf(`derived:${THUMB_A.id}`)).toBe(keys.indexOf(`exhibit:${CAPTURE_A.id}`) + 1)
     expect(keys).toContain(`exhibit:${CAPTURE_LEGACY.id}`)
-    expect(keys.some((k) => /raw|derived-folder/.test(k))).toBe(false)
-    // The Captures subgroup counts its Exhibits and their Derived Files.
-    expect(nodes.find((n) => n.key === 'kind:capture')?.count).toBe(3)
-    expect(nodes.find((n) => n.key === `exhibit:${CAPTURE_A.id}`)?.count).toBe(2)
+    expect(nodes.find((n) => n.key === `derived:${THUMB_A.id}`)?.label).toBe('Thumbnail')
+    // The same files by type are at the end of Files, closed.
+    expect(keys[keys.indexOf('integrity-exceptions') - 1]).toBe('file-types')
   })
 
-  it('never lists a pooled row under Data Sources', () => {
+  it('never lists an uncommitted file under Files', () => {
     const nodes = buildDataTree({
       rows: INVENTORY,
       expanded: new Set(['data-sources', 'kind:document', 'kind:capture']),
@@ -178,35 +171,34 @@ describe('buildDataTree', () => {
     expect(nodes.map((n) => n.key)).not.toContain('kind:document')
   })
 
-  it('marks Integrity Exceptions with the alert only when there are exceptions', () => {
-    const with1 = buildDataTree({ rows: INVENTORY, expanded: DEFAULT_EXPANDED, results: RESULTS })
-    expect(with1.find((n) => n.key === 'integrity-exceptions')?.alert).toBe(true)
-    const none = buildDataTree({
-      rows: INVENTORY,
-      expanded: DEFAULT_EXPANDED,
-      results: { ...RESULTS, integrityExceptions: 0 }
-    })
-    expect(none.find((n) => n.key === 'integrity-exceptions')?.alert).toBe(false)
+  it('marks Problems with the tone it is given, and never says 0', () => {
+    const problems = (value: ResultCounts['problems']) => {
+      const nodes = buildDataTree({
+        rows: INVENTORY,
+        expanded: DEFAULT_EXPANDED,
+        results: { ...RESULTS, problems: value }
+      })
+      const { count, alert } = nodes.find((n) => n.key === 'integrity-exceptions')!
+      return { count, alert }
+    }
+    expect(problems({ count: 2, alert: 'danger' })).toEqual({ count: 2, alert: 'danger' })
+    expect(problems({ count: 2, alert: null })).toEqual({ count: 2, alert: null })
+    // A Manifest that cannot be checked is a problem of no file.
+    expect(problems({ count: 0, alert: 'warning' })).toEqual({ count: null, alert: 'warning' })
+    // No problem found is not the same as every file checked.
+    expect(problems({ count: 0, alert: null })).toEqual({ count: null, alert: null })
+    expect(problems(null)).toEqual({ count: null, alert: null })
   })
 
-  it('reports a count it does not own as null rather than 0', () => {
-    const nodes = buildDataTree({
-      rows: INVENTORY,
-      expanded: DEFAULT_EXPANDED,
-      results: {
-        keywordHits: null,
-        integrityExceptions: null,
-        manifestLedger: null
-      }
-    })
-    expect(nodes.find((n) => n.key === 'integrity-exceptions')?.count).toBeNull()
-    expect(nodes.find((n) => n.key === 'integrity-exceptions')?.alert).toBe(false)
+  it('shows no count on Uncommitted files when there are none', () => {
+    const nodes = buildDataTree({ rows: [CAPTURE_A], expanded: new Set(), results: RESULTS })
+    expect(nodes.find((n) => n.key === 'staging')?.count).toBeNull()
   })
 
-  it('lists one Keyword Hits child per Selector with its match count (X39)', () => {
+  it('lists one child per Selector under Selector matches with its match count (X39)', () => {
     const nodes = buildDataTree({
       rows: INVENTORY,
-      expanded: new Set(['results', 'keyword-hits']),
+      expanded: new Set(['keyword-hits']),
       results: RESULTS,
       keywordHits: [
         { selectorId: 's1', label: 'proton.me', count: 3 },
@@ -217,14 +209,14 @@ describe('buildDataTree', () => {
     expect(keys.indexOf('keyword:s1')).toBe(keys.indexOf('keyword-hits') + 1)
     expect(nodes.find((n) => n.key === 'keyword:s1')).toMatchObject({
       label: 'proton.me',
-      depth: 2,
+      depth: 1,
       count: 3
     })
     expect(nodes.find((n) => n.key === 'keyword-hits')?.hasChildren).toBe(true)
     // Collapsed by default: no children until the node is opened.
     const closed = buildDataTree({
       rows: INVENTORY,
-      expanded: new Set(['results']),
+      expanded: new Set<string>(),
       results: RESULTS,
       keywordHits: [{ selectorId: 's1', label: 'proton.me', count: 3 }]
     })
@@ -234,8 +226,8 @@ describe('buildDataTree', () => {
   it('reports a keyword whose matches were not read as null rather than 0 (#683)', () => {
     const nodes = buildDataTree({
       rows: INVENTORY,
-      expanded: new Set(['results', 'keyword-hits']),
-      results: { ...RESULTS, keywordHits: null },
+      expanded: new Set(['keyword-hits']),
+      results: RESULTS,
       keywordHits: [{ selectorId: 's1', label: 'proton.me', count: null }]
     })
     expect(nodes.find((n) => n.key === 'keyword-hits')?.count).toBeNull()
@@ -255,68 +247,42 @@ describe('buildDataTree', () => {
     expect(failureWith(['indicators', emails])).toBe(failure)
     expect(failureWith(['indicators'])).toBeUndefined()
   })
-
-  it('hides a collapsed subtree', () => {
-    const nodes = buildDataTree({ rows: INVENTORY, expanded: new Set(), results: RESULTS })
-    expect(nodes.map((n) => n.key)).toEqual([
-      'data-sources',
-      'staging',
-      'views',
-      'indicators',
-      'results'
-    ])
-  })
 })
 
 describe('descendantKeys', () => {
-  it('walks each group and node kind', () => {
-    expect(descendantKeys(INVENTORY, 'kind:capture')).toEqual([
+  it('walks what each node can show', () => {
+    const captures = [
       `exhibit:${CAPTURE_A.id}`,
       `derived:${THUMB_A.id}`,
       `exhibit:${CAPTURE_LEGACY.id}`
-    ])
-    expect(descendantKeys(INVENTORY, 'views')).toEqual([
+    ]
+    const types = ['file-type:MHTML', 'file-type:HTML']
+    expect(descendantKeys(INVENTORY, 'kind:capture')).toEqual(captures)
+    expect(descendantKeys(INVENTORY, 'file-types')).toEqual(types)
+    expect(descendantKeys(INVENTORY, 'data-sources')).toEqual([
+      'kind:capture',
+      ...captures,
       'file-types',
-      'file-type:MHTML',
-      'file-type:HTML',
-      'file-type:JPG',
-      'unreviewed'
+      ...types
     ])
-    expect(descendantKeys(INVENTORY, 'file-types')).toEqual([
-      'file-type:MHTML',
-      'file-type:HTML',
-      'file-type:JPG'
-    ])
-    expect(descendantKeys(INVENTORY, 'results')).toEqual([
-      'keyword-hits',
-      'integrity-exceptions',
-      'manifest-ledger'
-    ])
+    expect(descendantKeys(INVENTORY, `exhibit:${CAPTURE_A.id}`)).toEqual([`derived:${THUMB_A.id}`])
+    expect(descendantKeys(INVENTORY, 'staging')).toEqual([])
     expect(descendantKeys(INVENTORY, 'indicators', ['Accounts', 'Tracking Code'])).toEqual([
       indicatorCategoryKey('Accounts'),
       indicatorCategoryKey('Tracking Code')
     ])
-  })
-
-  it('walks kinds, Exhibits and Derived Files under Data Sources', () => {
-    expect(descendantKeys(INVENTORY, 'data-sources')).toEqual([
-      'kind:capture',
-      `exhibit:${CAPTURE_A.id}`,
-      `derived:${THUMB_A.id}`,
-      `exhibit:${CAPTURE_LEGACY.id}`
-    ])
-    expect(descendantKeys(INVENTORY, `exhibit:${CAPTURE_A.id}`)).toEqual([`derived:${THUMB_A.id}`])
-    expect(descendantKeys(INVENTORY, 'staging')).toEqual([])
   })
 })
 
 describe('labels', () => {
   it('names the known kinds and pluralizes an unknown one', () => {
     expect(kindLabel('capture')).toBe('Captures')
-    expect(kindLabel('attachment')).toBe('Attachments')
+    expect(kindLabel('attachment')).toBe('Other files')
     expect(kindLabel('recording')).toBe('Recordings')
     expect(kindSingular('capture')).toBe('Capture')
-    expect(kindSingular('attachment')).toBe('Attachment')
+    expect(kindSingular('attachment')).toBe('Other file')
+    expect(kindLabel('document')).toBe('PDFs')
+    expect(kindSingular('recording')).toBe('Recording')
   })
 
   it('sorts the ruling’s kinds first and an unknown kind after them by name', () => {
@@ -340,7 +306,20 @@ describe('labels', () => {
   it('types a row by its stored extension and says so when there is no file', () => {
     expect(fileTypeOf(CAPTURE_A)).toBe('MHTML')
     expect(fileTypeOf(THUMB_A)).toBe('JPG')
-    expect(fileTypeOf({ ...CAPTURE_A, path: null })).toBe('No file')
+    expect(fileTypeOf({ ...CAPTURE_A, path: null })).toBe('No stored file')
     expect(fileTypeOf({ ...CAPTURE_A, path: 'case1/blob' })).toBe('No extension')
+  })
+  it('names the files Birdbrain makes, and shows one it does not know as stored', () => {
+    expect(
+      ['text', 'pdf-metadata', 'exif', 'transform:maigret-ndjson.v1', 'hologram'].map(derivedName)
+    ).toEqual(['Extracted text', 'PDF metadata', 'EXIF data', 'Tool report list', 'hologram'])
+  })
+})
+
+describe('derivedFilesOf', () => {
+  it('gives the files made from one Exhibit, and none for another', () => {
+    expect(derivedFilesOf(INVENTORY, CAPTURE_A.id)).toEqual([THUMB_A])
+    expect(derivedFilesOf(INVENTORY, CAPTURE_LEGACY.id)).toEqual([])
+    expect(derivedFilesOf([CAPTURE_A], CAPTURE_A.id)).toEqual([])
   })
 })

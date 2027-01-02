@@ -121,11 +121,11 @@ test.describe('Tool report Exhibit', () => {
       outputHash: MAIGRET_LIST
     })
 
-    // The committed report shows as anchored, and showing it writes nothing.
+    // The committed report shows as Stored, and showing it writes nothing.
     await openNode(page, 'kind:attachment')
     await showReport(page, 'maigret.json')
     await expect(anchored).toBeVisible()
-    await expect(page.getByTestId('tool-report-adapter')).toContainText('maigret-ndjson.v1')
+    await expect(page.getByTestId('tool-report-adapter')).toContainText('Maigret report, 3 records')
     await expect(page.getByTestId('tool-report-list')).toContainText('ExampleForum')
     expect(await caseFiles(page, caseId)).toEqual(before)
     const { chain } = await page.evaluate(

@@ -12,6 +12,8 @@ import {
   THUMB_A
 } from '../renderer/dataFixtures'
 
+const CONTEXT = { captures: new Map() }
+
 afterEach(() => cleanup())
 
 describe('ArtifactTable staging actions', () => {
@@ -21,7 +23,8 @@ describe('ArtifactTable staging actions', () => {
     const onSelect = vi.fn()
     render(
       <ArtifactTable
-        rows={[toArtifactRow(STAGED_PDF, INVENTORY, new Map())]}
+        rows={[toArtifactRow(STAGED_PDF, INVENTORY, CONTEXT)]}
+        staging
         selectedId={null}
         onSelect={onSelect}
         stagingActions={{ commit, discard, pending: false }}
@@ -38,7 +41,8 @@ describe('ArtifactTable staging actions', () => {
   it('holds both buttons while an action is pending', () => {
     render(
       <ArtifactTable
-        rows={[toArtifactRow(STAGED_PDF, INVENTORY, new Map())]}
+        rows={[toArtifactRow(STAGED_PDF, INVENTORY, CONTEXT)]}
+        staging
         selectedId={null}
         onSelect={vi.fn()}
         stagingActions={{ commit: vi.fn(), discard: vi.fn(), pending: true }}
@@ -60,7 +64,7 @@ describe('ArtifactTable staging actions', () => {
 })
 
 describe('ArtifactTable selection (#1552)', () => {
-  const rows = [CAPTURE_A, THUMB_A].map((row) => toArtifactRow(row, INVENTORY, new Map()))
+  const rows = [CAPTURE_A, THUMB_A].map((row) => toArtifactRow(row, INVENTORY, CONTEXT))
 
   it('toggles the multi-selection on a modifier-click and selects on a plain click', () => {
     const onSelect = vi.fn()
@@ -112,7 +116,7 @@ describe('ArtifactTable selection (#1552)', () => {
 })
 
 describe('ArtifactTable keyboard reach (#1537)', () => {
-  const rows = [CAPTURE_A, THUMB_A].map((row) => toArtifactRow(row, INVENTORY, new Map()))
+  const rows = [CAPTURE_A, THUMB_A].map((row) => toArtifactRow(row, INVENTORY, CONTEXT))
 
   it('keeps one Tab stop and moves between rows with the arrow, Home and End keys', () => {
     render(
@@ -139,11 +143,12 @@ describe('ArtifactTable keyboard reach (#1537)', () => {
   })
 
   it("keeps the staged row's Commit and Discard inside the grid keyboard model", () => {
-    const staged = [toArtifactRow(STAGED_PDF, INVENTORY, new Map()), ...rows]
+    const staged = [toArtifactRow(STAGED_PDF, INVENTORY, CONTEXT), ...rows]
     const onOpen = vi.fn()
     render(
       <ArtifactTable
         rows={staged}
+        staging
         selectedId={null}
         onSelect={vi.fn()}
         onOpen={onOpen}
@@ -188,7 +193,7 @@ describe('ArtifactTable keyboard reach (#1537)', () => {
   it('declares grid semantics, since rows are selectable', () => {
     render(<ArtifactTable rows={rows} selectedId={null} onSelect={vi.fn()} emptyMessage="none" />)
     const table = screen.getByRole('grid', { name: 'Files' })
-    expect(within(table).getAllByRole('columnheader').length).toBe(6)
+    expect(within(table).getAllByRole('columnheader').length).toBe(5)
     expect(within(table).getAllByRole('row').length).toBe(3)
     // Two files and the header row.
     expect(table.getAttribute('aria-rowcount')).toBe('3')
@@ -196,12 +201,14 @@ describe('ArtifactTable keyboard reach (#1537)', () => {
   })
 })
 
-describe('ArtifactTable CAPTURED cell (#1552)', () => {
-  it('shows a capture time bare and names any other clock on the cell', () => {
-    const facts = new Map([['cap-a', { capturedAt: CAPTURE_A_CAPTURED_AT }]])
+describe('ArtifactTable Date and Last check cells', () => {
+  it('names on the cell which time the date is', () => {
+    const captures = new Map([['cap-a', { capturedAt: CAPTURE_A_CAPTURED_AT }]])
     render(
       <ArtifactTable
-        rows={[CAPTURE_A, THUMB_A, STAGED_PDF].map((row) => toArtifactRow(row, INVENTORY, facts))}
+        rows={[CAPTURE_A, THUMB_A, STAGED_PDF].map((row) =>
+          toArtifactRow(row, INVENTORY, { captures })
+        )}
         selectedId={null}
         onSelect={vi.fn()}
         emptyMessage="none"
@@ -209,49 +216,108 @@ describe('ArtifactTable CAPTURED cell (#1552)', () => {
     )
     for (const id of ['cap-a', 'thumb-a']) {
       const row = screen.getByTestId(`artifact-row-${id}`)
-      expect(row.textContent).toContain('2026-09-01 09:58')
-      expect(screen.queryByTestId(`captured-clock-${id}`)).toBeNull()
-      expect(within(row).getByTitle('Captured 2026-09-01T09:58:12.000Z')).toBeTruthy()
+      expect(within(row).getByTitle('Captured 2026-09-01 09:58:12 UTC').textContent).toBe(
+        '2026-09-01 09:58'
+      )
     }
-    expect(screen.getByTestId('artifact-row-staged-1').textContent).toContain('2026-09-10 12:00')
-    expect(screen.getByTestId('captured-clock-staged-1').textContent).toBe('arrived')
+    expect(screen.getByTitle('Added 2026-09-10 12:00:00 UTC').textContent).toBe('2026-09-10 12:00')
+  })
+
+  it('shows a problem as a badge with its words, and a match or no result as plain text', () => {
+    const status = (lastVerifiedStatus?: 'tampered' | 'verified') => {
+      const captures = new Map([['cap-a', { lastVerifiedStatus }]])
+      render(
+        <ArtifactTable
+          rows={[toArtifactRow(CAPTURE_A, [CAPTURE_A], { captures })]}
+          selectedId={null}
+          onSelect={vi.fn()}
+          emptyMessage="none"
+        />
+      )
+      const cell = screen.getByTestId('last-check-cap-a')
+      const shown = [cell.textContent, cell.title, cell.querySelector('.text-danger-fg') !== null]
+      cleanup()
+      return shown
+    }
+    expect(status('tampered')).toEqual([
+      'Changed',
+      'A stored file of this Capture does not match its recorded hash.',
+      true
+    ])
+    expect(status('verified')).toEqual([
+      'Matched',
+      'Matched its recorded hash when last checked.',
+      false
+    ])
+    expect(status()).toEqual(['No result', 'No check result.', false])
+  })
+
+  it('lists uncommitted files with a size and no check', () => {
+    render(
+      <ArtifactTable
+        rows={[toArtifactRow({ ...STAGED_PDF, exists: false }, INVENTORY, CONTEXT)]}
+        staging
+        selectedId={null}
+        onSelect={vi.fn()}
+        emptyMessage="none"
+      />
+    )
+    const table = within(screen.getByRole('grid', { name: 'Uncommitted files' }))
+    expect(table.getAllByRole('columnheader').map((head) => head.textContent)).toEqual([
+      'Name',
+      'Kind',
+      'Size',
+      'Added (UTC)',
+      ''
+    ])
+    expect(table.getByText('Missing')).toBeTruthy()
+    expect(table.queryByTestId('last-check-staged-1')).toBeNull()
   })
 })
 
 describe('ArtifactTabs', () => {
-  it('switches tabs and shows the active tab’s hint', () => {
+  const STRIP = { title: 'file', subtitle: 'path', notes: [], onClose: () => {} }
+
+  it('switches tabs, says what stands out above them, and closes', () => {
+    const onClose = vi.fn()
     render(
       <ArtifactTabs
-        title="file"
-        subtitle="path"
+        {...STRIP}
+        notes={[
+          { text: 'The stored file does not match its recorded hash.', tone: 'danger' },
+          { text: 'Matched when last checked.', tone: null }
+        ]}
+        onClose={onClose}
         tabs={[
-          { id: 'a', label: 'Alpha', hint: 'first', content: <p>alpha body</p> },
-          { id: 'b', label: 'Beta', hint: 'second', content: <p>beta body</p> }
+          { id: 'a', label: 'Alpha', content: <p>alpha body</p> },
+          { id: 'b', label: 'Beta', content: <p>beta body</p> }
         ]}
       />
     )
+    const [problem, match] = screen.getAllByTestId('artifact-note')
+    expect(problem.className).toContain('text-danger-fg')
+    expect(problem.querySelector('svg')).toBeTruthy()
+    expect(match.querySelector('svg')).toBeNull()
     expect(screen.getByText('alpha body')).toBeTruthy()
-    expect(screen.getByText('first')).toBeTruthy()
     fireEvent.click(screen.getByRole('tab', { name: 'Beta' }))
     expect(screen.getByText('beta body')).toBeTruthy()
-    expect(screen.getByText('second')).toBeTruthy()
     expect(screen.queryByText('alpha body')).toBeNull()
+    fireEvent.click(screen.getByTestId('close-details'))
+    expect(onClose).toHaveBeenCalledOnce()
   })
 
   it('follows the leading tab until one is picked, then keeps the pick while it exists', () => {
     const tab = (id: string) => ({ id, label: id, content: <p>{id} body</p> })
-    const { rerender } = render(
-      <ArtifactTabs title="file" subtitle="path" tabs={[tab('b'), tab('c')]} />
-    )
+    const { rerender } = render(<ArtifactTabs {...STRIP} tabs={[tab('b'), tab('c')]} />)
     expect(screen.getByText('b body')).toBeTruthy()
     // A tab arriving ahead of the others becomes the one shown.
-    rerender(<ArtifactTabs title="file" subtitle="path" tabs={[tab('a'), tab('b'), tab('c')]} />)
+    rerender(<ArtifactTabs {...STRIP} tabs={[tab('a'), tab('b'), tab('c')]} />)
     expect(screen.getByText('a body')).toBeTruthy()
     fireEvent.click(screen.getByRole('tab', { name: 'c' }))
-    rerender(<ArtifactTabs title="file" subtitle="path" tabs={[tab('a'), tab('c')]} />)
+    rerender(<ArtifactTabs {...STRIP} tabs={[tab('a'), tab('c')]} />)
     expect(screen.getByText('c body')).toBeTruthy()
     // A picked tab the row does not have falls back to the leading one.
-    rerender(<ArtifactTabs title="file" subtitle="path" tabs={[tab('a'), tab('b')]} />)
+    rerender(<ArtifactTabs {...STRIP} tabs={[tab('a'), tab('b')]} />)
     expect(screen.getByText('a body')).toBeTruthy()
   })
 })

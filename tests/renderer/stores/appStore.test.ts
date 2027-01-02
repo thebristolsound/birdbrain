@@ -34,6 +34,31 @@ describe('appStore', () => {
     })
   })
 
+  // A failed check of a file that is no Capture is stored nowhere else, so it has to outlast the
+  // Data screen being closed.
+  describe('recordExhibitCheck', () => {
+    it('keeps the last result of each Exhibit, each Case apart', () => {
+      useAppStore.setState({ exhibitChecks: {} })
+      const { recordExhibitCheck } = useAppStore.getState()
+      const result = (caseId: string, exhibitId: string, status: 'verified' | 'tampered') =>
+        ({ caseId, exhibitId, kind: 'document', status }) as const
+      recordExhibitCheck(result('a', 'x', 'verified'))
+      recordExhibitCheck(result('a', 'y', 'verified'))
+      recordExhibitCheck(result('a', 'x', 'tampered'))
+      recordExhibitCheck(result('b', 'x', 'verified'))
+
+      const { exhibitChecks } = useAppStore.getState()
+      const statuses = (caseId: string) =>
+        [...exhibitChecks[caseId]].map(([id, check]) => [id, check.result.status])
+      expect(statuses('a')).toEqual([
+        ['x', 'tampered'],
+        ['y', 'verified']
+      ])
+      expect(statuses('b')).toEqual([['x', 'verified']])
+      expect(Date.parse(exhibitChecks.a.get('x')!.checkedAt)).not.toBeNaN()
+    })
+  })
+
   // Annotating holds only on the selected Capture's Screenshot tab (#2530).
   describe('annotating', () => {
     beforeEach(() => {

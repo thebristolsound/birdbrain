@@ -10,7 +10,12 @@ import {
   type TlsCertChain
 } from '@shared/types'
 import { BoundTlsSchema } from '@shared/schemas'
-import { HeadersTlsTab, hasHeadersOrTls } from '@renderer/components/data/HeadersTlsTab'
+import {
+  HeadersTlsTab,
+  certNotes,
+  certRole,
+  hasHeadersOrTls
+} from '@renderer/components/data/HeadersTlsTab'
 import { fakeBridge } from '../renderer/fakeBridge'
 import {
   BOUND_TLS_ABSENCE_WORDING,
@@ -18,8 +23,8 @@ import {
   WITHHELD_WORDING as WITHHELD_TEXT
 } from '../helpers/captureMethodWording'
 
-// The Bound TLS Details block of the Headers & TLS tab (#1816): a block of its own, apart from
-// the corroboration-only certificate chain, which describes a later connection.
+// The Page connection section of the Headers & TLS tab (#1816), the Bound TLS Details: a block of
+// its own, apart from the site certificate, which describes a later connection.
 
 const BOUND_TLS = BoundTlsSchema.parse({
   protocol: 'TLS 1.3',
@@ -90,7 +95,7 @@ afterEach(() => cleanup())
 
 describe('HeadersTlsTab: Response headers', () => {
   const NONE_IN_ROW =
-    'Not recorded here. A Transaction Record, when present, holds response headers, with Set-Cookie values replaced.'
+    'Not recorded here. If this Capture has a Transaction Record, the headers are in it, with Set-Cookie values replaced.'
 
   // Background and launched-browser Captures store '{}' (captureRow.ts), not an absent value.
   it.each([undefined, '{}'])('says where the headers can be when the row holds %s', (headers) => {
@@ -110,7 +115,7 @@ describe('HeadersTlsTab: Bound TLS Details', () => {
     getMethodFacts.mockReturnValue(new Promise(() => {}))
     renderTab(capture())
     const block = screen.getByTestId('bound-tls')
-    expect(within(block).getByText('Reading the signed record…')).toBeTruthy()
+    expect(within(block).getByText('Reading the Manifest entry…')).toBeTruthy()
     expect(within(block).queryByTestId('bound-tls-details')).toBeNull()
     expect(within(block).queryByTestId('fact-recorded')).toBeNull()
     expect(within(block).queryByTestId('fact-not-recorded')).toBeNull()
@@ -120,11 +125,11 @@ describe('HeadersTlsTab: Bound TLS Details', () => {
     renderTab(capture())
     const details = await screen.findByTestId('bound-tls-details')
     const block = screen.getByTestId('bound-tls')
-    expect(within(block).getByText('Bound TLS Details')).toBeTruthy()
-    expect(within(block).getByText('The connection that carried the page')).toBeTruthy()
+    expect(within(block).getByText('Page connection')).toBeTruthy()
+    expect(within(block).getByText('Reported by the browser during the Capture.')).toBeTruthy()
     expect(details.textContent).toContain('TLS 1.3')
     expect(details.textContent).toContain('Bound Issuing CA')
-    expect(details.textContent).toContain('2026-10-02 00:00 to 2026-12-31 00:00 UTC')
+    expect(details.textContent).toContain('2026-10-02 00:00:00 UTC to 2026-12-31 00:00:00 UTC')
     expect(
       Array.from(details.querySelectorAll('dt')).map((label) => [
         label.textContent,
@@ -132,13 +137,17 @@ describe('HeadersTlsTab: Bound TLS Details', () => {
       ])
     ).toEqual([
       ['Protocol', 'TLS 1.3'],
-      ['Key exchange', 'not applicable, as the browser reported it, group X25519'],
+      ['Issuer', 'Bound Issuing CA'],
+      ['Valid', '2026-10-02 00:00:00 UTC to 2026-12-31 00:00:00 UTC'],
+      ['Key exchange', 'not applicable, group X25519'],
       ['Cipher', 'AES_128_GCM'],
       ['Subject', 'bound-subject.example'],
-      ['Alternative names', 'bound-alt.example, other-alt.example'],
-      ['Issuer', 'Bound Issuing CA'],
-      ['Valid', '2026-10-02 00:00 to 2026-12-31 00:00 UTC']
+      ['Alternative names', 'bound-alt.example, other-alt.example']
     ])
+    // The last four are behind More details, closed at first.
+    const more = within(details).getByText('More details').closest('details')
+    expect(more?.open).toBe(false)
+    expect(more?.querySelectorAll('dt')).toHaveLength(4)
     expect(screen.getByTestId('headers-tls-tab').textContent).not.toMatch(/\bcomplete\b/i)
 
     const chain = screen.getByTestId('tls-section')
@@ -151,11 +160,12 @@ describe('HeadersTlsTab: Bound TLS Details', () => {
     }
   })
 
-  it('keeps the Corroboration only note on the certificate chain alone', async () => {
+  it('says of the site certificate alone that it came from a later connection', async () => {
     renderTab(capture())
     await screen.findByTestId('bound-tls-details')
-    expect(within(screen.getByTestId('tls-section')).getByText(/^Corroboration only/)).toBeTruthy()
-    expect(within(screen.getByTestId('bound-tls')).queryByText(/Corroboration only/)).toBeNull()
+    const later = 'in a separate connection after the Capture. It does not show which certificate'
+    expect(screen.getByTestId('tls-section').textContent).toContain(later)
+    expect(screen.getByTestId('bound-tls').textContent).not.toContain('separate connection')
   })
 
   it('states a reported key exchange and MAC, without an absent group or alternative names', async () => {
@@ -198,20 +208,20 @@ describe('HeadersTlsTab: Bound TLS Details', () => {
     getMethodFacts.mockResolvedValue({ status: 'recorded', facts: {} })
     renderTab(capture({ method: 'duplicate', duplicateOfCaptureId: 'src' }))
     const value = await within(screen.getByTestId('bound-tls')).findByTestId('fact-recorded')
-    expect(value.textContent).toBe('None · a Duplicate observes nothing')
+    expect(value.textContent).toBe('None · a Duplicate loads no page')
   })
 
   it('states a read that failed or found no Capture', async () => {
     getMethodFacts.mockRejectedValue(new Error('no'))
     renderTab(capture())
     const block = screen.getByTestId('bound-tls')
-    expect(await within(block).findByText('The signed record could not be read.')).toBeTruthy()
+    expect(await within(block).findByText('The Manifest entry could not be read.')).toBeTruthy()
     cleanup()
     getMethodFacts.mockResolvedValue(null)
     renderTab(capture())
     expect(
       await within(screen.getByTestId('bound-tls')).findByText(
-        'The signed record could not be read.'
+        'The Manifest entry could not be read.'
       )
     ).toBeTruthy()
   })
@@ -228,5 +238,46 @@ describe('HeadersTlsTab: Bound TLS Details', () => {
     expect(hasHeadersOrTls(bare)).toBe(false)
     expect(hasHeadersOrTls({ ...bare, boundTls: BOUND_TLS })).toBe(true)
     expect(hasHeadersOrTls({ ...bare, boundTlsAbsent: 'not-https' })).toBe(true)
+  })
+})
+
+describe('HeadersTlsTab: what stands out', () => {
+  const leaf = CHAIN.chain[0]
+
+  it('gives the HTTP status first, and no note on a certificate with nothing unusual', () => {
+    renderTab(capture({ httpStatus: 404 }))
+    expect(screen.getByTestId('http-status').textContent).toBe('HTTP 404')
+    expect(screen.queryAllByTestId('tls-note')).toEqual([])
+  })
+
+  it('notes an expired or self-issued certificate above the sections', () => {
+    const chain = [{ ...leaf, issuer: leaf.subject, validTo: '2026-11-30' }]
+    renderTab(capture({ tlsCertChain: { ...CHAIN, chain } }))
+    expect(screen.getAllByTestId('tls-note').map((note) => note.textContent)).toEqual([
+      'The certificate had expired when it was fetched.',
+      'The certificate names itself as its issuer.'
+    ])
+  })
+
+  it('compares the dates with the time of the fetch, and says nothing of one it cannot read', () => {
+    const fetched = '2026-12-01T00:00:00.000Z'
+    expect(certNotes({ ...leaf, validFrom: '2026-12-02' }, fetched)).toEqual([
+      'The certificate was not valid yet when it was fetched.'
+    ])
+    expect(certNotes({ ...leaf, validFrom: '?', validTo: '?' }, fetched)).toEqual([])
+  })
+
+  it('names the place of each certificate from the chain alone', () => {
+    expect(certRole(leaf, 0)).toBe('Site')
+    expect(certRole(leaf, 1)).toBe('Intermediate')
+    expect(certRole({ ...leaf, issuer: leaf.subject }, 1)).toBe('Root')
+  })
+
+  it('says why no certificate was fetched', () => {
+    const failed = { url: CHAIN.url, refetchedAt: CHAIN.refetchedAt, error: 'timed out' }
+    renderTab(capture({ tlsCertChain: failed }))
+    expect(screen.getByTestId('tls-error').textContent).toBe(
+      'Could not fetch the certificate from https://chain.example/ at 2026-12-01 10:41:00 UTC: timed out'
+    )
   })
 })

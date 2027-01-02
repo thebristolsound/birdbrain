@@ -1,32 +1,26 @@
 import type { ReadFailure } from '@renderer/components/ui'
-import type { InventoryRow } from '@shared/types'
+import type { InventoryDerivedFileRow, InventoryRow } from '@shared/types'
 
-// The Data screen's left rail as a pure function of the inventory (X33, R21).
+// The Data screen's tree as a pure function of the inventory (X33, R21).
 //
-// Five groups. Data Sources holds one subgroup per Exhibit kind, one node per
-// Exhibit and its Derived Files as child rows — no `raw` / `derived` folders.
-// Staging is its own top-level group beside Data Sources (ADR-0024), never a
-// subgroup of it, because pooled rows are not evidence and a reader must not
-// find them under the heading that says they are. Views holds File Types and the
-// unreviewed view (D8 of docs/plans/2026-10-09-case-retrieval-first-slice.md), whose row
-// sits last so it is next to Extracted Data, the identifiers it groups by.
-// Extracted Data holds the extracted-data categories with their subcategories
-// beneath. Results holds the three nodes whose content is #1150.
+// Summary is the opening view. Files holds one node per Exhibit kind, one node per Exhibit and
+// the files Birdbrain made from it, then the same Exhibits by file type. Uncommitted files is its
+// own top-level node (ADR-0024), never under Files, because pooled rows are not evidence and a
+// reader must not find them where the Exhibits are.
 
 export type DataNodeKey =
+  | 'summary'
   | 'data-sources'
   | `kind:${string}`
   | `exhibit:${string}`
   | `derived:${string}`
   | 'staging'
-  | 'views'
   | 'file-types'
   | `file-type:${string}`
   | 'unreviewed'
   | 'indicators'
   | `indicator-category:${string}`
   | `indicator-subcategory:${string}`
-  | 'results'
   | 'keyword-hits'
   | `keyword:${string}`
   | 'integrity-exceptions'
@@ -36,17 +30,15 @@ export interface DataTreeNode {
   key: DataNodeKey
   label: string
   depth: number
-  // Group heads render as eyebrows; everything else is a selectable row.
-  group: boolean
   hasChildren: boolean
   expanded: boolean
-  // Every selectable row carries a count (#1149); group heads never do, as in
-  // the mock (#1552). Otherwise null only where the count is owned by a view
-  // that has not reported, and is rendered as absent rather than 0 so an
-  // operator never reads "0 exceptions" off a node that has not looked.
+  // Null where the node has no count of its own, where the count is owned by a view that has not
+  // reported, and for no problems and no uncommitted files. It renders as absent and never as 0,
+  // so nobody reads "0 problems" off files that were not checked.
   count: number | null
-  // Integrity Exceptions carries the alert treatment when it is non-empty.
-  alert: boolean
+  // Problems carries a mark when a file is changed, missing or not confirmed, and when the
+  // Manifest has a problem, which no count includes.
+  alert: 'danger' | 'warning' | null
   // The failed read behind an open node that has no children to show, under which
   // the tree says so (#683).
   failure?: ReadFailure
@@ -55,8 +47,7 @@ export interface DataTreeNode {
 // Counts the tree cannot derive from the inventory alone. Each is owned by
 // another query; the shell supplies what it has and leaves the rest null.
 export interface ResultCounts {
-  keywordHits: number | null
-  integrityExceptions: number | null
+  problems: { count: number; alert: DataTreeNode['alert'] } | null
   manifestLedger: number | null
   // The unreviewed Captures, once the unreviewed view has read them.
   unreviewed?: number | null
@@ -71,7 +62,7 @@ export interface KeywordHitNode {
   count: number | null
 }
 
-// One child per extracted-data category under Extracted Data. Subcategories are
+// One child per extracted-data category under Extracted data. Subcategories are
 // read per category, so they are absent until the category is first opened.
 export interface IndicatorCategoryNode {
   category: string
@@ -91,8 +82,8 @@ export function indicatorSubcategoryKey(category: string, subcategory: string): 
   return `indicator-subcategory:${encodeURIComponent(category)}/${encodeURIComponent(subcategory)}`
 }
 
-// What the Extracted Data view should show for a node, or null when the node is
-// not under Extracted Data.
+// What the extracted data view should show for a node, or null when the node is
+// not under Extracted data.
 export function indicatorSelection(
   key: DataNodeKey
 ): { category: string | null; subcategory: string | null } | null {
@@ -110,27 +101,40 @@ export function indicatorSelection(
   return null
 }
 
-const KIND_LABELS: Record<string, string> = {
-  capture: 'Captures',
-  attachment: 'Attachments',
-  image: 'Images',
-  document: 'Documents'
+// The screen's words for a stored kind. `document` is given only to PDFs, so it is named as one.
+const KIND_WORDS: Record<string, [one: string, many: string]> = {
+  capture: ['Capture', 'Captures'],
+  image: ['Image', 'Images'],
+  document: ['PDF', 'PDFs'],
+  attachment: ['Other file', 'Other files']
 }
 
-// Kinds this build populates sort first, in the order the ruling lists them; a
-// kind a newer build wrote sorts after them by name rather than being dropped.
-const KIND_ORDER = ['capture', 'attachment', 'image', 'document']
+// Kinds this build populates sort first; a kind a newer build wrote sorts after them by name
+// rather than being dropped.
+const KIND_ORDER = Object.keys(KIND_WORDS)
+
+const capitalized = (kind: string): string => kind.charAt(0).toUpperCase() + kind.slice(1)
 
 export function kindLabel(kind: string): string {
-  const known = KIND_LABELS[kind]
-  if (known) return known
-  return kind.charAt(0).toUpperCase() + kind.slice(1) + 's'
+  return KIND_WORDS[kind]?.[1] ?? `${capitalized(kind)}s`
 }
 
-// The singular for a Properties row: the stored kind, capitalised, never a
-// pluralised label with a letter chopped off.
 export function kindSingular(kind: string): string {
-  return kind.charAt(0).toUpperCase() + kind.slice(1)
+  return KIND_WORDS[kind]?.[0] ?? capitalized(kind)
+}
+
+const DERIVED_NAMES: Record<string, string> = {
+  text: 'Extracted text',
+  'pdf-metadata': 'PDF metadata',
+  exif: 'EXIF data',
+  thumbnail: 'Thumbnail'
+}
+
+// What a Derived File is called on the screen. A derivation this build does not know shows as
+// stored.
+export function derivedName(derivation: string): string {
+  if (derivation.startsWith('transform:')) return 'Tool report list'
+  return DERIVED_NAMES[derivation] ?? derivation
 }
 
 function kindSortIndex(kind: string): number {
@@ -142,21 +146,30 @@ function kindSortIndex(kind: string): number {
 // recorded path (a legacy Capture whose artifact path was never written) is
 // typed as such rather than guessed from its kind.
 export function fileTypeOf(row: InventoryRow): string {
-  if (!row.path) return 'No file'
+  if (!row.path) return 'No stored file'
   const base = row.path.split('/').pop() ?? row.path
   const dot = base.lastIndexOf('.')
   if (dot === -1 || dot === base.length - 1) return 'No extension'
   return base.slice(dot + 1).toUpperCase()
 }
 
-export function derivedFilesOf(
-  rows: InventoryRow[],
-  exhibitId: string
-): Extract<InventoryRow, { entity: 'derived-file' }>[] {
-  return rows.filter(
-    (row): row is Extract<InventoryRow, { entity: 'derived-file' }> =>
-      row.entity === 'derived-file' && row.parentExhibitId === exhibitId
-  )
+// Indexed once for each inventory read: the tree, the table and the Summary each ask for the
+// files of every Exhibit.
+const derivedIndexes = new WeakMap<InventoryRow[], Map<string, InventoryDerivedFileRow[]>>()
+
+export function derivedFilesOf(rows: InventoryRow[], exhibitId: string): InventoryDerivedFileRow[] {
+  let index = derivedIndexes.get(rows)
+  if (!index) {
+    index = new Map()
+    for (const row of rows) {
+      if (row.entity !== 'derived-file') continue
+      const files = index.get(row.parentExhibitId)
+      if (files) files.push(row)
+      else index.set(row.parentExhibitId, [row])
+    }
+    derivedIndexes.set(rows, index)
+  }
+  return index.get(exhibitId) ?? []
 }
 
 export interface BuildTreeInput {
@@ -179,44 +192,38 @@ export function buildDataTree({
   const isOpen = (key: string) => expanded.has(key)
 
   const exhibits = rows.filter((row) => row.entity === 'exhibit')
-  // Every count is over anchored rows only (X16): a pooled file appears under
-  // Staging and nowhere else, so a file-type count that included it would
-  // disagree with the table the node selects.
-  const anchored = rows.filter((row) => row.rowType === 'anchored')
+  const staged = rows.filter((row) => row.rowType === 'staged')
 
   const push = (
     node: Omit<DataTreeNode, 'expanded' | 'alert'> & Partial<Pick<DataTreeNode, 'alert'>>
   ) => {
-    out.push({ alert: false, ...node, expanded: node.hasChildren && isOpen(node.key) })
+    out.push({ alert: null, ...node, expanded: node.hasChildren && isOpen(node.key) })
   }
+  const leaf = { depth: 0, hasChildren: false }
 
-  // --- Data Sources ---------------------------------------------------------
-  const kinds = [...new Set(exhibits.map((row) => row.kind))].sort(
-    (a, b) => kindSortIndex(a) - kindSortIndex(b) || a.localeCompare(b)
-  )
+  push({ ...leaf, key: 'summary', label: 'Summary', count: null })
+
+  // Every count here is of Exhibits: a file Birdbrain made and a pooled file are neither.
   push({
     key: 'data-sources',
-    label: 'Data Sources',
+    label: 'Files',
     depth: 0,
-    group: true,
-    hasChildren: kinds.length > 0,
-    count: null
+    hasChildren: exhibits.length > 0,
+    count: exhibits.length
   })
   if (isOpen('data-sources')) {
+    const kinds = [...new Set(exhibits.map((row) => row.kind))].sort(
+      (a, b) => kindSortIndex(a) - kindSortIndex(b) || a.localeCompare(b)
+    )
     for (const kind of kinds) {
       const ofKind = exhibits.filter((row) => row.kind === kind)
       const kindKey: DataNodeKey = `kind:${kind}`
-      const derivedOfKind = ofKind.reduce(
-        (sum, exhibit) => sum + derivedFilesOf(rows, exhibit.id).length,
-        0
-      )
       push({
         key: kindKey,
         label: kindLabel(kind),
         depth: 1,
-        group: false,
-        hasChildren: ofKind.length > 0,
-        count: ofKind.length + derivedOfKind
+        hasChildren: true,
+        count: ofKind.length
       })
       if (!isOpen(kindKey)) continue
       for (const exhibit of ofKind) {
@@ -226,82 +233,82 @@ export function buildDataTree({
           key: exhibitKey,
           label: exhibit.name,
           depth: 2,
-          group: false,
           hasChildren: derived.length > 0,
-          count: 1 + derived.length
+          count: null
         })
         if (!isOpen(exhibitKey)) continue
         for (const file of derived) {
           push({
             key: `derived:${file.id}`,
-            label: file.derivation,
+            label: derivedName(file.derivation),
             depth: 3,
-            group: false,
             hasChildren: false,
-            count: 1
+            count: null
           })
         }
       }
     }
-  }
-
-  // --- Staging --------------------------------------------------------------
-  push({
-    key: 'staging',
-    label: 'Staging',
-    depth: 0,
-    group: true,
-    hasChildren: false,
-    count: null
-  })
-
-  // --- Views ----------------------------------------------------------------
-  const types = [...new Set(anchored.map(fileTypeOf))].sort((a, b) => a.localeCompare(b))
-  push({
-    key: 'views',
-    label: 'Views',
-    depth: 0,
-    group: true,
-    hasChildren: true,
-    count: null
-  })
-  if (isOpen('views')) {
-    push({
-      key: 'file-types',
-      label: 'File Types',
-      depth: 1,
-      group: false,
-      hasChildren: types.length > 0,
-      count: types.length
-    })
+    if (exhibits.length > 0) {
+      push({
+        key: 'file-types',
+        label: 'By file type',
+        depth: 1,
+        hasChildren: true,
+        count: null
+      })
+    }
     if (isOpen('file-types')) {
+      const types = [...new Set(exhibits.map(fileTypeOf))].sort((a, b) => a.localeCompare(b))
       for (const type of types) {
         push({
           key: `file-type:${type}`,
           label: type,
           depth: 2,
-          group: false,
           hasChildren: false,
-          count: anchored.filter((row) => fileTypeOf(row) === type).length
+          count: exhibits.filter((row) => fileTypeOf(row) === type).length
         })
       }
     }
-    push({
-      key: 'unreviewed',
-      label: 'Unreviewed Captures',
-      depth: 1,
-      group: false,
-      hasChildren: false,
-      count: results.unreviewed ?? null
-    })
   }
 
-  // --- Extracted Data -------------------------------------------------------
+  push({
+    ...leaf,
+    key: 'integrity-exceptions',
+    label: 'Problems',
+    count: results.problems?.count || null,
+    alert: results.problems?.alert ?? null
+  })
+  push({ ...leaf, key: 'staging', label: 'Uncommitted files', count: staged.length || null })
+  push({
+    ...leaf,
+    key: 'unreviewed',
+    label: 'Unreviewed Captures',
+    count: results.unreviewed ?? null
+  })
+
+  push({
+    key: 'keyword-hits',
+    label: 'Selector matches',
+    depth: 0,
+    hasChildren: keywordHits.length > 0,
+    count: null
+  })
+  if (isOpen('keyword-hits')) {
+    for (const hit of keywordHits) {
+      push({
+        key: `keyword:${hit.selectorId}`,
+        label: hit.label,
+        depth: 1,
+        hasChildren: false,
+        count: hit.count
+      })
+    }
+  }
+
   push({
     key: 'indicators',
-    label: 'Extracted Data',
+    label: 'Extracted data',
     depth: 0,
-    group: true,
     hasChildren: indicators.length > 0,
     count: null
   })
@@ -312,7 +319,6 @@ export function buildDataTree({
         key: categoryKey,
         label: category,
         depth: 1,
-        group: false,
         hasChildren: count > 0,
         count,
         ...(failure && isOpen(categoryKey) ? { failure } : {})
@@ -323,7 +329,6 @@ export function buildDataTree({
           key: indicatorSubcategoryKey(category, subcategory),
           label: subcategory,
           depth: 2,
-          group: false,
           hasChildren: false,
           count: subCount
         })
@@ -331,105 +336,44 @@ export function buildDataTree({
     }
   }
 
-  // --- Results --------------------------------------------------------------
-  push({
-    key: 'results',
-    label: 'Results',
-    depth: 0,
-    group: true,
-    hasChildren: true,
-    count: null
-  })
-  if (isOpen('results')) {
-    push({
-      key: 'keyword-hits',
-      label: 'Selector matches',
-      depth: 1,
-      group: false,
-      hasChildren: keywordHits.length > 0,
-      count: results.keywordHits
-    })
-    if (isOpen('keyword-hits')) {
-      for (const hit of keywordHits) {
-        push({
-          key: `keyword:${hit.selectorId}`,
-          label: hit.label,
-          depth: 2,
-          group: false,
-          hasChildren: false,
-          count: hit.count
-        })
-      }
-    }
-    push({
-      key: 'integrity-exceptions',
-      label: 'Integrity Exceptions',
-      depth: 1,
-      group: false,
-      hasChildren: false,
-      count: results.integrityExceptions,
-      alert: (results.integrityExceptions ?? 0) > 0
-    })
-    push({
-      key: 'manifest-ledger',
-      label: 'Manifest',
-      depth: 1,
-      group: false,
-      hasChildren: false,
-      count: results.manifestLedger
-    })
-  }
+  push({ ...leaf, key: 'manifest-ledger', label: 'Manifest', count: results.manifestLedger })
 
   return out
 }
 
-// Groups open by default so a fresh Case reads as its headings, with the kinds
-// beneath Data Sources and the categories beneath Extracted Data visible.
-export const DEFAULT_EXPANDED: ReadonlySet<string> = new Set([
-  'data-sources',
-  'views',
-  'indicators',
-  'results'
-])
+// Files alone opens, so a fresh Case reads as its top-level nodes and its kinds.
+export const DEFAULT_EXPANDED: ReadonlySet<string> = new Set(['data-sources'])
 
-// Every node key the tree could show for this inventory, for "Expand below"
-// and the tests: the keys of a node and everything under it.
+// Every node key the tree could show under a node, for "Expand all" and the tests.
 export function descendantKeys(
   rows: InventoryRow[],
   key: DataNodeKey,
   indicatorCategories: string[] = []
 ): DataNodeKey[] {
   const exhibits = rows.filter((row) => row.entity === 'exhibit')
-  const anchored = rows.filter((row) => row.rowType === 'anchored')
   const under = (id: string): DataNodeKey[] => [
     `exhibit:${id}`,
     ...derivedFilesOf(rows, id).map((file): DataNodeKey => `derived:${file.id}`)
   ]
+  const types = () =>
+    [...new Set(exhibits.map(fileTypeOf))].map((type): DataNodeKey => `file-type:${type}`)
   if (key === 'data-sources') {
     const kinds = [...new Set(exhibits.map((row) => row.kind))]
-    return kinds.flatMap((kind) => [
-      `kind:${kind}` as DataNodeKey,
-      ...exhibits.filter((row) => row.kind === kind).flatMap((row) => under(row.id))
-    ])
+    return [
+      ...kinds.flatMap((kind) => [
+        `kind:${kind}` as DataNodeKey,
+        ...exhibits.filter((row) => row.kind === kind).flatMap((row) => under(row.id))
+      ]),
+      'file-types',
+      ...types()
+    ]
   }
   if (key.startsWith('kind:')) {
     const kind = key.slice('kind:'.length)
     return exhibits.filter((row) => row.kind === kind).flatMap((row) => under(row.id))
   }
   if (key.startsWith('exhibit:')) return under(key.slice('exhibit:'.length)).slice(1)
-  if (key === 'views') {
-    return [
-      'file-types',
-      ...[...new Set(anchored.map(fileTypeOf))].map((t): DataNodeKey => `file-type:${t}`),
-      'unreviewed'
-    ]
-  }
-  if (key === 'file-types') {
-    return [...new Set(anchored.map(fileTypeOf))].map((t): DataNodeKey => `file-type:${t}`)
-  }
+  if (key === 'file-types') return types()
   if (key === 'indicators') return indicatorCategories.map(indicatorCategoryKey)
-  if (key === 'results') {
-    return ['keyword-hits', 'integrity-exceptions', 'manifest-ledger']
-  }
   return []
 }

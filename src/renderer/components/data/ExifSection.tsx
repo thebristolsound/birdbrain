@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { StoredExifResult } from '@shared/ipc'
 import { ReadFailed } from '@renderer/components/ui'
 import { storedExifQueryOptions } from '@renderer/lib/api/exhibits'
-import { EXIF_HEADING, exifNotice, exifRows } from '@renderer/components/data/exifModel'
+import { EXIF_CAPTION, exifNotice, exifRows } from '@renderer/components/data/exifModel'
 
 function Outcome({ result }: { result: StoredExifResult }) {
   const notice = exifNotice(result)
@@ -21,7 +21,7 @@ function Outcome({ result }: { result: StoredExifResult }) {
       </dl>
       {result.partial && (
         <p className="mt-2 text-text-muted">
-          Part of the EXIF data could not be read, so a field may be missing here.
+          Some EXIF data could not be read, so a field may be missing.
         </p>
       )}
     </>
@@ -30,17 +30,18 @@ function Outcome({ result }: { result: StoredExifResult }) {
 
 /**
  * The camera, date and location an image Exhibit or a pooled image states (#47), read from the
- * stored file each time Properties is shown. All of it is text: no map loads.
+ * stored file each time Details is shown. All of it is text: no map loads.
  */
 export function StoredExifRead({ caseId, id }: { caseId: string; id: string }) {
   const { data, isPending, isError, error, refetch } = useQuery(storedExifQueryOptions(caseId, id))
   return (
-    <section className="border-t border-border p-4 text-xs" data-testid="exif-data">
-      <h3 className="mb-2 text-[11px] font-semibold text-text-primary">{EXIF_HEADING}</h3>
+    <section className="border-b border-border p-4 text-xs" data-testid="exif-data">
+      <h3 className="font-semibold text-text-primary">EXIF data</h3>
+      <p className="mb-2 text-text-muted">{EXIF_CAPTION}</p>
       {isError ? (
         <ReadFailed what="the EXIF data" error={error} onRetry={() => void refetch()} />
       ) : isPending ? (
-        <p className="text-text-muted">Reading the stored file…</p>
+        <p className="text-text-muted">Reading the file…</p>
       ) : (
         <Outcome result={data} />
       )}

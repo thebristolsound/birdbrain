@@ -95,12 +95,12 @@ describe('refusalSentence', () => {
 
   it('states the size and the limit of a file too large to read', () => {
     expect(refusalSentence({ reason: 'too-large', size: 209715201, limit: 209715200 })).toBe(
-      'The stored file is 209,715,201 bytes, over the 209,715,200-byte limit this tab reads. Nothing was listed.'
+      'The file is 209,715,201 bytes. Parts are listed for files up to 209,715,200 bytes.'
     )
   })
 
   it('gives one sentence for a file with no header block and one with no boundary', () => {
-    const sentence = 'The stored file is not a multipart MHTML archive, so it has no parts to list.'
+    const sentence = 'This file is not a multipart MHTML file, so it has no parts to list.'
     expect(refusalSentence({ reason: 'no-mime-header' })).toBe(sentence)
     expect(
       refusalSentence({ reason: 'no-boundary', contentType: 'text/html', fieldsTruncated: false })
@@ -109,10 +109,10 @@ describe('refusalSentence', () => {
 
   it('names the boundary of a file with no part, and says when it was cut', () => {
     expect(refusalSentence({ reason: 'no-parts', boundary: '----b', fieldsTruncated: false })).toBe(
-      'The file names boundary ----b but holds no part delimited by it.'
+      "No parts found. The file's headers name the boundary ----b, but it does not appear in the file."
     )
     expect(refusalSentence({ reason: 'no-parts', boundary: '----b', fieldsTruncated: true })).toBe(
-      'The file names a boundary starting ----b but holds no part delimited by it.'
+      "No parts found. The file's headers name a boundary starting ----b, but it does not appear in the file."
     )
   })
 
@@ -121,7 +121,7 @@ describe('refusalSentence', () => {
       'The stored MHTML file is not on disk at a\\x0ab.'
     )
     expect(refusalSentence({ reason: 'no-parts', boundary: 'x\ty', fieldsTruncated: false })).toBe(
-      'The file names boundary x\\x09y but holds no part delimited by it.'
+      "No parts found. The file's headers name the boundary x\\x09y, but it does not appear in the file."
     )
   })
 })
@@ -135,7 +135,7 @@ describe('partsBanners', () => {
     expect(partsBanners(listed({ closed: false }))).toEqual([
       {
         id: 'unclosed',
-        text: 'The file has no closing boundary, so its last part may be cut short and this list may be incomplete.'
+        text: 'The file has no end marker. The last part may be cut short, and parts may be missing.'
       }
     ])
   })
@@ -143,7 +143,7 @@ describe('partsBanners', () => {
   it('states where the row ceiling stopped the list', () => {
     const parts = Array.from({ length: 5000 }, (_, i) => row({ position: i + 1 }))
     expect(partsBanners(listed({ truncated: true, totalParts: 7250, parts }))).toEqual([
-      { id: 'ceiling', text: 'Listing stops at 5,000 of 7,250 parts.' }
+      { id: 'ceiling', text: 'Only the first 5,000 of 7,250 parts are listed.' }
     ])
   })
 
@@ -151,20 +151,19 @@ describe('partsBanners', () => {
     expect(partsBanners(listed({ unterminatedParts: 1 }))).toEqual([
       {
         id: 'unterminated',
-        text: '1 part has unterminated headers, so the Links tab, data extraction and search of the stored page skip it.'
+        text: '1 part has headers that could not be read. The Links tab, extracted data and page search leave it out.'
       }
     ])
     expect(partsBanners(listed({ unterminatedParts: 3 }))).toEqual([
       {
         id: 'unterminated',
-        text: '3 parts have unterminated headers, so the Links tab, data extraction and search of the stored page skip them.'
+        text: '3 parts have headers that could not be read. The Links tab, extracted data and page search leave them out.'
       }
     ])
   })
 
   it('says header values were cut, from the archive header or from any row', () => {
-    const text =
-      'Some header values are too long and are cut short. A row with a cut value has no Location button.'
+    const text = 'Some long header values are cut short. You cannot copy a cut address.'
     expect(partsBanners(listed({ fieldsTruncated: true }))).toEqual([{ id: 'fields-cut', text }])
     expect(partsBanners(listed({ parts: [row({ fieldsTruncated: true })] }))).toEqual([
       { id: 'fields-cut', text }
@@ -186,8 +185,8 @@ describe('the table labels', () => {
     expect(Object.values(PARTS_COLUMNS)).toEqual([
       '#',
       'HTML part',
-      'Content-Location',
-      'Content-Type',
+      'Address',
+      'Type',
       'Encoding',
       'Offset',
       'Size',
@@ -197,25 +196,25 @@ describe('the table labels', () => {
   })
 
   it('says what the offset is, on its header', () => {
-    expect(OFFSET_TITLE).toBe('Byte offset of the hashed span in the file')
+    expect(OFFSET_TITLE).toBe('Where the hashed bytes start in the file')
   })
 
-  it('states that only the whole file is anchored', () => {
+  it('says that the Manifest holds a hash of the whole file alone', () => {
     expect(PARTS_CAPTION).toBe(
-      "Only the whole file is anchored in the Manifest. Part hashes are computed now, over each body before transfer decoding, or over the header lines too when a part's headers are unterminated."
+      "The Manifest records a hash of the whole file, not of its parts. Part hashes are computed now from the part as stored, before decoding. If the end of a part's headers was not found, its hash covers the headers too."
     )
   })
 
-  it('states that an unanchored file anchors nothing', () => {
+  it('says so when the Manifest has no entry for the file', () => {
     expect(UNANCHORED_PARTS_CAPTION).toBe(
-      "This file has no Manifest Entry, so neither it nor its parts are anchored. Part hashes are computed now, over each body before transfer decoding, or over the header lines too when a part's headers are unterminated."
+      "The Manifest has no entry for this file or its parts. Part hashes are computed now from the part as stored, before decoding. If the end of a part's headers was not found, its hash covers the headers too."
     )
   })
 
-  it('copies the hash with a label that says it is not anchored', () => {
+  it('copies the hash with a label that says it was computed now', () => {
     expect(COPY_LABELS).toEqual({
-      sha256: 'SHA-256 (computed now, not anchored)',
-      contentLocation: 'Content-Location',
+      sha256: 'SHA-256 of the part (computed now)',
+      contentLocation: 'part address',
       byteRange: 'byte range'
     })
   })

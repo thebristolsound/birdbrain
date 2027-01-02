@@ -68,7 +68,7 @@ test.describe('Unreviewed captures', () => {
     // The records are built after the ingest returns, and the view reads each time it
     // opens, so open it until the address is listed.
     await expect(async () => {
-      await pickNode('views')
+      await pickNode('summary')
       await pickNode('unreviewed')
       await expect(address).toBeVisible({ timeout: 2000 })
     }).toPass({ timeout: 20000 })

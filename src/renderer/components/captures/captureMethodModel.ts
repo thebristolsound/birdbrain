@@ -10,7 +10,7 @@ import type {
   ScrollToLoadOutcome,
   TRANSACTION_RECORD_ABSENCE_REASONS
 } from '@shared/types'
-import { formatBytes, formatStamp } from '@renderer/components/data/dataTableModel'
+import { formatBytes, formatExactUtc } from '@renderer/components/data/dataFormat'
 
 // What the "How it was taken" section of Capture details and the Bound TLS Details block of the
 // Headers & TLS tab say about a Capture (#1816). The wording is the accepted drawing's
@@ -22,10 +22,10 @@ export const CAPTURE_METHOD_DOCS_URL = 'https://docs.birdbrain.cc/docs/features#
 export const NOT_RECORDED_TEXT = 'Not recorded by this Capture'
 
 export const WITHHELD_TEXT =
-  "Withheld. No verified Manifest Entry matches this Capture's database record, so these records cannot be shown as signed."
+  'Not shown. The Manifest does not confirm this Capture, so these details may not be the ones that were signed.'
 
-export const READING_TEXT = 'Reading the signed record…'
-export const UNREADABLE_TEXT = 'The signed record could not be read.'
+export const READING_TEXT = 'Reading the Manifest entry…'
+export const UNREADABLE_TEXT = 'The Manifest entry could not be read.'
 
 export const TRANSACTION_RECORD_ABSENCE_TEXT: Record<
   (typeof TRANSACTION_RECORD_ABSENCE_REASONS)[number],
@@ -54,7 +54,7 @@ export const SCREENSHOT_ABSENCE_TEXT: Record<(typeof SCREENSHOT_ABSENCE_REASONS)
 export const BOUND_TLS_ABSENCE_TEXT: Record<BoundTlsAbsence, string> = {
   'not-recorded': 'the browser recorded no connection for the page',
   'not-https': 'the page was not loaded over HTTPS',
-  'from-cache': 'the browser served the page from its cache, over no connection',
+  'from-cache': 'the page came from the browser cache, so there was no connection',
   'not-reported': "the browser did not report the connection's details"
 }
 
@@ -266,7 +266,7 @@ export function connectionValue(facts: CaptureMethodFacts, duplicate: boolean): 
   const { boundTls, boundTlsAbsent } = facts
   if (boundTls) return recorded(boundTls.protocol, "details in the Data screen's Headers & TLS tab")
   if (boundTlsAbsent) return recorded('None', BOUND_TLS_ABSENCE_TEXT[boundTlsAbsent])
-  if (duplicate) return recorded('None', 'a Duplicate observes nothing')
+  if (duplicate) return recorded('None', 'a Duplicate loads no page')
   return NOT_RECORDED
 }
 
@@ -347,7 +347,7 @@ function summaryOf(
     const source = sourceCitation ? `Capture ${sourceCitation}'s` : "the source Capture's"
     return {
       tone: 'clear',
-      text: `Files, Scroll-to-load and Egress are ${source}. No Bound TLS Details: a Duplicate observes nothing.`
+      text: `Files, Scroll-to-load and Egress are ${source}. No connection details: a Duplicate loads no page.`
     }
   }
   const { inventory } = read.facts
@@ -376,7 +376,7 @@ export function captureMethodView(
 // The Bound TLS Details as the Headers & TLS tab lists them, report.html's fields in the
 // drawing's order.
 export function boundTlsRows(tls: BoundTls): Array<[string, string]> {
-  const keyExchange = tls.keyExchange || 'not applicable, as the browser reported it'
+  const keyExchange = tls.keyExchange || 'not applicable'
   return [
     ['Protocol', tls.protocol],
     [
@@ -387,6 +387,6 @@ export function boundTlsRows(tls: BoundTls): Array<[string, string]> {
     ['Subject', tls.subjectName],
     ['Alternative names', tls.sanList.length > 0 ? tls.sanList.join(', ') : 'None'],
     ['Issuer', tls.issuer],
-    ['Valid', `${formatStamp(tls.validFrom)} to ${formatStamp(tls.validTo)} UTC`]
+    ['Valid', `${formatExactUtc(tls.validFrom)} to ${formatExactUtc(tls.validTo)}`]
   ]
 }

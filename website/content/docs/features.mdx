@@ -343,11 +343,16 @@ prove and what they do not.
   flag a capture from that host when the page's text never prints `example.com`. To find captures
   by address, type part of the address in the **Search captures…** box above the capture list. The
   box searches titles and addresses, not page text.
-- The Data screen lists every file in a case with its properties, extracted text, headers,
-  TLS details, and manifest entries, and verifies any branch of the tree. Local files can be
-  staged and then added to the evidence record or discarded.
+- The Data screen opens on a summary: files whose last check found a problem, work left to do,
+  and matches worth a look. Select a line to see the files it counts. A case with no problem says
+  how many exhibits matched their recorded hashes when last checked.
+- **Files** on the Data screen lists the captures and committed files in the case. Select one to
+  see its details, text, response headers, certificates, and manifest entries. **More details**
+  holds the facts you need less often. You can verify one file, one branch of the tree, or the whole case.
+- **Uncommitted files** on the Data screen holds local files you have added and not yet committed
+  to the evidence record. Commit or discard each one.
 - To get a capture or an added file out of the Data screen, right-click it and choose
-  **Save a copy…**, or press the same button in its Properties tab. Birdbrain checks the stored
+  **Save a copy…**, or press the same button in its Details tab. Birdbrain checks the stored
   file against its recorded SHA-256 as it copies, and saves nothing when they differ. **Show in
   folder** on the notice leads to the copy. Birdbrain does not open the copy, and never shows the
   stored original in its folder. The manifest records nothing about the copy.
@@ -355,7 +360,7 @@ prove and what they do not.
   with the zoom and pan of a capture's screenshot. PNG, JPEG, GIF, WebP, and BMP images display.
   For a TIFF, a file over 100 MB, or an image over 100 million pixels, the tab says why it shows
   no picture.
-- The Properties tab of an image shows the camera, the date taken, and the location that its EXIF
+- The Details tab of an image shows the camera, the date taken, and the location that its EXIF
   data states, for JPEG, PNG, WebP, and TIFF files. Birdbrain does not check them, and whoever made
   or edited the file could write anything there. The date shows as the file writes it, with its time
   zone when the file records one, and is never converted. For a blank date, or a day or time in the
@@ -387,7 +392,7 @@ prove and what they do not.
   may be missing. It does not find every fault: damage, or a font that does not say correctly
   which letters it shows, can remove or change text without a warning. The tab leaves out
   annotations and text outside a page's visible area, and does not recognize text in a scan.
-  Search, selectors, and Extracted Data do not cover this text yet.
+  Search, selectors, and extracted data do not cover this text yet.
 - The PDF tab also lists the earlier versions a PDF still holds. Some programs save a PDF by adding
   the changes to its end, so the file keeps what it held before. Signing a PDF or filling in a form
   usually adds a version. Pick one to read its text. When the tab finds none, that does not show that
@@ -427,26 +432,26 @@ prove and what they do not.
   files for a PDF or an image committed in an earlier release, or for one that a teammate or an
   archive brought. That PDF or image comes with the files made when it was committed, if there are
   any.
-- The Data screen's MHTML Parts tab lists the parts inside a capture's stored MHTML file, with
-  each part's offset, size, and a SHA-256 computed when the tab reads the file. A part has no
-  manifest entry of its own, so its hash is not anchored, even when the whole file is. To check a
-  part outside Birdbrain, run `tail -c +$((offset+1)) <file> | head -c <size> | sha256sum` with
-  its offset and size.
+- The Data screen's MHTML parts tab lists the address, type, and size of each part inside a
+  capture's stored MHTML file. **Show hashes and offsets** adds each part's offset and a SHA-256
+  computed when the tab reads the file. The manifest records a hash of the whole file, not of its
+  parts. To check a part outside Birdbrain, run
+  `tail -c +$((offset+1)) <file> | head -c <size> | sha256sum` with its offset and size.
 - When you commit a Maigret NDJSON or Sherlock CSV report, Birdbrain reads the sites, addresses and
   identifiers it lists, stores that list as a JSON file beside the report, and signs a manifest
   entry for the list. The entry names the report and its hash, and the version of the adapter that
-  read it. The Data screen's Tool report tab then shows the stored list as anchored. Maigret marks
+  read it. The Data screen's Tool report tab then marks the list as **Stored**. Maigret marks
   some lines as a page of similar names and not as an account it found. The list keeps that mark,
   and the tab shows it as "similar to" before the identifier. Birdbrain takes the list from the
   report and does not check that an account exists or who holds it. It reads a report whole or not
   at all, up to 32 MB. The report stays committed when Birdbrain stores no list, and a notice says
   why. Another kind of attachment gives no notice, unless it is over 32 MB or could not be checked.
-  For a report committed in an earlier release, choose **Read as tool report** in its Properties
+  For a report committed in an earlier release, choose **Read as tool report** in its Details
   tab. In a shared case, only the installation that added the report can store its list. A capture
   you make from the list carries no record of the report yet.
-- Extracted Data has its own group in the Data screen's rail, with an entry for each category
-  and subcategory. Picking a subcategory in the rail or in the view beside it selects it in both.
-- Unreviewed Captures, under Views in the Data screen's rail, lists the captures that no note
+- **Extracted data** in the Data screen's tree has an entry for each category and subcategory.
+  Picking a subcategory in the tree or in the view beside it selects it in both.
+- **Unreviewed Captures** in the Data screen's tree lists the captures that no note
   names and no selector matched. It groups them by the `From` and `Reply-To` addresses of mail
   headers in their text, by link host, and by email addresses and accounts found in at most two
   captures of the case, a number you can change in the view. A capture under a header or link
@@ -471,9 +476,9 @@ prove and what they do not.
   the signed entry as corroboration. If the fetch fails, the entry has no chain.
 - Re-verify a capture, a branch of the case, or the whole manifest from inside the app.
 - In a shared case, **Manifest** on the Data screen lists this installation's own chain.
-  **Seq** is an entry's index in that chain, and **Timeline** orders the same entries by their
-  asserted time. A `merge` entry names each member whose chain advanced in a sync and how many
-  entries arrived. The entry's row shows only how many chains advanced, such as `2 heads`.
+  The entry number is its index in that chain, and **By time** orders the same entries by the time
+  each one states. A `merge` entry names each member whose chain advanced in a sync and how many
+  entries arrived. The entry's row shows only how many chains advanced, such as `2 member Manifests`.
 
 ## Export
 

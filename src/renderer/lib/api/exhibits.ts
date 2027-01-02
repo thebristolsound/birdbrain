@@ -111,7 +111,7 @@ export function useExhibitsMutations(caseId: string) {
       queryClient.invalidateQueries({ queryKey: queryKeys.manifestSnapshot(caseId) })
       queryClient.invalidateQueries({ queryKey: queryKeys.exhibitToolReport(caseId, exhibitId) })
     },
-    meta: { action: 'verify exhibit' }
+    meta: { action: 'verify an Exhibit' }
   })
 
   // Resolves with the path written, or null when the dialog was canceled. It writes one file

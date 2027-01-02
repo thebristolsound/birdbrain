@@ -83,7 +83,7 @@ function listed(overrides: Partial<Extract<MhtmlPartsListing, { status: 'listed'
   return listing
 }
 
-function renderTab(listing: MhtmlPartsListing | null, anchored = true) {
+function renderTab(listing: MhtmlPartsListing | null, anchored = true, technical = true) {
   const onCopy = vi.fn()
   const onCopyDigest = vi.fn()
   const { container } = render(
@@ -94,6 +94,8 @@ function renderTab(listing: MhtmlPartsListing | null, anchored = true) {
       onCopyDigest={onCopyDigest}
     />
   )
+  const toggle = screen.queryByTestId('mhtml-parts-technical')
+  if (technical && toggle) fireEvent.click(toggle)
   return { onCopy, onCopyDigest, container }
 }
 
@@ -102,7 +104,35 @@ function text(node: Element | null | undefined): string {
 }
 
 describe('MhtmlPartsTab, listed', () => {
-  it('heads the hash column as computed now and states that only the file is anchored', () => {
+  it('opens with the address, type and size of each part, and hides the rest', () => {
+    renderTab(listed(), true, false)
+    const table = screen.getByTestId('mhtml-parts-table')
+    const headers = () =>
+      within(table)
+        .getAllByRole('columnheader')
+        .map((cell) => cell.textContent)
+    expect(headers()).toEqual(['#', 'Address', 'Type', 'Size'])
+    expect([...screen.getByTestId('mhtml-part-1').querySelectorAll('td')].map(text)).toEqual([
+      '1',
+      'https://example.com/reportmain page',
+      'text/html; charset=utf-8',
+      '107 B'
+    ])
+    expect(text(table)).not.toContain(HASH_1)
+    expect(screen.queryByTestId('mhtml-parts-caption')).toBeNull()
+
+    const toggle = screen.getByRole('button', { name: 'Show hashes and offsets' })
+    fireEvent.click(toggle)
+    expect(text(table)).toContain(HASH_1)
+    expect([toggle.textContent, toggle.getAttribute('aria-expanded')]).toEqual([
+      'Hide hashes and offsets',
+      'true'
+    ])
+    fireEvent.click(toggle)
+    expect(headers()).toEqual(['#', 'Address', 'Type', 'Size'])
+  })
+
+  it('heads the hash column as computed now and says the Manifest covers only the whole file', () => {
     renderTab(listed())
     const headers = within(screen.getByTestId('mhtml-parts-table'))
       .getAllByRole('columnheader')
@@ -110,8 +140,8 @@ describe('MhtmlPartsTab, listed', () => {
     expect(headers).toEqual([
       '#',
       'HTML part',
-      'Content-Location',
-      'Content-Type',
+      'Address',
+      'Type',
       'Encoding',
       'Offset',
       'Size',
@@ -121,7 +151,7 @@ describe('MhtmlPartsTab, listed', () => {
     expect(text(screen.getByTestId('mhtml-parts-caption'))).toBe(PARTS_CAPTION)
     expect(
       within(screen.getByTestId('mhtml-parts-table')).getByText('Offset').getAttribute('title')
-    ).toBe('Byte offset of the hashed span in the file')
+    ).toBe('Where the hashed bytes start in the file')
   })
 
   // jsdom's textContent ignores text-transform, so only the class shows that the label would
@@ -144,13 +174,13 @@ describe('MhtmlPartsTab, listed', () => {
       node.getAttribute('title') ?? '',
       node.getAttribute('aria-label') ?? ''
     ])
-    expect(hints).toContain('Byte offset of the hashed span in the file')
+    expect(hints).toContain('Where the hashed bytes start in the file')
     expect(hints).toContain('Copy the SHA-256 of part 1')
     expect(hints.join('\n')).not.toMatch(/verif/i)
     expect(container.querySelector('svg[class*="shield"]')).toBeNull()
   })
 
-  it('says nothing is anchored when the Capture has no Manifest Entry', () => {
+  it('says the Manifest has no entry when the Capture has no Manifest Entry', () => {
     const { container } = renderTab(listed(), false)
     const caption = text(screen.getByTestId('mhtml-parts-caption'))
     expect(caption).toBe(UNANCHORED_PARTS_CAPTION)
@@ -158,14 +188,15 @@ describe('MhtmlPartsTab, listed', () => {
     expect(container.querySelector('svg[class*="shield"]')).toBeNull()
   })
 
-  it('shows the archive header, the part count and the file size as read', () => {
+  it('states the part count, file size and read time, and keeps the file headers behind a click', () => {
     renderTab(listed())
+    expect(text(screen.getByTestId('mhtml-parts-summary'))).toBe(
+      '3 parts, 1.7 KB, read from the stored file at 2026-11-10 09:00:00 UTC.'
+    )
     const card = text(screen.getByTestId('mhtml-parts-archive'))
     expect(card).toContain('Content-Type: multipart/related; type="text/html"')
     expect(card).toContain('boundary: ----PartsFixtureBoundary')
     expect(card).toContain('Snapshot-Content-Location: https://example.com/report')
-    expect(card).toContain('Parts: 3 · File: 1,691 bytes, as read now')
-    expect(card).toContain('Read at ')
   })
 
   it('writes absent archive headers as (none)', () => {
@@ -175,10 +206,10 @@ describe('MhtmlPartsTab, listed', () => {
     expect(card).toContain('Snapshot-Content-Location: (none)')
   })
 
-  it('marks HTML parts by their part number and the main document', () => {
+  it('marks HTML parts by their part number and the main page', () => {
     renderTab(listed())
     expect(text(within(screen.getByTestId('mhtml-part-1')).getByTestId('mhtml-part-html'))).toBe(
-      'part 0main'
+      'part 0'
     )
     expect(text(within(screen.getByTestId('mhtml-part-2')).getByTestId('mhtml-part-html'))).toBe('')
     expect(text(within(screen.getByTestId('mhtml-part-3')).getByTestId('mhtml-part-html'))).toBe(
@@ -200,7 +231,7 @@ describe('MhtmlPartsTab, listed', () => {
     expect(screen.getByText('2.0 KB').getAttribute('title')).toBe('2,048 bytes')
   })
 
-  it('shows the Content-ID for a part with no Content-Location', () => {
+  it('shows the Content-ID for a part with no address', () => {
     renderTab(listed())
     expect(
       text(within(screen.getByTestId('mhtml-part-2')).getByTestId('mhtml-part-location'))
@@ -222,9 +253,9 @@ describe('MhtmlPartsTab, listed', () => {
     fireEvent.click(row.getByTestId('mhtml-part-copy-location'))
     fireEvent.click(row.getByTestId('mhtml-part-copy-range'))
     // Only the hash goes to the digest copy, which checks its shape.
-    expect(onCopyDigest.mock.calls).toEqual([[HASH_3, 'SHA-256 (computed now, not anchored)']])
+    expect(onCopyDigest.mock.calls).toEqual([[HASH_3, 'SHA-256 of the part (computed now)']])
     expect(onCopy.mock.calls).toEqual([
-      ['https://widgets.example/\r\nembed', 'Content-Location'],
+      ['https://widgets.example/\r\nembed', 'part address'],
       ['offset 796 length 2048', 'byte range']
     ])
     expect(row.getByTestId('mhtml-part-copy-sha256').getAttribute('aria-label')).toBe(
@@ -263,9 +294,9 @@ describe('MhtmlPartsTab, listed', () => {
         ]
       })
     )
-    expect(text(screen.getByTestId('mhtml-part-1'))).toContain('(headers unterminated)')
+    expect(text(screen.getByTestId('mhtml-part-1'))).toContain('(headers not readable)')
     expect(text(screen.getByTestId('mhtml-parts-banner-unterminated'))).toBe(
-      '1 part has unterminated headers, so the Links tab, data extraction and search of the stored page skip it.'
+      '1 part has headers that could not be read. The Links tab, extracted data and page search leave it out.'
     )
   })
 
@@ -306,7 +337,7 @@ describe('MhtmlPartsTab, listed', () => {
       '1 B',
       '2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881'
     ])
-    expect(text(row)).not.toContain('(headers unterminated)')
+    expect(text(row)).not.toContain('(headers not readable)')
     expect(within(row).queryByTestId('mhtml-part-copy-location')).toBeNull()
     expect(within(row).getByTestId('mhtml-part-copy-sha256')).toBeTruthy()
     expect(screen.queryByTestId(/mhtml-parts-banner-/)).toBeNull()
@@ -315,10 +346,10 @@ describe('MhtmlPartsTab, listed', () => {
   it('shows a banner for an unclosed archive and for the row ceiling', () => {
     renderTab(listed({ closed: false, truncated: true, totalParts: 9000 }))
     expect(text(screen.getByTestId('mhtml-parts-banner-unclosed'))).toBe(
-      'The file has no closing boundary, so its last part may be cut short and this list may be incomplete.'
+      'The file has no end marker. The last part may be cut short, and parts may be missing.'
     )
     expect(text(screen.getByTestId('mhtml-parts-banner-ceiling'))).toBe(
-      'Listing stops at 3 of 9,000 parts.'
+      'Only the first 3 of 9,000 parts are listed.'
     )
   })
 
@@ -336,19 +367,19 @@ describe('MhtmlPartsTab, nothing listed', () => {
     ],
     [
       { reason: 'too-large', size: 300, limit: 200 },
-      'The stored file is 300 bytes, over the 200-byte limit this tab reads. Nothing was listed.'
+      'The file is 300 B. Parts are listed for files up to 200 B.'
     ],
     [
       { reason: 'no-mime-header' },
-      'The stored file is not a multipart MHTML archive, so it has no parts to list.'
+      'This file is not a multipart MHTML file, so it has no parts to list.'
     ],
     [
       { reason: 'no-boundary', contentType: 'text/html', fieldsTruncated: false },
-      'The stored file is not a multipart MHTML archive, so it has no parts to list.'
+      'This file is not a multipart MHTML file, so it has no parts to list.'
     ],
     [
       { reason: 'no-parts', boundary: '----b', fieldsTruncated: false },
-      'The file names boundary ----b but holds no part delimited by it.'
+      "No parts found. The file's headers name the boundary ----b, but it does not appear in the file."
     ]
   ]
 
@@ -362,6 +393,8 @@ describe('MhtmlPartsTab, nothing listed', () => {
 
   it('states that a row with no stored MHTML has nothing to read', () => {
     renderTab(null)
-    expect(text(screen.getByTestId('mhtml-parts-refused'))).toBe('No stored MHTML')
+    expect(text(screen.getByTestId('mhtml-parts-refused'))).toBe(
+      'No MHTML file is stored for this Capture.'
+    )
   })
 })

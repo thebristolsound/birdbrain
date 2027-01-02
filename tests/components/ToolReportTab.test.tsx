@@ -76,6 +76,8 @@ const HELD: Capture = {
 // The Case coming to hold another fixture address, as a Capture of it lands.
 const heldAt = (id: string, url: string): Capture => ({ ...HELD, id, url, exhibitCitation: id })
 
+const NO_RECORD = 'Captures you make here do not record that they came from it.'
+
 const RECORDED = {
   kind: 'recorded',
   recordedAt: '2026-12-01T10:02:00.000Z',
@@ -212,20 +214,18 @@ afterEach(() => {
 
 describe('ToolReportTab states (#2443, frames 2 to 4)', () => {
   // Frame 9 on #2299.
-  it('says that a recorded list it cannot show is not an empty report', () => {
+  it('says why a recorded list cannot be shown, and not that the report has no records', () => {
     fakeBridge({ recapture: { listJobs: noJobs } })
-    renderTab({ outcome: { place: 'unshown', reason: 'The recorded list is not shown.' } })
+    renderTab({ outcome: { place: 'unshown', reason: 'The stored list is not on disk.' } })
     expect(screen.getByTestId('tool-report-refused').textContent).toBe(
-      'The recorded list is not shown. This is not an empty report.'
+      'The stored list is not on disk.'
     )
   })
 
-  it('says the file is being read, whole or not at all', () => {
+  it('says the file is being read', () => {
     fakeBridge({ recapture: { listJobs: noJobs } })
     renderTab({ outcome: undefined })
-    expect(screen.getByTestId('tool-report-reading').textContent).toContain(
-      'Reading the file. A report is read whole or not at all.'
-    )
+    expect(screen.getByTestId('tool-report-reading').textContent).toBe('Reading the file…')
   })
 
   it('shows a refusal with its reason and no records', () => {
@@ -237,34 +237,31 @@ describe('ToolReportTab states (#2443, frames 2 to 4)', () => {
       }
     })
     expect(screen.getByTestId('tool-report-refused').textContent).toBe(
-      'Not read as a tool report. The stored file does not match its recorded hash. ' +
-        'No records are shown.'
+      'Could not read this as a tool report. The stored file does not match its recorded hash.'
     )
     expect(screen.queryByRole('table')).toBeNull()
     expect(screen.queryByRole('checkbox')).toBeNull()
   })
 
-  it('shows a zero-record reading with its adapter and count, and offers no Capture', () => {
+  it('says a report has no records, and offers no Capture', () => {
     fakeBridge({ recapture: { listJobs: noJobs } })
     renderTab({ outcome: list([]) })
-    expect(screen.getByTestId('tool-report-empty').textContent).toContain(
-      'Read by the Maigret adapter maigret-ndjson.v1: 0 records. Nothing to capture.'
+    expect(screen.getByTestId('tool-report-empty').textContent).toBe(
+      'Maigret report with no records.'
     )
-    expect((screen.getByTestId('tool-report-capture') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByTestId('tool-report-capture')).toBeNull()
     expect(screen.queryByRole('checkbox')).toBeNull()
   })
 })
 
 describe('ToolReportTab list (#2443, frame 1)', () => {
-  it('shows the records, the adapter, the not anchored label and the preview notice', () => {
+  it('shows the records, the tool, the Preview badge and the preview notice', () => {
     fakeBridge({ recapture: { listJobs: noJobs } })
     renderTab({ outcome: list(RECORDS) })
-    expect(screen.getByTestId('tool-report-not-anchored').textContent).toBe('not anchored')
-    expect(screen.getByTestId('tool-report-adapter').textContent).toBe(
-      'Preview · read by the Maigret adapter maigret-ndjson.v1'
-    )
+    expect(screen.getByTestId('tool-report-not-anchored').textContent).toBe('Preview')
+    expect(screen.getByTestId('tool-report-adapter').textContent).toBe('Maigret report, 4 records')
     expect(screen.getByTestId('tool-report-notice').textContent).toBe(
-      'A Capture made from a preview carries no record of this report. Commit the file to keep one.'
+      `This preview is not stored. Commit the file to keep the report. ${NO_RECORD}`
     )
     // Sorted by site.
     const rows = within(screen.getByTestId('tool-report-list')).getAllByRole('row').slice(1)
@@ -290,15 +287,13 @@ describe('ToolReportTab list (#2443, frame 1)', () => {
     for (const key of [0, 1, 2]) expect(row(key)).not.toContain('similar')
     const notice = () => screen.getByTestId('tool-report-notice').textContent
     expect(notice()).toBe(
-      'This list is stored, and the Manifest holds its hash. ' +
-        'A Capture made from it carries no record of this report. ' +
-        'Maigret marks 1 of these records as a page of similar names, not as an account.'
+      `This list is stored, and its hash is in the Manifest. ${NO_RECORD} ` +
+        'Maigret marks 1 of these as a similar name, not as the account searched for.'
     )
     rerender({ outcome: list([{ ...RECORDS[0], similar: true }, similar]) })
     expect(notice()).toBe(
-      'A Capture made from a preview carries no record of this report. ' +
-        'Commit the file to keep one. ' +
-        'Maigret marks 2 of these records as pages of similar names, not as accounts.'
+      `This preview is not stored. Commit the file to keep the report. ${NO_RECORD} ` +
+        'Maigret marks 2 of these as similar names, not as the account searched for.'
     )
   })
 
@@ -306,41 +301,33 @@ describe('ToolReportTab list (#2443, frame 1)', () => {
   it.each<[ReportReading & { kind: 'preview' }, string]>([
     [
       { kind: 'preview', recording: 'possible' },
-      'This preview is not stored. A Capture made from it carries no record of this report. ' +
-        'Choose Read as tool report in Properties to store the list.'
+      `This preview is not stored. To store it, choose Read as tool report in Details. ${NO_RECORD}`
     ],
     [
       { kind: 'preview', recording: 'other-member' },
-      'Only the installation that added this Exhibit can record a reading. ' +
-        'This preview is not stored.'
+      'This preview is not stored. Only the member who added this file can store it.'
     ],
-    [
-      { kind: 'preview', recording: 'unconfirmed' },
-      'This preview is not stored. A Capture made from it carries no record of this report.'
-    ]
+    [{ kind: 'preview', recording: 'unconfirmed' }, `This preview is not stored. ${NO_RECORD}`]
   ])('says that a committed file’s preview is not stored: %o', (reading, notice) => {
     fakeBridge({ recapture: { listJobs: noJobs } })
     renderTab({ outcome: list(RECORDS, reading) })
-    expect(screen.getByTestId('tool-report-not-anchored').textContent).toBe('not anchored')
-    expect(screen.getByTestId('tool-report-adapter').textContent).toBe(
-      'Preview · read by the Maigret adapter maigret-ndjson.v1'
-    )
+    expect(screen.getByTestId('tool-report-not-anchored').textContent).toBe('Preview')
+    expect(screen.getByTestId('tool-report-adapter').textContent).toBe('Maigret report, 4 records')
     expect(screen.getByTestId('tool-report-notice').textContent).toBe(notice)
     expect(screen.queryByTestId('tool-report-newer')).toBeNull()
   })
 
   // Frame 6.
-  it('shows a recorded list as anchored, with its time, and no reading beside it', () => {
+  it('shows a recorded list as Stored, with its time, and no reading beside it', () => {
     fakeBridge({ recapture: { listJobs: noJobs } })
     renderTab({ outcome: list(RECORDS, RECORDED) })
-    expect(screen.getByTestId('tool-report-anchored').textContent).toBe('anchored')
+    expect(screen.getByTestId('tool-report-anchored').textContent).toBe('Stored')
     expect(screen.queryByTestId('tool-report-not-anchored')).toBeNull()
     expect(screen.getByTestId('tool-report-adapter').textContent).toBe(
-      'Recorded Dec 1, 2026 10:02:00 UTC · Maigret adapter maigret-ndjson.v1'
+      'Maigret report, 4 records. List stored 2026-12-01 10:02:00 UTC.'
     )
     expect(screen.getByTestId('tool-report-notice').textContent).toBe(
-      'This list is stored, and the Manifest holds its hash. ' +
-        'A Capture made from it carries no record of this report.'
+      `This list is stored, and its hash is in the Manifest. ${NO_RECORD}`
     )
     expect(screen.queryByTestId('tool-report-earlier')).toBeNull()
     expect(screen.queryByTestId('tool-report-newer')).toBeNull()
@@ -356,12 +343,12 @@ describe('ToolReportTab list (#2443, frame 1)', () => {
     renderTab({ outcome: list(records, reading), recorder })
     expect(screen.getByTestId('tool-report-anchored')).toBeTruthy()
     expect(screen.getByTestId('tool-report-earlier').textContent).toBe(
-      'An earlier reading, v0, is in the Manifest.'
+      'An earlier list, read with v0, is also in the Manifest.'
     )
     expect(screen.getByTestId('tool-report-newer').textContent).toBe(
-      'This version of Birdbrain has the Maigret adapter maigret-ndjson.v2. ' +
-        'Its reading is added beside this one; neither is replaced.' +
-        'Read with v2Why. Nothing was recorded.'
+      'A newer Maigret reader, v2, is available. ' +
+        'Reading again adds a second list and keeps this one.' +
+        'Read again with v2Why. Nothing was recorded.'
     )
     fireEvent.click(screen.getByTestId('tool-report-read-newer'))
     expect(recorder.record).toHaveBeenCalledOnce()
@@ -388,7 +375,7 @@ describe('ToolReportTab list (#2443, frame 1)', () => {
     const absent = within(screen.getByTestId('tool-report-record-2'))
     expect(absent.getByText('pierchat.example')).toBeTruthy()
     expect(absent.getByText('No address')).toBeTruthy()
-    expect(absent.getByText('No identifier')).toBeTruthy()
+    expect(absent.getByText('No account name')).toBeTruthy()
     const box = absent.getByRole('checkbox') as HTMLInputElement
     expect(box.disabled).toBe(true)
     expect(box.getAttribute('aria-label')).toBe('No address')
@@ -439,12 +426,11 @@ describe('ToolReportTab list (#2443, frame 1)', () => {
     expect(header.checked).toBe(false)
   })
 
-  it('narrows the list to one filter, and disables a filter with nothing under it', () => {
+  it('narrows the list to one filter, and leaves out a filter with nothing under it', () => {
     fakeBridge({ recapture: { listJobs: noJobs } })
     renderTab({ outcome: list(RECORDS.filter(({ address }) => address !== null)) })
-    expect(
-      (screen.getByTestId('tool-report-filter-no-address') as HTMLButtonElement).disabled
-    ).toBe(true)
+    expect(screen.queryByTestId('tool-report-filter-no-address')).toBeNull()
+    expect(screen.queryByTestId('tool-report-filter-queued')).toBeNull()
     fireEvent.click(screen.getByTestId('tool-report-filter-held'))
     expect(screen.getByTestId('tool-report-filter-held').getAttribute('aria-pressed')).toBe('true')
     expect(listed()).toEqual(['tool-report-record-1'])
@@ -454,7 +440,7 @@ describe('ToolReportTab list (#2443, frame 1)', () => {
   it('hides a record outside the chosen filter only at the width that shows the filters', () => {
     fakeBridge({ recapture: { listJobs: noJobs } })
     renderTab({ outcome: list(RECORDS) })
-    const filters = screen.getByRole('group', { name: 'Show records' })
+    const filters = screen.getByRole('group', { name: 'Filter records' })
     expect(filters.className.split(' ')).toEqual(
       expect.arrayContaining(['hidden', '@2xl/report:inline-flex'])
     )
@@ -532,7 +518,7 @@ describe('ToolReportTab list (#2443, frame 1)', () => {
       captures: [HELD, heldAt('cap-13', RECORDS[0].address!), heldAt('cap-14', RECORDS[3].address!)]
     })
     expect(screen.getByTestId('tool-report-filter-all').getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByTestId('tool-report-filter-new').getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByTestId('tool-report-filter-new')).toBeNull()
     expect(listed()).toEqual([
       'tool-report-record-1',
       'tool-report-record-0',
@@ -612,7 +598,7 @@ describe('ToolReportTab Capture (#2443)', () => {
     rerender({ shown: false })
     await settle()
     rerender({ shown: true })
-    expect(text(screen.getByTestId('tool-report-sent'))).toContain('0 queued, 1 rejected')
+    expect(text(screen.getByTestId('tool-report-sent'))).toContain('0 queued, 1 not queued')
     expect(text(screen.getByTestId('tool-report-rejections'))).toBe(`${TIDE}: ${WHY}`)
   })
 
@@ -647,7 +633,7 @@ describe('ToolReportTab Capture (#2443)', () => {
 
     const queued = await panel('1 queued')
     expect([queued.includes('min-h-8'), queued.includes('min-h-14')]).toEqual([true, false])
-    const rejected = await panel(`0 queued, 1 rejected${TIDE}: ${WHY}`)
+    const rejected = await panel(`0 queued, 1 not queued${TIDE}: ${WHY}`)
     expect(rejected).toEqual(expect.arrayContaining(['max-h-32', 'min-h-14']))
   })
 })
@@ -681,9 +667,7 @@ describe('ToolReportTab queued records (#2448)', () => {
   const queued = () =>
     screen.queryAllByTestId(/^tool-report-queued-/).map((mark) => mark.getAttribute('data-testid'))
   const filter = (id: string) => text(screen.getByTestId(`tool-report-filter-${id}`))
-  const UNKNOWN =
-    'Birdbrain cannot tell which records are queued, because the list of waiting Captures ' +
-    'could not be read.'
+  const UNKNOWN = 'The Capture queue could not be read, so queued records are not marked.'
 
   it('reads each accepted record as Queued after Capture, and Select all skips it', async () => {
     const enqueue = enqueueStub()
@@ -869,7 +853,7 @@ describe('ToolReportTab hostile content (#2443)', () => {
     ])
 
     const sent = await screen.findByTestId('tool-report-sent')
-    expect(text(sent)).toContain('0 queued, 3 rejected')
+    expect(text(sent)).toContain('0 queued, 3 not queued')
     const rejections = within(screen.getByTestId('tool-report-rejections'))
       .getAllByRole('listitem')
       .map((item) => item.textContent)

@@ -313,10 +313,10 @@ const CODE_LABELS: Record<LogCode, string> = {
     "Couldn't match a file named in the case's records to what is stored",
   'exhibits.report_unchecked': "Couldn't check whether a committed file is a tool report",
   'exhibits.path_unrepaired': "Couldn't repair the file location of an imported exhibit",
-  'staging.path_unrepaired': "Couldn't repair the file location of an imported pooled file",
-  'staging.upload_failed': "Couldn't add a file to the Staging Pool",
-  'staging.commit_failed': "Couldn't commit a pooled file to the case",
-  'staging.discard_failed': "Couldn't delete a pooled file; it stays in the pool",
+  'staging.path_unrepaired': "Couldn't repair the location of an imported uncommitted file",
+  'staging.upload_failed': "Couldn't add a file",
+  'staging.commit_failed': "Couldn't commit a file",
+  'staging.discard_failed': "Couldn't discard a file. It is still uncommitted",
   'persona.orphan_partition_clear_failed':
     "Couldn't check for or stop background captures under a persona no longer on file",
   'persona.orphan_sweep_skipped':

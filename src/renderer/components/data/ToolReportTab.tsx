@@ -2,15 +2,15 @@ import { useMemo, useState } from 'react'
 import { LoaderCircle, TriangleAlert } from 'lucide-react'
 import type { Capture } from '@shared/types'
 import { Badge, Button, Skeleton } from '@renderer/components/ui'
-import { formatUtcTimestamp } from '@renderer/components/captures/waybackPanelModel'
 import { cn } from '@renderer/lib/utils'
+import { formatExactUtc } from '@renderer/components/data/dataFormat'
 import {
   adapterName,
-  adapterShortName,
   filterCounts,
   heldLabel,
   NOT_READ,
   recordRows,
+  reportName,
   selectedAddresses,
   similarNotice,
   type RecordFilter,
@@ -51,7 +51,7 @@ export function ToolReportTab({
             aria-hidden
             className="mt-px h-3.5 w-3.5 shrink-0 animate-spin text-accent"
           />
-          Reading the file. A report is read whole or not at all.
+          Reading the file…
         </p>
         <Skeleton className="h-2 w-[90%] rounded-sm bg-hover" />
         <Skeleton className="h-2 w-[70%] rounded-sm bg-hover" />
@@ -67,9 +67,7 @@ export function ToolReportTab({
       >
         <TriangleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
         <span>
-          {outcome.place === 'refused'
-            ? `${NOT_READ} ${outcome.reason} No records are shown.`
-            : `${outcome.reason} This is not an empty report.`}
+          {outcome.place === 'refused' ? `${NOT_READ} ${outcome.reason}` : outcome.reason}
         </span>
       </p>
     )
@@ -84,20 +82,15 @@ export function ToolReportTab({
         {reading.kind === 'recorded' && (
           <>
             <div className="flex flex-wrap items-center gap-3">
-              <ReadingHeader reading={reading} adapter={report.adapter} />
+              <ReadingHeader reading={reading} report={report} />
             </div>
             <NewerAdapter reading={reading} adapter={report.adapter} recorder={recorder} />
           </>
         )}
         <p className="flex items-start gap-2 text-xs text-text-secondary">
           <span aria-hidden className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-control" />
-          Read by the {adapterName(report.adapter)}: 0 records. Nothing to capture.
+          {report.adapter.tool} report with no records.
         </p>
-        <div className="flex justify-end">
-          <Button size="sm" disabled data-testid="tool-report-capture">
-            Capture
-          </Button>
-        </div>
       </div>
     )
   }
@@ -116,13 +109,7 @@ export function ToolReportTab({
 type Recorded = Extract<ReportReading, { kind: 'recorded' }>
 
 // The pill and the line beside it, which tell a stored list from a preview.
-function ReadingHeader({
-  reading,
-  adapter
-}: {
-  reading: ReportReading
-  adapter: ToolReportSuccess['adapter']
-}) {
+function ReadingHeader({ reading, report }: { reading: ReportReading; report: ToolReportSuccess }) {
   const recorded = reading.kind === 'recorded'
   return (
     <>
@@ -133,7 +120,7 @@ function ReadingHeader({
           className="text-[11px]"
           data-testid="tool-report-anchored"
         >
-          anchored
+          Stored
         </Badge>
       ) : (
         <Badge
@@ -142,23 +129,20 @@ function ReadingHeader({
           className="border-dashed border-border-strong text-[11px] text-text-muted"
           data-testid="tool-report-not-anchored"
         >
-          not anchored
+          Preview
         </Badge>
       )}
       <span
-        className="hidden text-xs font-medium text-text-primary @2xl/report:inline"
+        className="text-xs font-medium text-text-primary"
+        title={adapterName(report.adapter)}
         data-testid="tool-report-adapter"
       >
-        {recorded
-          ? `Recorded ${formatUtcTimestamp(reading.recordedAt)} · ${adapterName(adapter)}`
-          : `Preview · read by the ${adapterName(adapter)}`}
-      </span>
-      <span className="text-[11px] text-text-muted @2xl/report:hidden">
-        {adapterShortName(adapter)}
+        {reportName(report)}
+        {recorded && `. List stored ${formatExactUtc(reading.recordedAt)}.`}
       </span>
       {recorded && reading.earlierVersion !== null && (
         <span className="text-[11px] text-text-muted" data-testid="tool-report-earlier">
-          An earlier reading, v{reading.earlierVersion}, is in the Manifest.
+          An earlier list, read with v{reading.earlierVersion}, is also in the Manifest.
         </span>
       )}
     </>
@@ -182,8 +166,8 @@ function NewerAdapter({
       data-testid="tool-report-newer"
     >
       <span className="min-w-0 flex-1">
-        This version of Birdbrain has the {adapterName({ ...adapter, version: newerVersion })}. Its
-        reading is added beside this one; neither is replaced.
+        A newer {adapter.tool} reader, v{newerVersion}, is available. Reading again adds a second
+        list and keeps this one.
       </span>
       <Button
         variant="outline"
@@ -192,7 +176,7 @@ function NewerAdapter({
         onClick={recorder.record}
         data-testid="tool-report-read-newer"
       >
-        Read with v{newerVersion}
+        Read again with v{newerVersion}
       </Button>
       {recorder.failure && (
         <p
@@ -207,20 +191,20 @@ function NewerAdapter({
   )
 }
 
-const NO_RECORD_OF_REPORT = 'A Capture made from it carries no record of this report.'
+const NO_RECORD_OF_REPORT = 'Captures you make here do not record that they came from it.'
 
 function readingNotice(reading: ReportReading): string {
   switch (reading.kind) {
     case 'pooled':
-      return 'A Capture made from a preview carries no record of this report. Commit the file to keep one.'
+      return `This preview is not stored. Commit the file to keep the report. ${NO_RECORD_OF_REPORT}`
     case 'recorded':
-      return `This list is stored, and the Manifest holds its hash. ${NO_RECORD_OF_REPORT}`
+      return `This list is stored, and its hash is in the Manifest. ${NO_RECORD_OF_REPORT}`
     case 'preview':
       if (reading.recording === 'other-member') {
-        return 'Only the installation that added this Exhibit can record a reading. This preview is not stored.'
+        return 'This preview is not stored. Only the member who added this file can store it.'
       }
       return reading.recording === 'possible'
-        ? `This preview is not stored. ${NO_RECORD_OF_REPORT} Choose Read as tool report in Properties to store the list.`
+        ? `This preview is not stored. To store it, choose Read as tool report in Details. ${NO_RECORD_OF_REPORT}`
         : `This preview is not stored. ${NO_RECORD_OF_REPORT}`
   }
 }
@@ -287,21 +271,20 @@ function RecordList({
   return (
     <div className="@container/report flex h-full min-h-0 flex-col" data-testid="tool-report">
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-3.5 py-2.5">
-        <ReadingHeader reading={reading} adapter={adapter} />
+        <ReadingHeader reading={reading} report={report} />
         <div
           role="group"
-          aria-label="Show records"
+          aria-label="Filter records"
           className="ml-auto hidden overflow-hidden rounded border border-border-strong @2xl/report:inline-flex"
         >
-          {FILTERS.map(({ id, label }) => (
+          {FILTERS.filter(({ id }) => id === 'all' || counts[id] > 0).map(({ id, label }) => (
             <button
               key={id}
               type="button"
               aria-pressed={filter === id}
-              disabled={counts[id] === 0}
               onClick={() => setFilter(id)}
               className={cn(
-                'border-l border-border-strong px-2.5 py-1 text-[11px] font-medium first:border-l-0 disabled:opacity-50',
+                'border-l border-border-strong px-2.5 py-1 text-[11px] font-medium first:border-l-0',
                 filter === id ? 'bg-hover text-text-primary' : 'text-text-muted'
               )}
               data-testid={`tool-report-filter-${id}`}
@@ -334,8 +317,7 @@ function RecordList({
           data-testid="tool-report-queue-unread"
         >
           <span className="min-w-0">
-            Birdbrain cannot tell which records are queued, because the list of waiting Captures
-            could not be read.
+            The Capture queue could not be read, so queued records are not marked.
           </span>
           <Button variant="outline" size="sm" onClick={retryWaiting}>
             Retry
@@ -369,7 +351,7 @@ function RecordList({
             />
           </span>
           <span role="columnheader">Site</span>
-          <span role="columnheader">Identifier</span>
+          <span role="columnheader">Account name</span>
           <span role="columnheader">Address</span>
           <span role="columnheader">In this Case</span>
         </div>
@@ -396,7 +378,7 @@ function RecordList({
         >
           <span className="shrink-0 font-medium text-text-primary">
             {sent.accepted} queued
-            {sent.rejected.length > 0 && `, ${sent.rejected.length} rejected`}
+            {sent.rejected.length > 0 && `, ${sent.rejected.length} not queued`}
           </span>
           {sent.rejected.length > 0 && (
             <ul
@@ -429,9 +411,6 @@ function RecordList({
           </button>
         )}
         <div className="flex-1" />
-        <span className="hidden text-[11px] text-text-muted @2xl/report:inline">
-          Sorted by site · plain text, no address is a link
-        </span>
         <Button
           size="sm"
           disabled={addresses.length === 0 || sending}
@@ -508,7 +487,7 @@ function RecordLine({
           )}
         >
           {similar && <span className="font-sans text-[11px] text-text-muted">similar to </span>}
-          {identifier ?? 'No identifier'}
+          {identifier ?? 'No account name'}
         </span>
       </span>
       <span

@@ -82,6 +82,19 @@ async function select(key: string) {
   )
 }
 
+/** The screen on its Files list; it opens on the Summary. */
+async function openFiles() {
+  renderExplorer()
+  await select('data-sources')
+}
+
+/** The thumbnail of `cap-a` in the table, under its own node. */
+async function thumbnailRow() {
+  fireEvent.click((await tree()).getByLabelText('Expand Captures'), { shiftKey: true })
+  await select('derived:thumb-a')
+  return screen.findByTestId('artifact-row-thumb-a')
+}
+
 async function openMenu(element: HTMLElement) {
   fireEvent.contextMenu(element)
   return screen.findByRole('menu')
@@ -138,6 +151,7 @@ beforeEach(() => {
     staging: { upload, commit, discard }
   })
   useAppStore.getState().setSelectedCaptureId(null)
+  useAppStore.setState({ exhibitChecks: {} })
 })
 
 afterEach(() => {
@@ -149,18 +163,18 @@ afterEach(() => {
 })
 
 describe('Data screen context menus (#1151)', () => {
-  it('exhibit row: names the row, copies the hash and path unchanged, verifies, and opens the viewer', async () => {
-    renderExplorer()
+  it('exhibit row: names the row, copies the hash and path unchanged, verifies, and opens the Capture', async () => {
+    await openFiles()
     const menu = await openMenu(await screen.findByTestId('artifact-row-cap-a'))
-    expect(menu.getAttribute('aria-label')).toBe('Exhibit actions: Example page')
+    expect(menu.getAttribute('aria-label')).toBe('Actions for Example page')
     expect(
       within(menu)
         .getAllByRole('menuitem')
         .map((el) => el.textContent)
     ).toEqual([
-      'Open in viewerEnter',
+      'Open in CapturesEnter',
       'Copy SHA-256',
-      'Copy relative path',
+      'Copy stored path',
       'Save a copy…',
       'Verify',
       'Customize this menu…'
@@ -186,41 +200,33 @@ describe('Data screen context menus (#1151)', () => {
     })
   })
 
-  // The Properties tab's Copy beside SHA-256 checks the stored value as the
+  // The Details tab's Copy beside SHA-256 checks the stored value as the
   // row's right-click Copy SHA-256 does (#2117).
   it.each([
     ['valid', HASH_A, 'Copied SHA-256', null],
-    [
-      'malformed',
-      'not-a-digest',
-      null,
-      "Copied the stored SHA-256, but it isn't a 64-character hex digest"
-    ],
+    ['malformed', 'not-a-digest', null, 'Copied the stored SHA-256, but it is not a valid SHA-256'],
     ['empty', '', null, 'Nothing was copied: the stored SHA-256 is empty']
-  ])(
-    'Properties Copy SHA-256 on a %s stored hash',
-    async (_case, contentHash, success, warning) => {
-      const rows = INVENTORY.map((row) => (row.id === CAPTURE_A.id ? { ...row, contentHash } : row))
-      window.birdbrain.exhibits.inventory = vi.fn(async () => ({
-        caseId: 'case1',
-        rows
-      })) as typeof window.birdbrain.exhibits.inventory
-      renderExplorer()
-      fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
-      fireEvent.click(await screen.findByRole('tab', { name: 'Properties' }))
-      fireEvent.click(screen.getByTestId('copy-sha-256'))
+  ])('Details Copy SHA-256 on a %s stored hash', async (_case, contentHash, success, warning) => {
+    const rows = INVENTORY.map((row) => (row.id === CAPTURE_A.id ? { ...row, contentHash } : row))
+    window.birdbrain.exhibits.inventory = vi.fn(async () => ({
+      caseId: 'case1',
+      rows
+    })) as typeof window.birdbrain.exhibits.inventory
+    await openFiles()
+    fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Details' }))
+    fireEvent.click(screen.getByTestId('copy-sha-256'))
 
-      if (warning === null) {
-        await waitFor(() => expect(notifySuccess).toHaveBeenCalledWith(success))
-        expect(notifyWarn).not.toHaveBeenCalled()
-      } else {
-        await waitFor(() => expect(notifyWarn).toHaveBeenCalledExactlyOnceWith(warning))
-        expect(notifySuccess).not.toHaveBeenCalled()
-      }
-      if (contentHash === '') expect(writeText).not.toHaveBeenCalled()
-      else expect(writeText).toHaveBeenCalledExactlyOnceWith(contentHash)
+    if (warning === null) {
+      await waitFor(() => expect(notifySuccess).toHaveBeenCalledWith(success))
+      expect(notifyWarn).not.toHaveBeenCalled()
+    } else {
+      await waitFor(() => expect(notifyWarn).toHaveBeenCalledExactlyOnceWith(warning))
+      expect(notifySuccess).not.toHaveBeenCalled()
     }
-  )
+    if (contentHash === '') expect(writeText).not.toHaveBeenCalled()
+    else expect(writeText).toHaveBeenCalledExactlyOnceWith(contentHash)
+  })
 
   it('staged row menu: an empty stored hash copies nothing and says so', async () => {
     const rows = INVENTORY.map((row) =>
@@ -237,7 +243,7 @@ describe('Data screen context menus (#1151)', () => {
 
     await waitFor(() =>
       expect(notifyWarn).toHaveBeenCalledExactlyOnceWith(
-        'Nothing was copied: the stored SHA-256 (not anchored) is empty'
+        'Nothing was copied: the stored SHA-256 of an uncommitted file is empty'
       )
     )
     expect(writeText).not.toHaveBeenCalled()
@@ -245,15 +251,16 @@ describe('Data screen context menus (#1151)', () => {
 
   it('derived row: opens and verifies the parent Capture', async () => {
     renderExplorer()
-    const menu = await openMenu(await screen.findByTestId('artifact-row-thumb-a'))
-    expect(menu.getAttribute('aria-label')).toBe('Exhibit actions: thumbnail')
-    expect(item(menu, 'exhibit-open').textContent).toContain('Open parent in viewer')
+    const menu = await openMenu(await thumbnailRow())
+    expect(menu.getAttribute('aria-label')).toBe('Actions for Thumbnail')
+    expect(item(menu, 'exhibit-open').textContent).toContain('Open its Capture')
+    expect(item(menu, 'exhibit-verify').textContent).toBe('Verify its Exhibit')
     fireEvent.click(item(menu, 'exhibit-verify'))
     await waitFor(() => expect(verify).toHaveBeenCalledWith('case1', 'cap-a'))
   })
 
-  it('inline routes: Enter opens the viewer, the strip verifies, Properties copies', async () => {
-    renderExplorer()
+  it('inline routes: Enter opens the Capture, the details verify and copy', async () => {
+    await openFiles()
     const row = await screen.findByTestId('artifact-row-cap-a')
     fireEvent.keyDown(row, { key: 'Enter' })
     expect(navigate).toHaveBeenCalledTimes(1)
@@ -270,13 +277,13 @@ describe('Data screen context menus (#1151)', () => {
     fireEvent.click(await screen.findByTestId('row-verify'))
     await waitFor(() => expect(verify).toHaveBeenCalledWith('case1', 'cap-a'))
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }))
     fireEvent.click(screen.getByTestId('copy-sha-256'))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(HASH_A))
-    fireEvent.click(screen.getByTestId('copy-relative-path'))
+    fireEvent.click(screen.getByTestId('copy-stored-path'))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('case1/cap-a.mhtml'))
     // A path is not a digest: its copy takes no shape check (#2117).
-    await waitFor(() => expect(notifySuccess).toHaveBeenCalledWith('Copied relative path'))
+    await waitFor(() => expect(notifySuccess).toHaveBeenCalledWith('Copied stored path'))
     expect(notifyWarn).not.toHaveBeenCalled()
 
     // The pane header verifies every Exhibit the table lists.
@@ -284,11 +291,11 @@ describe('Data screen context menus (#1151)', () => {
     await waitFor(() => expect(verify).toHaveBeenCalledWith('case1', 'cap-legacy'))
   })
 
-  it('tree node: expands and collapses below, verifies the subtree, shows only this', async () => {
+  it('tree node: expands and collapses all under it, and verifies the subtree', async () => {
     renderExplorer()
     const rail = await tree()
     const menu = await openMenu(rail.getByTestId('data-tree-node-kind:capture'))
-    expect(menu.getAttribute('aria-label')).toBe('Node actions: Captures')
+    expect(menu.getAttribute('aria-label')).toBe('Actions for Captures')
 
     fireEvent.click(item(menu, 'node-expand-below'))
     expect(rail.getByTestId('data-tree-node-exhibit:cap-a')).toBeTruthy()
@@ -303,7 +310,7 @@ describe('Data screen context menus (#1151)', () => {
     await waitFor(() => expect(verify).toHaveBeenCalledTimes(2))
     expect(verify.mock.calls.map((c) => c[1])).toEqual(['cap-a', 'cap-legacy'])
 
-    // Shift+click on a twist is the inline route for Expand below.
+    // Shift+click on a twist is the inline route for Expand all.
     fireEvent.click(rail.getByLabelText('Expand Captures'), { shiftKey: true })
     expect(rail.getByTestId('data-tree-node-derived:thumb-a')).toBeTruthy()
   })
@@ -327,56 +334,51 @@ describe('Data screen context menus (#1151)', () => {
     await waitFor(() => expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull())
 
     const menu = await openMenu(rail.getByTestId('data-tree-node-kind:capture'))
-    expect(within(menu).queryByText('Verify')).toBeNull()
+    expect(within(menu).queryByText(/^Verify/)).toBeNull()
     expect(item(menu, 'node-expand-below')).toBeTruthy()
     fireEvent.keyDown(menu, { key: 'Escape' })
-    // Integrity Exceptions has no subtree, so nothing is left to offer.
+    // Problems has no subtree, so nothing is left to offer.
     await expectNoMenu(rail.getByTestId('data-tree-node-integrity-exceptions'))
   })
 
-  it('node Verify on Integrity Exceptions covers the exceptions shown this session', async () => {
+  it('node Verify on Problems covers the Exhibits it lists now', async () => {
     renderExplorer()
     const rail = await tree()
-    // The persisted-tampered Capture is the node's only row; once its verify
-    // comes back clean the node is empty and Verify goes off.
     const first = await openMenu(rail.getByTestId('data-tree-node-integrity-exceptions'))
-    expect(item(first, 'node-verify').getAttribute('data-disabled')).toBeNull()
+    expect(item(first, 'node-verify').textContent).toBe('Verify 2 Exhibits')
     fireEvent.click(item(first, 'node-verify'))
-    await waitFor(() => expect(verify).toHaveBeenCalledTimes(1))
-    expect(verify.mock.calls[0][1]).toBe('cap-a')
+    await waitFor(() => expect(verify).toHaveBeenCalledTimes(2))
+    // cap-a comes back clean. cap-legacy has no file on disk, whatever a check said of it.
     await waitFor(() =>
-      expect(rail.getByTestId('data-tree-count-integrity-exceptions').textContent).toBe('0')
+      expect(rail.getByTestId('data-tree-count-integrity-exceptions').textContent).toBe('1')
     )
-    // Nothing left to verify and nothing to expand: the node has no menu.
-    await expectNoMenu(rail.getByTestId('data-tree-node-integrity-exceptions'))
+    const second = await openMenu(rail.getByTestId('data-tree-node-integrity-exceptions'))
+    expect(item(second, 'node-verify').textContent).toBe('Verify 1 Exhibit')
   })
 
-  it('mounts no menu on a group head, on a Derived File node, or on Manifest', async () => {
+  it('mounts no menu on a node with no Exhibits to verify and nothing under it', async () => {
     renderExplorer()
     const rail = await tree()
-    // Group heads render as eyebrows, not rows; Staging also holds no
-    // Exhibits, so it would offer nothing either way.
-    await expectNoMenu(rail.getByTestId('data-tree-node-data-sources'))
-    await expectNoMenu(rail.getByTestId('data-tree-node-staging'))
-    // The ledger lists entries, not Exhibits, and has no subtree.
-    await expectNoMenu(rail.getByTestId('data-tree-node-manifest-ledger'))
-    // A Derived File node is a leaf and its row is not an Exhibit; the row's
-    // own menu in the table verifies the parent instead.
+    for (const key of ['summary', 'staging', 'manifest-ledger', 'unreviewed']) {
+      await expectNoMenu(rail.getByTestId(`data-tree-node-${key}`))
+    }
+    // A made file's node is a leaf and its row is not an Exhibit; the row's
+    // own menu in the table verifies the Exhibit instead.
     fireEvent.click(rail.getByLabelText('Expand Captures'), { shiftKey: true })
     await expectNoMenu(rail.getByTestId('data-tree-node-derived:thumb-a'))
     expect(verify).not.toHaveBeenCalled()
   })
 
-  it('a leaf with Exhibits offers Show only this and Verify, without the subtree items', async () => {
+  it('a leaf with Exhibits offers Show and Verify, without the subtree items', async () => {
     renderExplorer()
     const rail = await tree()
-    fireEvent.click(rail.getByLabelText('Expand File Types'))
+    fireEvent.click(rail.getByLabelText('Expand By file type'))
     const menu = await openMenu(rail.getByTestId('data-tree-node-file-type:MHTML'))
     expect(
       within(menu)
         .getAllByRole('menuitem')
         .map((el) => el.textContent)
-    ).toEqual(['Show only thisEnter', 'Verify', 'Customize this menu…'])
+    ).toEqual(['ShowEnter', 'Verify 1 Exhibit', 'Customize this menu…'])
     fireEvent.click(item(menu, 'node-show-only'))
     expect(screen.getByTestId('data-node-title').textContent).toBe('MHTML')
   })
@@ -404,25 +406,23 @@ describe('Data screen context menus (#1151)', () => {
     expect(item(menu, 'node-verify').getAttribute('data-disabled')).toBeNull()
   })
 
-  it('staged row: commits, confirms a discard, and copies the hash labelled not anchored', async () => {
+  it('staged row: commits, confirms a discard, and says whose hash it copied', async () => {
     renderExplorer()
     await select('staging')
     const row = await screen.findByTestId('artifact-row-staged-1')
 
     const menu = await openMenu(row)
-    expect(menu.getAttribute('aria-label')).toBe('Pooled file actions: report.pdf')
+    expect(menu.getAttribute('aria-label')).toBe('Actions for report.pdf')
     fireEvent.click(item(menu, 'staged-copy-hash'))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(HASH_STAGED))
-    expect(notifySuccess).toHaveBeenCalledWith('Copied SHA-256 (not anchored)')
+    expect(notifySuccess).toHaveBeenCalledWith('Copied SHA-256 of an uncommitted file')
 
     const second = await openMenu(await screen.findByTestId('artifact-row-staged-1'))
     fireEvent.click(item(second, 'staged-discard'))
     const dialog = await screen.findByTestId('discard-staged-dialog')
-    expect(within(dialog).getByRole('heading').textContent).toBe(
-      'Discard ‘report.pdf’ from the pool?'
-    )
+    expect(within(dialog).getByRole('heading').textContent).toBe('Discard report.pdf?')
     expect(dialog.textContent).toContain(
-      'Never anchored, so the Manifest keeps no record of it. This cannot be undone.'
+      'The Manifest will have no record that it was added. You cannot undo this.'
     )
     expect(dialog.textContent).not.toContain('Staging Pool')
     expect(discard).not.toHaveBeenCalled()
@@ -451,11 +451,12 @@ describe('Data screen context menus (#1151)', () => {
   it('ledger entry: no menu; the row click shows its target and the cells copy on click', async () => {
     renderExplorer()
     await select('manifest-ledger')
+    fireEvent.click(await screen.findByTestId('ledger-technical'))
     const row = await screen.findByTestId('ledger-row-0')
     // Everything the entry can do is on the row itself, so a menu would only
     // repeat it.
     await expectNoMenu(row)
-    fireEvent.click(within(row).getByTitle(/click to copy/))
+    fireEvent.click(within(row).getByTitle(/Click to copy/))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('e'.repeat(64)))
 
     fireEvent.click(await screen.findByTestId('ledger-row-0'))
@@ -468,8 +469,9 @@ describe('Data screen context menus (#1151)', () => {
   it('ledger row: Enter on a hash cell is that cell’s copy, Enter on the row shows its target', async () => {
     renderExplorer()
     await select('manifest-ledger')
+    fireEvent.click(await screen.findByTestId('ledger-technical'))
     const row = await screen.findByTestId('ledger-row-0')
-    const cell = within(row).getByTitle(/click to copy/)
+    const cell = within(row).getByTitle(/Click to copy/)
     // Not cancelled, so the button's own activation (its click) is what runs;
     // the row does not read it as a Show target.
     expect(fireEvent.keyDown(cell, { key: 'Enter' })).toBe(true)
@@ -492,19 +494,20 @@ describe('Data screen context menus (#1151)', () => {
     })
     renderExplorer()
     await select('manifest-ledger')
+    fireEvent.click(await screen.findByTestId('ledger-technical'))
     const row = await screen.findByTestId('ledger-row-0')
-    fireEvent.click(within(row).getByTitle(/click to copy/))
+    fireEvent.click(within(row).getByTitle(/Click to copy/))
 
     await waitFor(() =>
       expect(notifyWarn).toHaveBeenCalledExactlyOnceWith(
-        "Copied the stored entry hash, but it isn't a 64-character hex digest"
+        'Copied the stored entry hash, but it is not a valid SHA-256'
       )
     )
     expect(writeText).toHaveBeenCalledExactlyOnceWith('not-a-digest')
     expect(notifySuccess).not.toHaveBeenCalled()
   })
 
-  it('ledger row: an unreadable line shows no hash and copies none; only a readable first entry reads genesis', async () => {
+  it('ledger row: an unreadable line shows no hash and copies none; only a readable first entry is called the first', async () => {
     snapshot.mockResolvedValue({
       ...SNAPSHOT,
       entries: [...SNAPSHOT.entries, { index: 1, parsed: false, reason: 'bad json' }]
@@ -513,9 +516,16 @@ describe('Data screen context menus (#1151)', () => {
     await select('manifest-ledger')
     const cells = (id: string) =>
       Array.from(screen.getByTestId(id).children).map((el) => el.textContent)
-    expect(cells('ledger-row-0').slice(5)).toEqual([`${'e'.repeat(14)}…`, 'genesis'])
-    expect(cells('ledger-row-1').slice(2)).toEqual(['unreadable', '—', 'bad json', '', ''])
-    expect(within(screen.getByTestId('ledger-row-1')).queryByTitle(/click to copy/)).toBeNull()
+    fireEvent.click(await screen.findByTestId('ledger-technical'))
+    expect(cells('ledger-row-0').slice(5)).toEqual([`${'e'.repeat(14)}…`, 'First entry'])
+    expect(cells('ledger-row-1').slice(2)).toEqual([
+      'Unreadable entry',
+      'Unknown',
+      'bad json',
+      '',
+      ''
+    ])
+    expect(within(screen.getByTestId('ledger-row-1')).queryByTitle(/Click to copy/)).toBeNull()
     expect(writeText).not.toHaveBeenCalled()
   })
 
@@ -523,19 +533,19 @@ describe('Data screen context menus (#1151)', () => {
   describe('Save a copy', () => {
     const fromMenu = async (id: string) =>
       item(await openMenu(await screen.findByTestId(`artifact-row-${id}`)), 'exhibit-save-copy')
-    const fromProperties = async (id: string) => {
+    const fromDetails = async (id: string) => {
       fireEvent.click(await screen.findByTestId(`artifact-row-${id}`))
-      fireEvent.click(await screen.findByRole('tab', { name: /Properties/ }))
+      fireEvent.click(await screen.findByRole('tab', { name: /Details/ }))
       return screen.findByTestId('save-copy')
     }
     const ROUTES = [
       ['the menu', fromMenu],
-      ['the Properties tab', fromProperties]
+      ['the Details tab', fromDetails]
     ] as const
 
     it.each(ROUTES)('from %s: names the row, and the notice shows the copy', async (_, route) => {
       saveCopy.mockResolvedValue('/out/page.mhtml')
-      renderExplorer()
+      await openFiles()
       fireEvent.click(await route('cap-a'))
 
       await waitFor(() => expect(notifySuccess).toHaveBeenCalledOnce())
@@ -551,7 +561,7 @@ describe('Data screen context menus (#1151)', () => {
     })
 
     it('says nothing when the dialog was canceled', async () => {
-      renderExplorer()
+      await openFiles()
       fireEvent.click(await fromMenu('cap-a'))
       await waitFor(() => expect(saveCopy).toHaveBeenCalledOnce())
       await new Promise((resolve) => setTimeout(resolve, 20))
@@ -567,32 +577,44 @@ describe('Data screen context menus (#1151)', () => {
       [new Error('ENOSPC: no space left'), "Couldn't save a copy. ENOSPC: no space left"]
     ])('says why a copy was not saved', async (failure, notice) => {
       saveCopy.mockRejectedValue(failure)
-      renderExplorer()
+      await openFiles()
       fireEvent.click(await fromMenu('cap-a'))
       await waitFor(() => expect(notifyError).toHaveBeenCalledOnce())
       expect(notifyError.mock.calls[0][0]).toBe(notice)
       expect(notifySuccess).not.toHaveBeenCalled()
     })
 
-    it.each(ROUTES)('from %s: off for a row with no stored file', async (_, route) => {
+    const withoutPath = () => {
       window.birdbrain.exhibits.inventory = vi.fn(async () => ({
         caseId: 'case1',
         rows: INVENTORY.map((row) => (row.id === 'cap-a' ? { ...row, path: null } : row))
       })) as typeof window.birdbrain.exhibits.inventory
-      renderExplorer()
-      const control = await route('cap-a')
-      expect(control.matches(':disabled, [data-disabled]')).toBe(true)
+    }
+
+    it('is off in the menu of a row with no stored file, and absent from its details', async () => {
+      withoutPath()
+      await openFiles()
+      const control = await fromMenu('cap-a')
+      expect(control.matches('[data-disabled]')).toBe(true)
       fireEvent.click(control)
       expect(saveCopy).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByTestId('artifact-row-cap-a'))
+      expect(await screen.findByTestId('properties-tab')).toBeTruthy()
+      expect(screen.queryByTestId('save-copy')).toBeNull()
     })
 
-    // The row's menu acts on the parent, so an item that ran would save another file.
-    it.each(ROUTES)('from %s: off for a Derived File', async (_, route) => {
+    it('is off in the menu of a made file, and absent from its details', async () => {
       renderExplorer()
-      const control = await route('thumb-a')
-      expect(control.matches(':disabled, [data-disabled]')).toBe(true)
+      const row = await thumbnailRow()
+      const control = item(await openMenu(row), 'exhibit-save-copy')
+      expect(control.matches('[data-disabled]')).toBe(true)
       fireEvent.click(control)
       expect(saveCopy).not.toHaveBeenCalled()
+
+      fireEvent.click(row)
+      expect(await screen.findByTestId('properties-tab')).toBeTruthy()
+      expect(screen.queryByTestId('save-copy')).toBeNull()
     })
 
     it('is not offered on a pooled file, which is not evidence yet', async () => {
@@ -603,16 +625,16 @@ describe('Data screen context menus (#1151)', () => {
       expect(within(menu).queryByText(/save a copy/i)).toBeNull()
       fireEvent.keyDown(menu, { key: 'Escape' })
       fireEvent.click(row)
-      fireEvent.click(await screen.findByRole('tab', { name: /Properties/ }))
+      fireEvent.click(await screen.findByRole('tab', { name: /Details/ }))
       await screen.findByTestId('properties-tab')
       expect(screen.queryByTestId('save-copy')).toBeNull()
     })
   })
 
   it('never offers a reveal-in-folder route', async () => {
-    renderExplorer()
-    for (const id of ['artifact-row-cap-a', 'artifact-row-thumb-a']) {
-      const menu = await openMenu(await screen.findByTestId(id))
+    await openFiles()
+    for (const row of [() => screen.findByTestId('artifact-row-cap-a'), thumbnailRow]) {
+      const menu = await openMenu(await row())
       expect(within(menu).queryByText(/reveal|folder|absolute/i)).toBeNull()
       fireEvent.keyDown(menu, { key: 'Escape' })
     }

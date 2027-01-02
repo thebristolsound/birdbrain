@@ -180,11 +180,11 @@ test.describe('Shared Case members flows', () => {
     // The seed's own exclusion of MR-1 sits earlier in the same chain.
     await expect(page.locator('[data-entry-type="exclude"]')).toHaveCount(2)
 
-    const timeline = selector.getByRole('button', { name: 'Timeline' })
+    const timeline = selector.getByRole('button', { name: 'By time' })
     await timeline.click()
     await expect(timeline).toHaveAttribute('aria-pressed', 'true')
     await expect(selector).toContainText(
-      'Ordered by asserted time, which verification does not check'
+      'Each time is the one recorded in its entry. The Manifest check does not test these times.'
     )
     await expect(row).toContainText(`${OWNER_MEMBER_CODE}·`)
   })

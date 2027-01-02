@@ -1,5 +1,6 @@
 import type { ManifestEntry } from '@shared/schemas'
 import { citeLocalExhibit, type ExhibitCitationRule } from '@shared/exhibitCitation'
+import { derivedName } from '@renderer/components/data/dataTreeModel'
 import type {
   CaseManifestSnapshot,
   ManifestChainVerdict,
@@ -9,7 +10,7 @@ import type {
 
 // The Manifest Ledger as a pure function of `manifest:snapshot` (#1150, X36).
 // Every integrity claim on the screen — the verdict, the signer fingerprints,
-// "intact through seq N" — is read off the snapshot and never computed here.
+// whether the check passed — is read off the snapshot and never computed here.
 
 export interface LedgerRow {
   index: number
@@ -29,8 +30,7 @@ export interface LedgerRow {
   reason?: string
 }
 
-// A sequence number as the mock prints it everywhere on the screen, the Seq
-// column and the verdict chip alike (#1552): four digits, zero-padded.
+// An entry's number in four digits, as a member's sync state prints it.
 export function formatSeq(index: number): string {
   return String(index).padStart(4, '0')
 }
@@ -39,48 +39,93 @@ function short(hash: string): string {
   return hash.length > 12 ? hash.slice(0, 12) : hash
 }
 
-function targetOf(entry: ManifestEntry, rule: ExhibitCitationRule): string {
+const EVENT_NAMES: Record<ManifestEntry['type'], string> = {
+  capture: 'Capture added',
+  exhibit: 'File committed',
+  derivation: 'File made by Birdbrain',
+  deletion: 'Capture deleted',
+  exclude: 'Exhibit excluded',
+  timestamp: 'Trusted timestamp',
+  timestamping: 'Timestamping setting',
+  export: 'Package exported',
+  'archive-export': 'Case Archive exported',
+  import: 'Case Archive imported',
+  renumber: 'Exhibits numbered',
+  merge: 'Synced',
+  'member-add': 'Member added',
+  'member-revoke': 'Member removed'
+}
+
+/** What an entry records, in words. An entry this build cannot read has no type to name. */
+export function eventName(type: string): string {
+  return EVENT_NAMES[type as ManifestEntry['type']] ?? 'Unreadable entry'
+}
+
+// The name of an Exhibit an entry gives only the id of, when the Case still holds it.
+export type NameOf = (exhibitId: string) => string | undefined
+
+// The same for an Exhibit the Case no longer holds, from the entry that added it. The entry's number
+// tells two Captures of one address apart.
+function namedByEntry(entries: ManifestSnapshotEntry[]): Map<string, string> {
+  const names = new Map<string, string>()
+  for (const line of entries) {
+    if (!line.parsed) continue
+    const { entry, index } = line
+    if (entry.type === 'capture') names.set(entry.captureId, `${entry.url} (entry ${index})`)
+    if (entry.type === 'exhibit') names.set(entry.exhibitId, `${entry.name} (entry ${index})`)
+  }
+  return names
+}
+
+function targetOf(entry: ManifestEntry, rule: ExhibitCitationRule, nameOf: NameOf): string {
+  const named = (id: string): string => nameOf(id) ?? id
+  const why = (reason: string | undefined): string => (reason ? ` · ${reason}` : '')
   switch (entry.type) {
     case 'capture':
-      return `${entry.captureId} · ${entry.url}`
+      return entry.url
     case 'deletion':
-      return `${entry.captureId}${entry.reason ? ` · ${entry.reason}` : ''}`
+      return `${named(entry.captureId)}${why(entry.reason)}`
     case 'timestamp':
       // A receipt stamp (#1515) binds a `merge` entry's Entry Hash, so its
       // target is an entry, not an Exhibit's content.
-      return `${entry.subject === 'entry' ? 'receipt for entry' : 'hash'} ${short(entry.captureContentHash)}${entry.tsaToken ? '' : ' · no token'}`
+      return `${entry.subject === 'entry' ? 'Entry with hash' : 'Hash'} ${short(entry.captureContentHash)}${entry.tsaToken ? '' : ' · no timestamp token'}`
     case 'export':
-      return `package ${short(entry.packageHash)}${entry.scope === 'selection' ? ` · ${entry.captureIds?.length ?? 0} selected` : ''}${entry.exportClass === 'working-copy' ? ' · working copy' : ''}`
+      return `Package ${short(entry.packageHash)}${entry.scope === 'selection' ? ` · ${entry.captureIds?.length ?? 0} selected` : ''}${entry.exportClass === 'working-copy' ? ' · Working Copy' : ''}`
     case 'archive-export':
-      return `archive ${short(entry.packageHash)}`
+      return `Archive ${short(entry.packageHash)}`
     case 'import':
-      return `from case ${entry.sourceCaseId}`
+      return `From Case ${entry.sourceCaseId}`
     case 'exhibit':
       // The number as written, cited the way every other surface cites it: an
       // entry from before the Case was shared records no Member Code and is
       // the chain writer's, so the roster supplies it.
       return `Exhibit ${citeLocalExhibit(entry, rule)} · ${entry.name}`
     case 'derivation':
-      return `${entry.derivation} of ${entry.parentExhibitId}`
+      return `${derivedName(entry.derivation)} from ${named(entry.parentExhibitId)}`
     case 'renumber':
-      return `${entry.assignments.length} assignment${entry.assignments.length === 1 ? '' : 's'}`
+      return `${entry.assignments.length} Exhibit${entry.assignments.length === 1 ? '' : 's'}`
     case 'member-add':
       return `${entry.role} ${entry.memberCode} · ${entry.memberOperatorName}`
     case 'member-revoke':
-      return `member ${entry.memberInstallationId}`
+      return `Member ${entry.memberInstallationId}`
     case 'merge':
-      return `${entry.heads.length} head${entry.heads.length === 1 ? '' : 's'}`
+      return `${entry.heads.length} member Manifest${entry.heads.length === 1 ? '' : 's'}`
     case 'exclude':
-      return `${entry.exhibitId}${entry.reason ? ` · ${entry.reason}` : ''}`
+      return `${named(entry.exhibitId)}${why(entry.reason)}`
     case 'timestamping':
-      return `trusted timestamping switched ${entry.enabled ? 'on' : 'off'}`
+      return entry.enabled ? 'Switched on' : 'Switched off'
   }
 }
 
 export function toLedgerRows(
   entries: ManifestSnapshotEntry[],
-  rule: ExhibitCitationRule
+  rule: ExhibitCitationRule,
+  nameOf: NameOf = () => undefined,
+  // The whole Manifest, when `entries` is a part of it.
+  all: ManifestSnapshotEntry[] = entries
 ): LedgerRow[] {
+  const byEntry = namedByEntry(all)
+  const named: NameOf = (id) => nameOf(id) ?? byEntry.get(id)
   return entries.map((line) => {
     if (!line.parsed) {
       return {
@@ -100,7 +145,7 @@ export function toLedgerRows(
       index: line.index,
       type: entry.type,
       time: entry.timestamp,
-      target: targetOf(entry, rule),
+      target: targetOf(entry, rule, named),
       entryHash: entry.entryHash,
       prevHash: entry.prevHash,
       schemaVersion: entry.schemaVersion,
@@ -170,10 +215,11 @@ export function targetExhibitId(
 export function rowsNaming(
   entries: ManifestSnapshotEntry[],
   exhibit: { id: string; contentHash: string },
-  rule: ExhibitCitationRule
+  rule: ExhibitCitationRule,
+  nameOf?: NameOf
 ): LedgerRow[] {
   const naming = entries.filter((line) => line.parsed && entryNames(line.entry, exhibit))
-  return toLedgerRows(naming, rule)
+  return toLedgerRows(naming, rule, nameOf, entries)
 }
 
 export type VerdictTone = 'intact' | 'broken' | 'unsupported' | 'empty'
@@ -181,11 +227,19 @@ export type VerdictTone = 'intact' | 'broken' | 'unsupported' | 'empty'
 export interface VerdictSummary {
   tone: VerdictTone
   text: string
+  // What the check covered, or what it met, as the chip's tooltip.
+  detail?: string
 }
 
-// FOUR outcomes (X25): intact, broken, verifier too old, and an empty chain.
-// "Chain intact through seq N" comes from the verdict and the head; it is
-// never shown when the verdict does not say so.
+// What a passed check says and does not. The signing key and the last entries are its two limits.
+const PASSED_DETAIL =
+  "Each entry's hash, its link to the entry before it and its signature were checked when the " +
+  'Manifest was read. Older entries with no signature were checked by hash and link only. The ' +
+  "check does not detect entries removed from the end, or changes made with this installation's " +
+  'signing key.'
+
+// FOUR outcomes (X25): passed, failed, verifier too old, and an empty Manifest.
+// "Passed" comes from the verdict and is never shown when the verdict does not say so.
 export function summarizeVerdict(
   chain: ManifestChainVerdict,
   head: CaseManifestSnapshot['head']
@@ -194,28 +248,37 @@ export function summarizeVerdict(
     // Worded from the verdict's own fields. verify-core's own describer sits
     // behind the renderer boundary the import-hygiene test guards.
     const { index, entryType, schemaVersionSeen, supportedSchemaVersion } = chain.unsupported
-    const what = entryType ? `Entry type '${entryType}'` : 'Entry'
+    const type = entryType ? `Entry type ${entryType}, ` : ''
     const seen =
       schemaVersionSeen === undefined
         ? 'no schema version stated'
         : `schema version ${schemaVersionSeen}`
     return {
       tone: 'unsupported',
-      text: `${what} from a newer schema at seq ${formatSeq(index)}; verifier too old (${seen}, this build reads up to ${supportedSchemaVersion})`
+      text: `Cannot check the Manifest. Entry ${index} was written by a newer version of Birdbrain.`,
+      detail: `${type}${seen}. This version reads up to ${supportedSchemaVersion}.`
     }
   }
   if (!chain.valid) {
-    const where = chain.brokenAt !== undefined ? ` at seq ${formatSeq(chain.brokenAt)}` : ''
-    return { tone: 'broken', text: `Chain broken${where}: ${chain.reason ?? 'unknown reason'}` }
+    const where = chain.brokenAt !== undefined ? ` at entry ${chain.brokenAt}` : ''
+    return {
+      tone: 'broken',
+      text: `Manifest check failed${where}: ${chain.reason ?? 'no reason given'}`
+    }
   }
-  if (!head) return { tone: 'empty', text: 'No entries yet' }
-  return { tone: 'intact', text: `Chain intact through seq ${formatSeq(head.index)}` }
+  if (!head) return { tone: 'empty', text: 'No entries' }
+  const count = head.index + 1
+  return {
+    tone: 'intact',
+    text: `Manifest check passed, ${count.toLocaleString()} ${count === 1 ? 'entry' : 'entries'}`,
+    detail: PASSED_DETAIL
+  }
 }
 
 export function describeSigner(segment: ManifestSignerSegment): string {
-  const range = `seq ${segment.fromIndex}–${segment.toIndex}`
-  if (segment.source === 'unsigned') return `${range}: no signature`
-  const who = segment.source === 'local' ? 'this installation' : 'embedded import key'
-  const fp = segment.fingerprint ? short(segment.fingerprint) : 'unreadable key'
-  return `${range}: ${fp} (${who})`
+  const { fromIndex, toIndex, source, fingerprint } = segment
+  const range = fromIndex === toIndex ? `Entry ${fromIndex}` : `Entries ${fromIndex} to ${toIndex}`
+  if (source === 'unsigned') return `${range}: not signed`
+  const whose = source === 'local' ? "this installation's key" : 'a key from an imported Case'
+  return `${range}: signed with ${whose}, ${fingerprint ? short(fingerprint) : 'which cannot be read'}`
 }

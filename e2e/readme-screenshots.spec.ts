@@ -540,20 +540,20 @@ test.describe('README screenshots', () => {
     await page.evaluate((id) => {
       window.location.hash = `/cases/${id}/data`
     }, caseId)
-    // The IOC browser is the rail's Extracted Data group; the rail opens on Data
-    // Sources, so select the group before waiting on extraction.
+    // The IOC browser is the tree's Extracted data node; the screen opens on the
+    // Summary, so select the group before waiting on extraction.
     await page.getByTestId('data-tree-node-indicators').locator('button').last().click()
     // Wait for extraction results; reprocess if needed.
     const categoriesReady = async () =>
       page
-        .locator('text=/value(s)? extracted/')
+        .getByTestId('data-tree-node-indicator-category:Infrastructure')
         .isVisible()
         .catch(() => false)
     if (!(await categoriesReady())) {
       await page.waitForTimeout(1500)
     }
     if (!(await categoriesReady())) {
-      const reprocess = page.getByRole('button', { name: /reprocess/i })
+      const reprocess = page.getByRole('button', { name: 'Extract again' })
       if (await reprocess.isVisible().catch(() => false)) {
         await reprocess.click()
         await page.waitForTimeout(3000)

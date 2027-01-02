@@ -6,7 +6,8 @@ import type {
   NodeMenuTarget,
   StagedMenuTarget
 } from '@renderer/components/contextmenu/entityMenu'
-import type { ArtifactRow, RowContext } from '@renderer/components/data/dataTableModel'
+import type { RowContext } from '@renderer/components/data/checkState'
+import type { ArtifactRow } from '@renderer/components/data/dataTableModel'
 import {
   descendantKeys,
   type DataNodeKey,
@@ -23,7 +24,7 @@ import { copyDigest, copyValue } from '@renderer/components/data/copy'
 
 interface DataContextMenuOptions {
   rows: InventoryRow[]
-  // The categories under Indicators, so Expand below reaches them.
+  // The categories under Indicators, so Expand all reaches them.
   indicatorCategories: string[]
   // What the table knows beyond the inventory, so a node's Verify covers the
   // rows the node actually shows (this session's buckets, a Selector's hits).
@@ -77,7 +78,7 @@ export function useDataContextMenu({
           actions: {
             commit: () => onCommit(row.id),
             discard: () => onDiscard({ id: row.id, name: row.name }),
-            copyHash: () => void copyDigest(row.hash, 'SHA-256 (not anchored)')
+            copyHash: () => void copyDigest(row.hash, 'SHA-256 of an uncommitted file')
           }
         }
         return target
@@ -95,7 +96,7 @@ export function useDataContextMenu({
           open: () => onOpenCapture(parentId),
           copyHash: () => void copyCaptureHash(row.hash),
           copyPath: () => {
-            if (row.path) void copyValue(row.path, 'relative path')
+            if (row.path) void copyValue(row.path, 'stored path')
           },
           // The row's own id, not the parent's: off on a Derived File, whose parent is another
           // file than the one the row shows.
@@ -112,33 +113,25 @@ export function useDataContextMenu({
     () =>
       new Set(
         filterRows(
-          rows.map((row) => toArtifactRow(row, rows, context.captures)),
+          rows.map((row) => toArtifactRow(row, rows, context)),
           query
         ).map((row) => row.id)
       ),
-    [rows, context.captures, query]
+    [rows, context, query]
   )
 
   const nodeTarget = useCallback(
     (node: DataTreeNode): EntityMenuTarget | null => {
-      // Group heads render as eyebrows, not rows.
-      if (node.group) return null
-      const { captures, ...extras } = context
-      // The Manifest Ledger node lists entries, not Exhibits, and the pane
-      // header offers no Verify there, so the node has nothing to offer.
-      const exhibitIds =
-        node.key === 'manifest-ledger'
-          ? []
-          : rowsForNode(rows, node.key, captures, extras)
-              .filter((row) => row.entity === 'exhibit' && matchedIds.has(row.id))
-              .map((row) => row.id)
+      const exhibitIds = rowsForNode(rows, node.key, context)
+        .filter((row) => row.entity === 'exhibit' && matchedIds.has(row.id))
+        .map((row) => row.id)
       if (!node.hasChildren && exhibitIds.length === 0) return null
       const target: NodeMenuTarget = {
         kind: 'node',
         nodeKey: node.key,
         label: node.label,
         hasChildren: node.hasChildren,
-        hasExhibits: exhibitIds.length > 0,
+        exhibitCount: exhibitIds.length,
         actions: {
           showOnly: () => onSelectNode(node.key),
           expandBelow: () =>

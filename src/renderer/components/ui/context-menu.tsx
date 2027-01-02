@@ -138,7 +138,7 @@ function ContextMenuHeader({ icon, title, subtitle }: ContextMenuHeaderProps) {
       <span className="shrink-0 text-accent">{icon}</span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-xs font-semibold text-text-primary">{title}</span>
-        <span className="block truncate text-[10px] text-text-faint">{subtitle}</span>
+        {subtitle && <span className="block truncate text-[10px] text-text-faint">{subtitle}</span>}
       </span>
     </ContextMenuPrimitive.Label>
   )

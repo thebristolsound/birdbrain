@@ -181,8 +181,8 @@ function uploadStopped(
   let others = ''
   if (staged.length > 0) {
     const pooled = countStillPooled(caseId, staged)
-    if (pooled === 1) others = ' 1 file before it is in the Staging Pool.'
-    else if (pooled) others = ` ${pooled} files before it are in the Staging Pool.`
+    if (pooled === 1) others = ' 1 file before it is in Uncommitted files.'
+    else if (pooled) others = ` ${pooled} files before it are in Uncommitted files.`
   } else if (requested > 1) others = ' No other file was added.'
   return new IpcFailure(`${name} was not added: ${reason}.${others}`, 'STAGING_UPLOAD_FAILED')
 }

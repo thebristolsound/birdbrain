@@ -239,14 +239,15 @@ export const COPY = {
   reasonLabel: 'Reason',
   reasonOptional: '(optional, recorded)',
   excludeAction: 'Mark as excluded',
-  chainLabel: 'Chain',
-  timeline: 'Timeline',
-  chainNoteIndex: 'Seq is the entry index',
-  chainNoteTimeline: 'Ordered by asserted time, which verification does not check',
+  chainLabel: 'Order',
+  byEntry: 'By entry',
+  timeline: 'By time',
+  chainNoteTimeline:
+    'Each time is the one recorded in its entry. The Manifest check does not test these times.',
   ledgerFooter:
-    'The verdict above covers this installation’s chain only. It does not check other members’ ' +
-    'chain files or the states merge entries name, and it does not show who sat at a member’s ' +
-    'machine.',
+    'This list and its check cover this installation’s Manifest only. They do not cover other ' +
+    'members’ Manifests or the states that sync entries name, and do not show who used a ' +
+    'member’s computer.',
   glyphLabel: 'Network addresses visible to teammates and the relay',
   detailsInMembers: 'Details in Members',
   share: 'Share',

@@ -208,8 +208,15 @@ function renderExplorer() {
   return { ...view, client }
 }
 
+// The screen opens on the Summary, which shows no table.
+async function openFiles() {
+  const node = await screen.findByTestId('data-tree-node-data-sources')
+  fireEvent.click(within(node).getAllByRole('treeitem').at(-1)!)
+}
+
 // Selects the row and lets its picture load at 400 by 600, as the Image tab shows it.
 async function showImage(id: string, name: string) {
+  await openFiles()
   fireEvent.click(await screen.findByTestId(`artifact-row-${id}`))
   await loadPicture(name)
 }
@@ -259,6 +266,7 @@ describe('an image Exhibit on the Data screen (#2552)', () => {
     expect(useAppStore.getState().imageRequest).toBeNull()
     unmount()
     renderExplorer()
+    await openFiles()
     expect(await screen.findByTestId('artifact-row-img-b')).toBeTruthy()
     expect(screen.queryByTestId('image-pins')).toBeNull()
   })
@@ -275,6 +283,7 @@ describe('an image Exhibit on the Data screen (#2552)', () => {
   it('drops a request for an image this Case does not hold', async () => {
     useAppStore.getState().openImageExhibit('gone')
     renderExplorer()
+    await openFiles()
     expect(await screen.findByTestId('artifact-row-img-b')).toBeTruthy()
     await waitFor(() => expect(useAppStore.getState().imageRequest).toBeNull())
     expect(screen.queryByTestId('image-pins')).toBeNull()
@@ -485,20 +494,18 @@ describe('loading and saving on an image Exhibit', () => {
     getAnnotations.mockRejectedValue(new Error('database is locked'))
     renderExplorer()
     await showImage('img-a', 'pier.jpg')
-    expect(await message()).toBe(
-      'Annotations not loaded. The stored ones are unchanged. Retry to see and edit them.'
-    )
+    expect(await message()).toBe('Annotations not loaded. The saved annotations are not changed.')
     getAnnotations.mockImplementation(async (id: string) => bundleOf(id))
-    fireEvent.click(button('Retry now'))
+    fireEvent.click(button('Retry'))
     expect((await screen.findByTestId('layer-canvas')).textContent).toBe('saved')
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('keeps the editor open when a sync puts a row above an image nobody clicked', async () => {
+  it('keeps the editor open when a sync puts a row above the image', async () => {
     const inventory = vi.fn(async () => ({ caseId: 'case1', rows: [IMAGE] }))
     window.birdbrain.exhibits.inventory = inventory as never
     const { client } = renderExplorer()
-    await loadPicture('pier.jpg')
+    await showImage('img-a', 'pier.jpg')
     await waitFor(() => expect(annotate().disabled).toBe(false))
     press('e')
     await screen.findByText('draw box')

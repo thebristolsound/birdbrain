@@ -424,13 +424,13 @@ describe('captureMethodView', () => {
     )
     expect(view).toMatchObject({
       summary: {
-        text: "Files, Scroll-to-load and Egress are Capture 12's. No Bound TLS Details: a Duplicate observes nothing."
+        text: "Files, Scroll-to-load and Egress are Capture 12's. No connection details: a Duplicate loads no page."
       }
     })
     expect(rowValue(view, 'connection')).toEqual({
       recorded: true,
       text: 'None',
-      detail: 'a Duplicate observes nothing'
+      detail: 'a Duplicate loads no page'
     })
     expect(rowValue(view, 'transaction-record')).toMatchObject({ recorded: true, text: 'Present' })
   })
@@ -657,7 +657,7 @@ describe('CaptureMethodSection', () => {
     renderSection(capture({ method: 'duplicate', duplicateOfCaptureId: 'src' }))
     expect(
       await screen.findByText(
-        "Files, Scroll-to-load and Egress are Capture 12's. No Bound TLS Details: a Duplicate observes nothing."
+        "Files, Scroll-to-load and Egress are Capture 12's. No connection details: a Duplicate loads no page."
       )
     ).toBeTruthy()
   })
@@ -665,7 +665,7 @@ describe('CaptureMethodSection', () => {
   it('states a read that failed', async () => {
     getMethodFacts.mockRejectedValue(new Error('no'))
     renderSection(capture())
-    expect(await screen.findByText('The signed record could not be read.')).toBeTruthy()
+    expect(await screen.findByText('The Manifest entry could not be read.')).toBeTruthy()
   })
 
   it('links the section head to the docs page that explains these facts', async () => {

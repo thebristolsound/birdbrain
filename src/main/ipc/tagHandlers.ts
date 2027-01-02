@@ -9,6 +9,13 @@ import * as settings from '@main/services/settings'
 import * as tagRepo from '@main/services/db/tagRepo'
 import * as personaRepo from '@main/services/db/personaRepo'
 import { listKeptSignIns } from '@main/services/persona/keptSignIns'
+import type { PickedSites } from '@main/services/persona/browserImport'
+import {
+  BrowserImportError,
+  listBrowserProfiles,
+  listBrowserSites,
+  readBrowserCookies
+} from '@main/services/persona/browserImport'
 import * as personaSessions from '@main/services/persona/personaSessions'
 import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
 import {
@@ -68,6 +75,9 @@ type TagChannel =
   | 'persona:update'
   | 'persona:delete'
   | 'persona:import'
+  | 'persona:browserProfiles'
+  | 'persona:browserSites'
+  | 'persona:importFromBrowser'
   | 'persona:storageState'
   | 'persona:describe'
   | 'persona:keptSignIns'
@@ -89,6 +99,40 @@ function noteTagApplication(params: unknown): ApplyTagToNoteParams {
   if (p.name === undefined) return noteTagPair(p)
   if (p.tagId !== undefined || typeof p.name !== 'string' || !p.name.trim()) throw invalidNoteTag()
   return { noteId: p.noteId, name: p.name }
+}
+
+// What an import from a browser asks for. Every site at once needs the Operator's statement, so
+// that their own accounts do not end up in a Persona unasked (ADR-0052).
+function browserImport(params: unknown): {
+  personaId: string
+  profileId: string
+  sites: PickedSites
+} {
+  const p = params as Partial<Record<string, unknown>> | null | undefined
+  const invalid = new IpcFailure('Invalid browser import payload', 'INVALID_BROWSER_IMPORT_PAYLOAD')
+  if (!p || typeof p.personaId !== 'string' || typeof p.profileId !== 'string') throw invalid
+  const { personaId, profileId, sites } = p
+  if (p.everySite === true && sites === undefined) {
+    if (p.profileServesPersonaAlone !== true) {
+      throw new IpcFailure(
+        'To import every site, first confirm that this browser profile is used only for this ' +
+          'Persona. Nothing changed.',
+        'PROFILE_NOT_STATED_SOLE'
+      )
+    }
+    return { personaId, profileId, sites: 'every' }
+  }
+  const named = Array.isArray(sites) && sites.every((site) => typeof site === 'string')
+  if (!named || p.everySite !== undefined) throw invalid
+  return { personaId, profileId, sites }
+}
+
+function namingImportRefusal(err: unknown): unknown {
+  if (err instanceof BrowserImportError) return new IpcFailure(err.message, err.code)
+  if (err instanceof personaSessions.PersonaNotFoundError) {
+    return new IpcFailure(err.message, 'PERSONA_NOT_FOUND')
+  }
+  return err
 }
 
 function namingWhatIsGone<T>(write: () => T): T {
@@ -118,9 +162,9 @@ export function tagHandlers({
     )
   }
 
-  // For the check before anything changes, of the delete and of the clear of a kept sign-in, and
-  // only there: `clearPersona` can refuse with the same code after the Persona's jobs were stopped,
-  // and that failure must not read as this refusal.
+  // For the check before anything changes, of the delete, of the clear of a kept sign-in and of an
+  // import from a browser, and only there: `clearPersona` can refuse with the same code after the
+  // Persona's jobs were stopped, and that failure must not read as this refusal.
   const refuseWhileHeld = (personaId: string): void => {
     try {
       refuseHeldPersonaProfiles(sessionDataPath, personaId)
@@ -131,6 +175,28 @@ export function tagHandlers({
       throw err
     }
   }
+
+  // A cookie import is refused while the Persona's launched browser holds the slot.
+  const refuseImportWhileLaunched = (personaId: string): void => {
+    const launched = launchedBrowser.launchedPersona()
+    if (launched?.id !== personaId) return
+    throw new IpcFailure(
+      `Not imported. ${launched.label}'s launched browser is open. Close it and import again. ` +
+        'Nothing changed.',
+      'PERSONA_BROWSER_OPEN'
+    )
+  }
+
+  const seedProfilesOf =
+    (personaId: string): personaSessions.ImportCookiesDeps['seedProfiles'] =>
+    (cookies) => {
+      const { launchedBrowserExecutable, launchedBrowserVersions } = settings.getSettings()
+      return launchedBrowser.seedPersonaProfiles(
+        personaId,
+        seedingBrowsers(listLaunchableBrowsers(launchedBrowserExecutable, launchedBrowserVersions)),
+        cookies
+      )
+    }
 
   const keptSignIns = (): KeptSignIn[] =>
     listKeptSignIns({ sessionDataPath, userDataPath: getUserDataPath() })
@@ -282,28 +348,12 @@ export function tagHandlers({
         properties: ['openFile']
       })
       if (canceled || filePaths.length === 0) return null
-      const launched = launchedBrowser.launchedPersona()
-      if (launched?.id === personaId) {
-        throw new IpcFailure(
-          `Not imported. ${launched.label}'s launched browser is open. Close it and import again. ` +
-            'Nothing changed.',
-          'PERSONA_BROWSER_OPEN'
-        )
-      }
+      refuseImportWhileLaunched(personaId)
       refuseHeldPersonaProfiles(sessionDataPath, personaId)
       const release = launchedBrowser.holdForImport(personaId)
       try {
         return await personaSessions.importCookies(personaId, filePaths[0], {
-          seedProfiles: (cookies) => {
-            const { launchedBrowserExecutable, launchedBrowserVersions } = settings.getSettings()
-            return launchedBrowser.seedPersonaProfiles(
-              personaId,
-              seedingBrowsers(
-                listLaunchableBrowsers(launchedBrowserExecutable, launchedBrowserVersions)
-              ),
-              cookies
-            )
-          }
+          seedProfiles: seedProfilesOf(personaId)
         })
       } catch (err) {
         if (err instanceof UnsupportedCookieFileError) {
@@ -313,6 +363,32 @@ export function tagHandlers({
           throw new IpcFailure(err.message, 'PERSONA_NOT_FOUND')
         }
         throw err
+      } finally {
+        release()
+      }
+    },
+    'persona:browserProfiles': () => listBrowserProfiles(),
+    'persona:browserSites': (_, profileId) => {
+      try {
+        return listBrowserSites(String(profileId))
+      } catch (err) {
+        throw namingImportRefusal(err)
+      }
+    },
+    // Runs under the refusals and the hold of the file import above.
+    'persona:importFromBrowser': async (_, params) => {
+      const { personaId, profileId, sites } = browserImport(params)
+      refuseImportWhileLaunched(personaId)
+      refuseWhileHeld(personaId)
+      const release = launchedBrowser.holdForImport(personaId)
+      try {
+        return await personaSessions.importBrowserCookies(
+          personaId,
+          (nowSeconds) => readBrowserCookies(profileId, sites, nowSeconds),
+          { seedProfiles: seedProfilesOf(personaId) }
+        )
+      } catch (err) {
+        throw namingImportRefusal(err)
       } finally {
         release()
       }

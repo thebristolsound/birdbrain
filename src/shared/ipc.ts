@@ -11,6 +11,8 @@ import type {
   CaseWaybackRef,
   WaybackRef,
   BirdbrainSettings,
+  BrowserImportProfile,
+  BrowserImportSite,
   BugReportInput,
   BugReportResult,
   Capture,
@@ -74,6 +76,7 @@ import type {
   KnownEgress,
   KeptSignIn,
   Persona,
+  PersonaBrowserImportResult,
   PersonaImportResult,
   PersonaStorageState,
   SyncState,
@@ -200,6 +203,9 @@ export const IPC_CHANNELS = {
   PERSONAS_UPDATE: 'persona:update',
   PERSONAS_DELETE: 'persona:delete',
   PERSONAS_IMPORT: 'persona:import',
+  PERSONAS_BROWSER_PROFILES: 'persona:browserProfiles',
+  PERSONAS_BROWSER_SITES: 'persona:browserSites',
+  PERSONAS_IMPORT_FROM_BROWSER: 'persona:importFromBrowser',
   PERSONAS_STORAGE_STATE: 'persona:storageState',
   PERSONAS_DESCRIBE: 'persona:describe',
   PERSONAS_KEPT_SIGN_INS: 'persona:keptSignIns',
@@ -788,6 +794,12 @@ export interface UpdatePersonaParams {
   label?: string
   notes?: string
 }
+
+// Either the picked sites, as `persona:browserSites` names them, or every site of the profile.
+// Main refuses every site unless the Operator stated that the profile serves this Persona alone.
+export type ImportFromBrowserParams = { personaId: string; profileId: string } & (
+  { sites: string[] } | { everySite: true; profileServesPersonaAlone: boolean }
+)
 
 // What `persona:describe` returns about a Persona's cookie store: numbers
 // only, so no cookie's name or value crosses the channel.
@@ -1637,6 +1649,14 @@ export interface IpcInvokeContract {
   'persona:delete': { args: [id: string]; result: boolean }
   // null when the operator cancelled the file dialog.
   'persona:import': { args: [personaId: string]; result: PersonaImportResult | null }
+  // The import from an installed browser (#2947): its profiles, the sites of one, and the import of
+  // picked sites. No path, cookie name or cookie value crosses.
+  'persona:browserProfiles': { args: []; result: BrowserImportProfile[] }
+  'persona:browserSites': { args: [profileId: string]; result: BrowserImportSite[] }
+  'persona:importFromBrowser': {
+    args: [params: ImportFromBrowserParams]
+    result: PersonaBrowserImportResult
+  }
   'persona:storageState': { args: []; result: PersonaStorageState }
   'persona:describe': { args: [personaId: string]; result: PersonaCookieSummary }
   // The sign-ins whose Persona has no row, and the clear of one (#2637). The clear is refused for
@@ -1982,6 +2002,21 @@ export type ContractedChannel = keyof IpcInvokeContract
 export const IPC_REFUSALS = {
   'cases:openEncryptedArchive': ['passphrase-or-header'],
   'persona:import': ['PERSONA_COOKIE_FILE_UNSUPPORTED', 'PERSONA_BROWSER_OPEN'],
+  'persona:browserSites': [
+    'SOURCE_BROWSER_RUNNING',
+    'COOKIE_STORE_UNREADABLE',
+    'SOURCE_PROFILE_UNKNOWN'
+  ],
+  'persona:importFromBrowser': [
+    'SOURCE_BROWSER_RUNNING',
+    'COOKIE_STORE_UNREADABLE',
+    'SOURCE_PROFILE_UNKNOWN',
+    'NO_SITE_PICKED',
+    'SITE_UNKNOWN',
+    'PROFILE_NOT_STATED_SOLE',
+    'PERSONA_BROWSER_OPEN',
+    'PERSONA_PROFILE_IN_USE'
+  ],
   'persona:delete': ['PERSONA_BROWSER_OPEN', 'PERSONA_PROFILE_IN_USE'],
   'persona:clearKeptSignIn': ['PERSONA_BROWSER_OPEN', 'PERSONA_PROFILE_IN_USE'],
   'launchedBrowser:launch': [

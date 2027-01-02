@@ -4,6 +4,7 @@ import { app, session, safeStorage } from 'electron'
 import type { FromPartitionOptions, Session } from 'electron'
 import type {
   CookieRejection,
+  PersonaBrowserImportResult,
   PersonaImportResult,
   PersonaProfilesResult,
   PersonaStorageState
@@ -11,7 +12,9 @@ import type {
 import type { PersonaCookieSummary } from '@shared/ipc'
 import * as personaRepo from '@main/services/db/personaRepo'
 import { createOsKeyStore } from '@main/services/osKeyStore'
+import type { BrowserCookies } from '@main/services/persona/browserImport'
 import { readCookieFile, type ImportedCookie } from '@main/services/persona/cookieFiles'
+import type { CookieParseResult } from '@main/services/persona/cookieFiles/types'
 import { removePersonaProfiles } from '@main/services/launchedBrowser/profiles'
 import { logger } from '@main/services/logger'
 
@@ -111,17 +114,33 @@ export function importCookies(
   filePath: string,
   deps: ImportCookiesDeps
 ): Promise<PersonaImportResult> {
-  return serialised(personaId, () => runImport(personaId, filePath, deps))
+  return serialised(personaId, async () => {
+    const { result } = await runImport(personaId, (now) => readCookieFile(filePath, now), deps)
+    return result
+  })
 }
 
-async function runImport(
+// The same import from an installed browser (#2947). `read` runs inside the Persona's queue, and
+// one that throws has changed nothing.
+export function importBrowserCookies(
   personaId: string,
-  filePath: string,
+  read: (nowSeconds: number) => BrowserCookies,
   deps: ImportCookiesDeps
-): Promise<PersonaImportResult> {
+): Promise<PersonaBrowserImportResult> {
+  return serialised(personaId, async () => {
+    const { result, parsed } = await runImport(personaId, read, deps)
+    return { ...result, isolated: parsed.isolated }
+  })
+}
+
+async function runImport<T extends CookieParseResult>(
+  personaId: string,
+  read: (nowSeconds: number) => T,
+  deps: ImportCookiesDeps
+): Promise<{ result: PersonaImportResult; parsed: T }> {
   if (!personaRepo.getPersona(personaId)) throw new PersonaNotFoundError(personaId)
   const nowSeconds = deps.nowSeconds ?? (() => Math.floor(Date.now() / 1000))
-  const parsed = readCookieFile(filePath, nowSeconds())
+  const parsed = read(nowSeconds())
   const ses = resolveSession(personaId, deps)
   const rejected: CookieRejection[] = [...parsed.rejected]
   let accepted = 0
@@ -150,7 +169,7 @@ async function runImport(
     accepted === 0
       ? { state: 'not-seeded', reason: 'no-cookies' }
       : await deps.seedProfiles(parsed.cookies)
-  return { accepted, rejected, importedAt, profiles }
+  return { result: { accepted, rejected, importedAt, profiles }, parsed }
 }
 
 // How many cookies the Persona's partition holds and when the earliest one

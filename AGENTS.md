@@ -128,6 +128,9 @@ A half-hourly Roadmap status run rewrites one `roadmap-status` issue from the ro
 sub-issues, also with no stored credential and no model; `pnpm roadmap` prints the same status,
 and `--json` gives it to an agent
 ([ADR-0066](docs/adr/0066-the-roadmap-is-a-tree-of-sub-issues-and-its-status-is-computed.md)).
+A half-hourly Job runs run rewrites one `job-runs` issue with the last ten scheduled runs of every
+scheduled workflow, on the same terms
+([ADR-0072](docs/adr/0072-scheduled-job-runs-are-published-to-one-issue.md)).
 Before adding automation machinery, read
 [ADR-0029](docs/adr/0029-measure-before-expanding-agent-automation.md): verify basic spending
 limits and obtain explicit maintainer authorization.

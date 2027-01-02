@@ -416,8 +416,8 @@ describe('InvestigateView, header', () => {
         .getAllByRole('listitem')
         .map((li) => li.textContent)
     ).toEqual([
-      '1 Attachment · the run cannot read this kind',
-      '1 Document · the run cannot read this kind'
+      '1 Other file · the run cannot read this kind',
+      '1 PDF · the run cannot read this kind'
     ])
     expect(screen.queryAllByRole('button', { name: /^Show/ })).toHaveLength(0)
     expect(screen.queryAllByRole('link', { name: /^Show/ })).toHaveLength(0)

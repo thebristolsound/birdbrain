@@ -41,7 +41,7 @@ function readingOf({ toolReport }: Committed): Reading | null {
   return { kind: 'not-recorded', why: why.charAt(0).toLowerCase() + why.slice(1) }
 }
 
-const NOT_RECORDED = 'as a tool report, not recorded:'
+const NOT_RECORDED = 'as a tool report, but its list was not stored:'
 
 function ofOneFile(name: string, reading: Reading): CommitNotice {
   switch (reading.kind) {
@@ -174,7 +174,10 @@ export function refusalNotice(
   for (const outcome of outcomes) {
     if (outcome.status !== 'refused' || outcome.reason === 'operator_name_required') continue
     const { reason } = outcome
-    byReason.set(reason, [...(byReason.get(reason) ?? []), nameOf(outcome) ?? 'a pooled file'])
+    byReason.set(reason, [
+      ...(byReason.get(reason) ?? []),
+      nameOf(outcome) ?? 'an uncommitted file'
+    ])
   }
   const reasons = [...byReason]
   if (reasons.length === 0) return null
@@ -184,7 +187,7 @@ export function refusalNotice(
   const [says, titled] =
     uncommitted.length > 0
       ? ['Not committed', uncommitted]
-      : ['No longer in Staging', reasons.flatMap(([, names]) => names)]
+      : ['Already committed or discarded', reasons.flatMap(([, names]) => names)]
   const [[reason, names]] = reasons
   return {
     title: `${says}: ${titled.length === 1 ? titled[0] : `${titled.length} files`}`,

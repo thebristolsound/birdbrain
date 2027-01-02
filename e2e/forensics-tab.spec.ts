@@ -339,9 +339,10 @@ test.describe('How it was taken', () => {
     await expect(section.getByTestId('fact-recorded')).toHaveCount(0)
     await expect(section.getByTestId('fact-not-recorded').first()).toBeVisible()
 
-    // Bound TLS Details sit in the Headers & TLS tab, apart from the certificate chain.
+    // Bound TLS Details sit in the Headers & TLS tab, apart from the site certificate.
     await page.getByRole('button', { name: 'Data', exact: true }).click()
     await page.waitForURL(/#\/cases\/.+\/data/)
+    await page.getByRole('treeitem', { name: /^Files/ }).click()
     const rows = page.getByRole('grid', { name: 'Files' }).locator('[data-testid^="artifact-row-"]')
     await rows.filter({ hasText: 'Method Fixture' }).click()
     const tabs = page.getByTestId('artifact-tabs')
@@ -350,7 +351,7 @@ test.describe('How it was taken', () => {
     await expect(bound).toContainText('127.0.0.1', { timeout: 15000 })
     await expect(bound).toContainText('Birdbrain Test CA')
     await expect(page.getByTestId('tls-section')).toContainText(
-      'No certificate chain was re-fetched.'
+      'No site certificate was fetched for this Capture.'
     )
   })
 
@@ -363,6 +364,7 @@ test.describe('How it was taken', () => {
     expect(end.type).toBe('stored')
     await page.getByRole('button', { name: 'Data', exact: true }).click()
     await page.waitForURL(/#\/cases\/.+\/data/)
+    await page.getByRole('treeitem', { name: /^Files/ }).click()
     await page
       .getByRole('grid', { name: 'Files' })
       .locator('[data-testid^="artifact-row-"]')
@@ -374,11 +376,11 @@ test.describe('How it was taken', () => {
     await expect(bound).toContainText('Birdbrain Test CA')
     const chain = page.getByTestId('tls-section')
     await expect(chain.getByTestId('tls-cert-0')).toContainText('Birdbrain Test CA')
-    await expect(chain).toContainText('Corroboration only')
+    await expect(chain).toContainText('It does not show which certificate the captured page used.')
     await expect(chain).not.toContainText(/TLS 1\.[23]/)
     await expect(chain.getByText('Key exchange', { exact: true })).toHaveCount(0)
     await expect(chain.getByText('Cipher', { exact: true })).toHaveCount(0)
     await expect(chain.getByTestId('bound-tls-details')).toHaveCount(0)
-    await expect(page.getByTestId('bound-tls')).not.toContainText('Corroboration only')
+    await expect(page.getByTestId('bound-tls')).not.toContainText('separate connection')
   })
 })

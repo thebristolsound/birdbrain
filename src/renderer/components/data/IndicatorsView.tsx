@@ -8,7 +8,6 @@ import {
   extractedDataCategoriesQueryOptions,
   extractedDataSubcategoriesQueryOptions,
   extractedDataItemsQueryOptions,
-  extractedDataCountQueryOptions,
   extractedDataSearchQueryOptions,
   useExtractedDataMutations
 } from '@renderer/lib/api/extractedData'
@@ -20,6 +19,7 @@ export function IndicatorsView({
   category: selectedCategory,
   subcategory: selectedSubcategory,
   railPicks,
+  onSelectCategory,
   onSelectSubcategory
 }: {
   caseId: string
@@ -27,6 +27,7 @@ export function IndicatorsView({
   subcategory: string | null
   // Bumped on every rail click, a re-pick of the current node included.
   railPicks: number
+  onSelectCategory: (category: string) => void
   onSelectSubcategory: (category: string, subcategory: string) => void
 }) {
   const [reprocessing, setReprocessing] = useState(false)
@@ -61,15 +62,12 @@ export function IndicatorsView({
   const itemsRead = useQuery(
     extractedDataItemsQueryOptions(caseId, selectedCategory ?? '', selectedSubcategory ?? '')
   )
-  const countRead = useQuery(extractedDataCountQueryOptions(caseId))
   const categories = categoriesRead.data
   const subcategories = subcategoriesRead.data
   const items = itemsRead.data
-  const totalCount = countRead.data
-  const categoriesFailure = failedRead(['Extracted Data categories', categoriesRead])
-  const subcategoriesFailure = failedRead(['subcategories', subcategoriesRead])
-  const itemsFailure = failedRead(['items', itemsRead])
-  const countFailure = failedRead(['the Extracted Data count', countRead])
+  const categoriesFailure = failedRead(['the extracted data categories', categoriesRead])
+  const subcategoriesFailure = failedRead(['the types', subcategoriesRead])
+  const itemsFailure = failedRead(['the values', itemsRead])
   const { reprocess } = useExtractedDataMutations(caseId)
 
   async function handleReprocess() {
@@ -78,7 +76,7 @@ export function IndicatorsView({
       const { processed, failed } = await reprocess.mutateAsync()
       if (failed.length > 0) {
         notify.warn(
-          `Couldn't reprocess ${failed.length} of ${processed} capture${processed !== 1 ? 's' : ''}: the stored page was not found or couldn't be processed`,
+          `Couldn't extract data from ${failed.length} of ${processed} Capture${processed !== 1 ? 's' : ''}. The stored page was missing or could not be read.`,
           { code: 'captureLifecycle.reprocess_failed' }
         )
       }
@@ -96,31 +94,14 @@ export function IndicatorsView({
   }
 
   if (!categories && !categoriesFailure) {
-    return (
-      <div className="flex h-full items-center justify-center text-text-muted">
-        Loading extracted data...
-      </div>
-    )
+    return <div className="flex h-full items-center justify-center text-text-muted">Loading…</div>
   }
 
   return (
     <div className="flex h-full flex-col">
       {/* Header */}
       <div className="flex shrink-0 items-center justify-between border-b border-border bg-canvas px-6 py-3">
-        <div className="flex min-w-0 items-center gap-2">
-          {(countFailure || !!totalCount) && (
-            <Database size={16} className="shrink-0 text-text-muted" />
-          )}
-          {countFailure ? (
-            <ReadFailed {...countFailure} compact />
-          ) : (
-            !!totalCount && (
-              <span className="text-sm text-text-muted">
-                {`${totalCount.toLocaleString()} value${totalCount !== 1 ? 's' : ''} extracted`}
-              </span>
-            )
-          )}
-        </div>
+        <h2 className="font-display text-xs font-bold text-text-primary">Extracted data</h2>
         <div className="relative mx-4 max-w-xs flex-1">
           <Search
             size={14}
@@ -129,7 +110,8 @@ export function IndicatorsView({
           <Input
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search Extracted Data…"
+            placeholder="Search extracted data"
+            aria-label="Search extracted data"
             className="pl-8"
           />
         </div>
@@ -139,10 +121,10 @@ export function IndicatorsView({
           onClick={handleReprocess}
           disabled={reprocessing}
           className="gap-1.5"
-          title="Re-run extraction on all captured files for this case"
+          title="Reads every stored page in this Case again"
         >
           <RefreshCw size={12} strokeWidth={1.8} className={reprocessing ? 'animate-spin' : ''} />
-          {reprocessing ? 'Processing...' : 'Reprocess'}
+          {reprocessing ? 'Extracting…' : 'Extract again'}
         </Button>
       </div>
 
@@ -193,7 +175,7 @@ export function IndicatorsView({
                             title="Create a Selector from this value"
                           >
                             <Crosshair size={12} strokeWidth={1.8} />
-                            To selector
+                            Create Selector
                           </button>
                           {popoverFor === key && (
                             <CreateSelectorPopover
@@ -206,22 +188,7 @@ export function IndicatorsView({
                         </div>
                       </div>
                     </div>
-                    {r.sourceUrls.length > 0 && (
-                      <div className="mt-1.5 flex flex-col gap-0.5">
-                        {r.sourceUrls.map((url) => (
-                          <button
-                            key={url}
-                            type="button"
-                            onClick={() => handleSourceUrlClick(url)}
-                            className="flex items-center gap-1 truncate text-left text-xs text-accent hover:underline"
-                            title={url}
-                          >
-                            <ExternalLink size={10} strokeWidth={1.8} className="shrink-0" />
-                            <span className="truncate">{url}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    <SourceUrls urls={r.sourceUrls} onOpen={handleSourceUrlClick} />
                   </div>
                 )
               })}
@@ -234,13 +201,21 @@ export function IndicatorsView({
         <div className="flex flex-1 items-center justify-center p-6">
           <div className="max-w-md rounded-lg border border-border bg-surface p-8 text-center">
             <Database size={32} className="mx-auto mb-3 text-text-faint" />
-            <p className="text-sm font-medium text-text-secondary">No data extracted yet</p>
+            <p className="text-sm font-medium text-text-secondary">
+              No extracted data in this Case.
+            </p>
           </div>
         </div>
       ) : !selectedCategory ? (
-        <div className="flex flex-1 items-center justify-center p-6 text-sm text-text-muted">
-          Select a category under Extracted Data
-        </div>
+        <ScrollArea className="min-h-0 flex-1">
+          {categories?.map(({ category, count }) => (
+            <DirRow key={category} selected={false} onClick={() => onSelectCategory(category)}>
+              <span className="flex-1 truncate text-sm">{category}</span>
+              <Badge variant="secondary">{count.toLocaleString()}</Badge>
+              <ChevronRight size={12} strokeWidth={1.8} className="shrink-0 text-text-faint" />
+            </DirRow>
+          ))}
+        </ScrollArea>
       ) : (
         <div className="flex min-h-0 flex-1 divide-x divide-border">
           <Column title={selectedCategory} className="w-64 shrink-0">
@@ -249,7 +224,7 @@ export function IndicatorsView({
             ) : !subcategories ? (
               <EmptyState>Loading…</EmptyState>
             ) : subcategories.length === 0 ? (
-              <EmptyState>No subcategories</EmptyState>
+              <EmptyState>Nothing in this category.</EmptyState>
             ) : (
               subcategories.map(({ subcategory, count }) => (
                 <DirRow
@@ -268,22 +243,22 @@ export function IndicatorsView({
           </Column>
 
           <Column
-            title={selectedSubcategory ?? 'Items'}
+            title={selectedSubcategory ?? 'Values'}
             subtitle={
               selectedSubcategory && items && items.length > 0
-                ? `${items.length.toLocaleString()} unique`
+                ? `${items.length.toLocaleString()} different ${items.length === 1 ? 'value' : 'values'}`
                 : undefined
             }
             className="min-w-0 flex-1"
           >
             {!selectedSubcategory ? (
-              <EmptyState>Select a subcategory</EmptyState>
+              <EmptyState>Choose a type on the left.</EmptyState>
             ) : itemsFailure ? (
               <ReadFailed {...itemsFailure} />
             ) : !items ? (
               <EmptyState>Loading…</EmptyState>
             ) : items.length === 0 ? (
-              <EmptyState>No items found.</EmptyState>
+              <EmptyState>No values found.</EmptyState>
             ) : (
               items.map(({ value, pageCount, sourceUrls }) => (
                 <div
@@ -296,27 +271,46 @@ export function IndicatorsView({
                       {pageCount} Capture{pageCount !== 1 ? 's' : ''}
                     </span>
                   </div>
-                  {sourceUrls.length > 0 && (
-                    <div className="mt-1.5 flex flex-col gap-0.5">
-                      {sourceUrls.map((url) => (
-                        <button
-                          key={url}
-                          type="button"
-                          onClick={() => handleSourceUrlClick(url)}
-                          className="flex items-center gap-1 truncate text-left text-xs text-accent hover:underline"
-                          title={url}
-                        >
-                          <ExternalLink size={10} strokeWidth={1.8} className="shrink-0" />
-                          <span className="truncate">{url}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  <SourceUrls urls={sourceUrls} onOpen={handleSourceUrlClick} />
                 </div>
               ))
             )}
           </Column>
         </div>
+      )}
+    </div>
+  )
+}
+
+const SHOWN_SOURCES = 3
+
+// The pages a value was found on. A value on many pages shows a few, with the rest on request.
+function SourceUrls({ urls, onOpen }: { urls: string[]; onOpen: (url: string) => void }) {
+  const [all, setAll] = useState(false)
+  if (urls.length === 0) return null
+  const shown = all ? urls : urls.slice(0, SHOWN_SOURCES)
+  return (
+    <div className="mt-1.5 flex flex-col items-start gap-0.5">
+      {shown.map((url) => (
+        <button
+          key={url}
+          type="button"
+          onClick={() => onOpen(url)}
+          className="flex max-w-full items-center gap-1 text-left text-xs text-accent hover:underline"
+          title={`Open ${url} in your browser`}
+        >
+          <ExternalLink size={10} strokeWidth={1.8} className="shrink-0" />
+          <span className="truncate">{url}</span>
+        </button>
+      ))}
+      {shown.length < urls.length && (
+        <button
+          type="button"
+          onClick={() => setAll(true)}
+          className="text-xs text-text-muted underline underline-offset-2 hover:text-text-primary"
+        >
+          Show {(urls.length - shown.length).toLocaleString()} more
+        </button>
       )}
     </div>
   )

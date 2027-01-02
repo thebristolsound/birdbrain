@@ -24,6 +24,7 @@ import {
   AnnotationsEyeButton
 } from '@renderer/components/captures/CaptureViewerToolbar'
 import { ScreenshotTabPanel } from '@renderer/components/captures/CaptureViewer'
+import { overLimitText } from '@renderer/components/data/dataFormat'
 import { countText } from '@renderer/components/data/mhtmlPartsModel'
 import { annotationsQueryOptions } from '@renderer/lib/api/annotations'
 import { storedImageQueryOptions } from '@renderer/lib/api/exhibits'
@@ -32,13 +33,9 @@ import { storedImageQueryOptions } from '@renderer/lib/api/exhibits'
 // with the zoom and pan of a Capture's Screenshot view. It shows the bytes main read and makes
 // no claim about the digest.
 
-export const IMAGE_TAB_HINT = 'read when shown'
-
 // A decoded image takes four bytes a pixel whatever the file weighs, so a small file can ask
 // for gigabytes. At this limit it takes 400 MB.
 export const MAX_SHOWN_PIXELS = 100_000_000
-
-const DETAILS = "The file's details are in Properties."
 
 export function refusalSentence(refusal: StoredImageRefusal): string {
   switch (refusal.reason) {
@@ -46,14 +43,14 @@ export function refusalSentence(refusal: StoredImageRefusal): string {
       return 'This file is no longer in the Case.'
     case 'missing':
       return refusal.path === null
-        ? `No stored file is recorded for this row. ${DETAILS}`
-        : `The stored file is not on disk at ${refusal.path}. ${DETAILS}`
+        ? 'No stored file is recorded.'
+        : `The stored file is not on disk at ${refusal.path}.`
     case 'not-an-image':
-      return `The stored file does not start as any image format Birdbrain knows. ${DETAILS}`
+      return 'This file is not an image Birdbrain can read.'
     case 'unsupported-format':
-      return `Birdbrain cannot display ${refusal.format} images. ${DETAILS}`
+      return `Birdbrain cannot display ${refusal.format} images.`
     case 'too-large':
-      return `The stored file is ${countText(refusal.size)} bytes, over the ${countText(refusal.limit)}-byte limit this tab reads. ${DETAILS}`
+      return overLimitText(refusal.size, refusal.limit, 'Birdbrain shows images')
   }
 }
 
@@ -133,10 +130,10 @@ function AnnotationLayer({
       <div className="absolute inset-x-0 top-12">
         <AnnotationBanner
           title="Annotations not loaded."
-          body="The stored ones are unchanged. Retry to see and edit them."
+          body="The saved annotations are not changed."
           actions={[
             {
-              label: 'Retry now',
+              label: 'Retry',
               onClick: () => void layer.refetch(),
               disabled: layer.isFetching
             }
@@ -291,13 +288,11 @@ function StoredImage({
   }
 
   if (undecodable) {
-    return (
-      <Notice>{`The stored file could not be decoded as an image. It may be damaged or cut short. ${DETAILS}`}</Notice>
-    )
+    return <Notice>This image could not be read. The file may be damaged or cut short.</Notice>
   }
   if (tooManyPixels) {
     return (
-      <Notice>{`The image is ${countText(iw)} by ${countText(ih)} pixels, over the ${countText(MAX_SHOWN_PIXELS)}-pixel limit this tab shows. ${DETAILS}`}</Notice>
+      <Notice>{`The image is ${countText(iw)} by ${countText(ih)} pixels. Birdbrain shows images up to ${countText(MAX_SHOWN_PIXELS)} pixels.`}</Notice>
     )
   }
   return (
@@ -308,8 +303,7 @@ function StoredImage({
           className="shrink-0 border-b border-warning-line bg-warning-surface px-3.5 py-1.5 text-xs text-warning-fg"
           data-testid="image-tab-incomplete"
         >
-          The stored file could not be decoded in full. What shows here may be part of the image or
-          blank. {DETAILS}
+          Only part of this image could be read. The picture may be cut off or blank.
         </p>
       )}
       <div className="relative min-h-0 flex-1 bg-canvas">
@@ -400,7 +394,12 @@ function StoredImage({
               <button type="button" onClick={reset} className={`${BUTTON} px-2 text-xs`}>
                 Fit
               </button>
-              <button type="button" onClick={oneToOne} className={`${BUTTON} px-2 text-xs`}>
+              <button
+                type="button"
+                title="Actual size"
+                onClick={oneToOne}
+                className={`${BUTTON} px-2 text-xs`}
+              >
                 1:1
               </button>
             </div>
@@ -451,7 +450,7 @@ export function ImageExhibitEditor({
     if (unreadable) onDone()
   }, [unreadable, onDone])
   if (data?.status !== 'read') {
-    return <p className="p-4 text-xs text-text-muted">Reading the stored image…</p>
+    return <p className="p-4 text-xs text-text-muted">Reading the file…</p>
   }
   // The Capture's Pins tab sits in its details panel beside the viewer (#2541); the Data screen
   // has none, so the image's tab sits beside its editor, where the editor's legend was. Its column

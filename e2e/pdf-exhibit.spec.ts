@@ -107,7 +107,7 @@ test.describe('PDF Exhibit', () => {
     await expect(page.getByTestId('pdf-page-1')).toContainText('Amount 900')
     await page.getByTestId('pdf-versions').getByRole('button', { name: 'Version 1 of 2' }).click()
     await expect(page.getByTestId('pdf-page-1')).toContainText('Amount 100')
-    await expect(page.getByTestId('pdf-version-scope')).toContainText('Version 1 of 2')
+    await expect(page.getByTestId('pdf-version-scope')).toContainText('This is version 1 of 2')
     const file = page.getByTestId('pdf-file')
     await expect(file).toContainText('ledger.csv')
     await expect(file).toContainText(createHash('sha256').update(packed).digest('hex'))
@@ -172,12 +172,12 @@ test.describe('PDF Exhibit', () => {
       expect(before.filter(({ name }) => name.endsWith('_metadata.json'))).toHaveLength(1)
 
       await showRow(page, 'broken.pdf')
-      await expect(page.getByTestId('pdf-refused')).toContainText('could not open this file')
+      await expect(page.getByTestId('pdf-refused')).toContainText('could not be opened')
       await showRow(page, 'japanese.pdf')
       await expect(page.getByTestId('pdf-notice')).toContainText('UniJIS-UTF16-H')
       await expect(page.getByTestId('pdf-no-text')).toHaveCount(0)
       await showRow(page, 'damaged.pdf')
-      await expect(page.getByTestId('pdf-notice')).toContainText('on page 1.')
+      await expect(page.getByTestId('pdf-notice')).toContainText('on page 1,')
       await expect(page.getByTestId('pdf-no-text')).toHaveCount(0)
 
       await openNode(page, 'kind:document')

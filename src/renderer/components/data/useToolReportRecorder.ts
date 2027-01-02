@@ -10,7 +10,7 @@ export interface ToolReportRecorder {
   failure: string | null
 }
 
-// Read as tool report and Read with a newer adapter (#2299), held by the Data screen: Properties
+// Read as tool report and Read again with a newer reader (#2299), held by the Data screen: Details
 // and the Tool report tab both offer it, and the strip unmounts the one not shown.
 export function useToolReportRecorder(
   caseId: string,
@@ -36,7 +36,7 @@ export function useToolReportRecorder(
     void recordToolReport.mutateAsync(exhibitId).then((result) => {
       settle()
       const reason = unrecordedReason(result)
-      if (reason !== null) setFailure({ exhibitId, message: `${reason} Nothing was recorded.` })
+      if (reason !== null) setFailure({ exhibitId, message: `${reason} Nothing was stored.` })
     }, settle)
   }
 

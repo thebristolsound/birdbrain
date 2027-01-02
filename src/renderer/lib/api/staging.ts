@@ -16,7 +16,7 @@ import { birdbrain } from '@renderer/lib/birdbrain'
 // failure of the call keeps the general sentence.
 function uploadFailure(err: unknown): string {
   const named = err instanceof Error && 'code' in err && err.code === 'STAGING_UPLOAD_FAILED'
-  return named ? err.message : "Couldn't add files to the staging pool."
+  return named ? err.message : "Couldn't add the files."
 }
 
 // The read is what checks the bytes against the hash recorded on arrival, so a reading is
@@ -99,13 +99,13 @@ export function useStagingMutations(caseId: string) {
         notify[level](title, { description, wrap: true })
       }
     },
-    meta: { action: 'commit pooled files' }
+    meta: { action: 'commit files' }
   })
 
   const discard = useMutation<StagingDiscardResult, unknown, string[]>({
     mutationFn: (stagingIds) => birdbrain.staging.discard(caseId, stagingIds),
     onSuccess: invalidateInventory,
-    meta: { action: 'discard pooled files' }
+    meta: { action: 'discard files' }
   })
 
   return { upload, commit, discard }

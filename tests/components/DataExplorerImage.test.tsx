@@ -58,6 +58,13 @@ function renderExplorer() {
   )
 }
 
+/** The screen on its Files list; it opens on the Summary. */
+async function openFiles() {
+  renderExplorer()
+  const node = await screen.findByTestId('data-tree-node-data-sources')
+  fireEvent.click(node.querySelector('button:last-of-type')!)
+}
+
 async function selectRow(id: string) {
   fireEvent.click(await screen.findByTestId(`artifact-row-${id}`))
 }
@@ -108,24 +115,23 @@ afterEach(() => {
 })
 
 describe('DataExplorer, an image Exhibit (#2551)', () => {
-  it('states the stored digest and path of an image Exhibit in Properties', async () => {
-    renderExplorer()
+  it('states the stored digest and path of an image Exhibit in Details', async () => {
+    await openFiles()
     await selectRow('img-a')
-    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }))
     const props = within(screen.getByTestId('properties-tab'))
-    expect(props.getByText('Kind').nextSibling?.textContent).toBe('Image')
     expect(props.getByText('SHA-256').nextSibling?.textContent).toContain(HASH_IMAGE)
-    expect(props.getByText('Relative path').nextSibling?.textContent).toContain(
+    expect(props.getByText('Stored path').nextSibling?.textContent).toContain(
       'case1/images/img-a.png'
     )
   })
 
   it('offers a Capture and a document Exhibit no picture', async () => {
-    renderExplorer()
+    await openFiles()
     await selectRow('cap-a')
-    expect(tabNames()).toEqual(['Properties'])
+    await vi.waitFor(() => expect(tabNames()).toEqual(['Details']))
     await selectRow('doc-a')
-    expect(tabNames()).toEqual(['PDF', 'Properties'])
+    expect(tabNames()).toEqual(['PDF', 'Details'])
   })
 
   it('leads the strip of an image Exhibit, and of a pooled image, with its picture', async () => {
@@ -134,9 +140,9 @@ describe('DataExplorer, an image Exhibit (#2551)', () => {
       dataUrl: 'data:image/png;base64,AAAA'
     }))
     window.birdbrain.exhibits.readImage = readImage
-    renderExplorer()
+    await openFiles()
     await selectRow('img-a')
-    expect(tabNames()).toEqual(['Image', 'Properties'])
+    expect(tabNames()).toEqual(['Image', 'Details'])
     expect(await screen.findByAltText('dock.png')).toBeTruthy()
     expect(readImage).toHaveBeenLastCalledWith('case1', 'img-a')
 
@@ -144,12 +150,12 @@ describe('DataExplorer, an image Exhibit (#2551)', () => {
       screen.getByTestId('data-tree-node-staging').querySelector('button:last-of-type')!
     )
     await selectRow('staged-img')
-    expect(tabNames()).toEqual(['Image', 'Properties'])
+    expect(tabNames()).toEqual(['Image', 'Details'])
     expect(await screen.findByAltText('pooled.png')).toBeTruthy()
     expect(readImage).toHaveBeenLastCalledWith('case1', 'staged-img')
 
     await selectRow('staged-1')
-    expect(tabNames()).toEqual(['PDF', 'Properties'])
+    expect(tabNames()).toEqual(['PDF', 'Details'])
   })
 
   // Only an image the Case holds as an Exhibit takes annotations (#2552): a pooled image is not
@@ -159,7 +165,7 @@ describe('DataExplorer, an image Exhibit (#2551)', () => {
       status: 'read' as const,
       dataUrl: 'data:image/png;base64,AAAA'
     }))
-    renderExplorer()
+    await openFiles()
     await selectRow('doc-a')
     fireEvent.keyDown(window, { key: 'e' })
     expect(screen.queryByTestId('annotate-button')).toBeNull()
@@ -183,10 +189,10 @@ describe('DataExplorer, an image Exhibit (#2551)', () => {
       status: 'refused' as const,
       refusal: { reason: 'missing' as const, path: 'case1/images/img-a.png' }
     }))
-    renderExplorer()
+    await openFiles()
     await selectRow('img-a')
     expect((await screen.findByRole('alert')).textContent).toContain('is not on disk')
-    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }))
     expect(screen.getByTestId('properties-tab').textContent).toContain(HASH_IMAGE)
   })
 
@@ -196,12 +202,12 @@ describe('DataExplorer, an image Exhibit (#2551)', () => {
       .mockRejectedValueOnce(new Error('EACCES: permission denied'))
       .mockResolvedValue({ status: 'read', dataUrl: 'data:image/png;base64,AAAA' })
     window.birdbrain.exhibits.readImage = readImage
-    renderExplorer()
+    await openFiles()
     await selectRow('img-a')
     expect(
       await screen.findByText('Failed to load the image: EACCES: permission denied')
     ).toBeTruthy()
-    expect(tabNames()).toEqual(['Image', 'Properties'])
+    expect(tabNames()).toEqual(['Image', 'Details'])
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByAltText('dock.png')).toBeTruthy()
   })
@@ -212,10 +218,10 @@ describe('DataExplorer, an image Exhibit (#2551)', () => {
       dataUrl: 'data:image/png;base64,AAAA'
     }))
     window.birdbrain.exhibits.readImage = readImage
-    renderExplorer()
+    await openFiles()
     await selectRow('img-a')
     await screen.findByAltText('dock.png')
-    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }))
     expect(screen.queryByAltText('dock.png')).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Image' }))
     await screen.findByAltText('dock.png')
@@ -223,7 +229,7 @@ describe('DataExplorer, an image Exhibit (#2551)', () => {
   })
 })
 
-// What an image says of itself, in Properties (#47).
+// What an image says of itself, in Details (#47).
 describe('DataExplorer, the EXIF data of an image', () => {
   const READING = {
     status: 'read',
@@ -248,18 +254,18 @@ describe('DataExplorer, the EXIF data of an image', () => {
     location: null
   }
 
-  async function openProperties(id: string) {
-    renderExplorer()
+  async function openDetails(id: string) {
+    await openFiles()
     await selectRow(id)
-    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }))
   }
 
   /** The section's text once it has read `result`, and the rows it shows. */
   async function shown(result: StoredExifResult) {
     window.birdbrain.exhibits.readExif = vi.fn(async () => result)
-    await openProperties('img-a')
+    await openDetails('img-a')
     const section = await screen.findByTestId('exif-data')
-    await vi.waitFor(() => expect(section.textContent).not.toContain('Reading the stored file'))
+    await vi.waitFor(() => expect(section.textContent).not.toContain('Reading the file'))
     const rows = within(section)
       .queryAllByRole('term')
       .map((term) => [term.textContent, term.nextSibling?.textContent])
@@ -269,11 +275,14 @@ describe('DataExplorer, the EXIF data of an image', () => {
   it('shows them for an Exhibit and a pooled image, as stated in the file and not checked', async () => {
     const readExif = vi.fn(async () => READING)
     window.birdbrain.exhibits.readExif = readExif
-    await openProperties('img-a')
+    await openDetails('img-a')
     expect(
       await screen.findByRole('heading', {
-        name: 'EXIF data, stated in the file and not checked by Birdbrain'
+        name: 'EXIF data'
       })
+    ).toBeTruthy()
+    expect(
+      screen.getByText('Written in the file by a camera or a program. Birdbrain does not check it.')
     ).toBeTruthy()
     expect(await screen.findByText('Model One')).toBeTruthy()
     expect(readExif).toHaveBeenLastCalledWith('case1', 'img-a')
@@ -282,6 +291,7 @@ describe('DataExplorer, the EXIF data of an image', () => {
       screen.getByTestId('data-tree-node-staging').querySelector('button:last-of-type')!
     )
     await selectRow('staged-img')
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }))
     expect(await screen.findByText('Model One')).toBeTruthy()
     expect(readExif).toHaveBeenLastCalledWith('case1', 'staged-img')
   })
@@ -289,10 +299,10 @@ describe('DataExplorer, the EXIF data of an image', () => {
   it('reads none for a Capture or a document', async () => {
     const readExif = vi.fn(async () => READING)
     window.birdbrain.exhibits.readExif = readExif
-    renderExplorer()
+    await openFiles()
     for (const id of ['cap-a', 'doc-a']) {
       await selectRow(id)
-      fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+      fireEvent.click(screen.getByRole('tab', { name: 'Details' }))
       expect(screen.getByTestId('properties-tab')).toBeTruthy()
       expect(screen.queryByTestId('exif-data')).toBeNull()
     }
@@ -358,7 +368,7 @@ describe('DataExplorer, the EXIF data of an image', () => {
   ])('says other dates are not shown when the file has only the date %s', async (_, tables) => {
     const { text, rows } = await shown(readExif(jpegWith(makeExif(tables))))
     expect(text).toContain(
-      'no camera, date taken or location was found in it. Other dates, such as when the file was changed or digitized, are not shown here.'
+      'The EXIF data has no camera, date taken or location. Other EXIF fields are not shown.'
     )
     expect(rows).toEqual([])
   })
@@ -366,28 +376,31 @@ describe('DataExplorer, the EXIF data of an image', () => {
   it('says a date is not valid and a location is incomplete', async () => {
     const { rows } = await shown({ ...NOTHING, taken: 'invalid', location: 'incomplete' })
     expect(rows).toEqual([
-      ['Date taken', 'recorded, not a valid date'],
-      ['Location', 'recorded, incomplete or out of range']
+      ['Date taken', 'Recorded, but not a valid date'],
+      ['Location', 'Recorded, but incomplete or out of range']
     ])
   })
 
   it('says when a part of the data could not be read', async () => {
     const { text, rows } = await shown({ ...NOTHING, make: 'Acme', partial: true })
     expect(rows).toEqual([['Camera make', 'Acme']])
-    expect(text).toContain('Part of the EXIF data could not be read')
+    expect(text).toContain('Some EXIF data could not be read, so a field may be missing.')
   })
 
   it.each<[StoredExifResult, string]>([
-    [NOTHING, 'The file has EXIF data, but no camera, date taken or location was found in it.'],
-    [{ status: 'none' }, 'No EXIF data was found in this file.'],
-    [{ status: 'unreadable' }, 'EXIF data could not be read from this file. It may be damaged'],
+    [NOTHING, 'The EXIF data has no camera, date taken or location.'],
+    [{ status: 'none' }, 'No EXIF data found.'],
+    [{ status: 'unreadable' }, 'The EXIF data could not be read. The file may hold some.'],
     [{ status: 'not-found' }, 'This file is no longer in the Case.'],
     [{ status: 'missing', path: 'case1/a.jpg' }, 'The stored file is not on disk at case1/a.jpg'],
-    [{ status: 'missing', path: null }, 'No stored file is recorded for this row'],
-    [{ status: 'changed' }, 'no longer has the SHA-256 recorded for it'],
-    [{ status: 'too-large', size: 104857601, limit: 104857600 }, '104,857,601 bytes, over the'],
-    [{ status: 'timeout', seconds: 30 }, 'did not finish in 30 seconds'],
-    [{ status: 'crashed' }, 'The reader stopped before']
+    [{ status: 'missing', path: null }, 'No stored file is recorded.'],
+    [{ status: 'changed' }, 'does not match its recorded SHA-256'],
+    [
+      { status: 'too-large', size: 104857601, limit: 104857600 },
+      '104,857,601 bytes. EXIF data is read from files up to 104,857,600 bytes.'
+    ],
+    [{ status: 'timeout', seconds: 30 }, 'took more than 30 seconds and was stopped'],
+    [{ status: 'crashed' }, 'Reading the EXIF data failed.']
   ])('says of %j why it shows none', async (result, words) => {
     const { text, rows } = await shown(result)
     expect(text).toContain(words)
@@ -399,7 +412,7 @@ describe('DataExplorer, the EXIF data of an image', () => {
       .fn()
       .mockRejectedValueOnce(new Error('EACCES: permission denied'))
       .mockResolvedValue(READING)
-    await openProperties('img-a')
+    await openDetails('img-a')
     expect(
       await screen.findByText('Failed to load the EXIF data: EACCES: permission denied')
     ).toBeTruthy()

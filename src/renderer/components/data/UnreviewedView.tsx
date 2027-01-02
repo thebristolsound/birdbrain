@@ -26,11 +26,11 @@ const GROUP_LABELS: Record<UnreviewedGroup, string> = {
   from: 'From',
   'reply-to': 'Reply-To',
   'link-host': 'Link host',
-  rare: 'Rare identifiers'
+  rare: 'Rare values'
 }
 
 function captures(count: number): string {
-  return `${count.toLocaleString()} capture${count === 1 ? '' : 's'}`
+  return `${count.toLocaleString()} Capture${count === 1 ? '' : 's'}`
 }
 
 function rowId(row: UnreviewedRow): string {
@@ -52,22 +52,20 @@ export function unreviewedNotes({
 }): string[] {
   const notes: string[] = []
   if (ungrouped > 0) {
-    notes.push(
-      `${ungrouped.toLocaleString()} of them ${ungrouped === 1 ? 'is' : 'are'} in no group.`
-    )
+    notes.push(`${ungrouped.toLocaleString()} in no group.`)
   }
   if (notCurrent > 0) {
     notes.push(
-      notCurrent === 1
-        ? '1 has no current link and header records, so it is not in the From, Reply-To or link host groups.'
-        : `${notCurrent.toLocaleString()} have no current link and header records, so they are not in the From, Reply-To or link host groups.`
+      `${notCurrent.toLocaleString()} not in the From, Reply-To or link host groups, because ${
+        notCurrent === 1 ? 'its' : 'their'
+      } links and mail headers are not indexed.`
     )
   }
   if (partial > 0) {
     notes.push(
-      partial === 1
-        ? '1 has link and header records that a size limit cut short, so those groups may leave some of its values out.'
-        : `${partial.toLocaleString()} have link and header records that a size limit cut short, so those groups may leave some of their values out.`
+      `${partial.toLocaleString()} only partly indexed because of ${
+        partial === 1 ? 'its' : 'their'
+      } size. Some values may be missing from those groups.`
     )
   }
   return notes
@@ -117,17 +115,13 @@ export function UnreviewedView({
   }
 
   if (isLoading) {
-    return (
-      <div className="flex h-full items-center justify-center text-text-muted">
-        Loading unreviewed captures…
-      </div>
-    )
+    return <div className="flex h-full items-center justify-center text-text-muted">Loading…</div>
   }
   if (isError || !data) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-9 text-center">
         <div className="text-xs text-danger-fg" data-testid="unreviewed-error">
-          Failed to load the unreviewed captures:{' '}
+          Failed to load the unreviewed Captures:{' '}
           {error instanceof Error ? error.message : 'Unknown error'}
         </div>
         <Button variant="outline" size="sm" onClick={() => void refetch()}>
@@ -140,7 +134,12 @@ export function UnreviewedView({
   const rows = data.groups[group]
   const row = rows.find((candidate) => rowId(candidate) === picked) ?? null
   const notes = unreviewedNotes(data)
-  const empty = data.captures === 0 ? 'No Captures yet.' : null
+  const empty =
+    data.captures === 0
+      ? 'No Captures in this Case.'
+      : data.total === 0
+        ? 'Every Capture is mentioned in a note or matched by a Selector.'
+        : null
 
   return (
     <div className="flex h-full flex-col" data-testid="unreviewed-view">
@@ -150,13 +149,11 @@ export function UnreviewedView({
           <div className="min-w-0" data-testid="unreviewed-header">
             <div className="text-sm text-text-primary">
               {data.total === 1
-                ? '1 unreviewed capture'
-                : `${data.total.toLocaleString()} unreviewed captures`}
+                ? '1 unreviewed Capture'
+                : `${data.total.toLocaleString()} unreviewed Captures`}
             </div>
             <div className="text-xs text-text-muted">
-              {data.total === 1
-                ? 'No note names it and no selector matched it.'
-                : 'No note names them and no selector matched them.'}
+              Not mentioned in a note and not matched by a Selector.
             </div>
             {notes.map((note) => (
               <div key={note} className="text-xs text-text-muted" data-testid="unreviewed-note">
@@ -166,18 +163,18 @@ export function UnreviewedView({
           </div>
         </div>
         <label className="flex shrink-0 items-center gap-2 text-xs text-text-muted">
-          Rare identifiers: found in at most
+          Rare values: in at most
           <Input
             type="number"
             min={1}
             step={1}
             value={limitText}
             onChange={(event) => changeLimit(event.target.value)}
-            aria-label="Most captures a rare identifier is found in"
+            aria-label="Maximum number of Captures for a rare value"
             className="h-7 w-16"
             data-testid="unreviewed-rare-limit"
           />
-          captures
+          Captures
         </label>
       </div>
 
@@ -187,7 +184,7 @@ export function UnreviewedView({
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 divide-x divide-border">
-          <Column title="Groups" className="w-56 shrink-0">
+          <Column title="Group by" className="w-56 shrink-0">
             {UNREVIEWED_GROUPS.map((key) => (
               <DirRow
                 key={key}
@@ -214,11 +211,11 @@ export function UnreviewedView({
             title={GROUP_LABELS[group]}
             // The limit the rows answer: the box may hold a refused value, or one still
             // being read.
-            subtitle={group === 'rare' ? `Found in at most ${captures(data.rareLimit)}` : undefined}
+            subtitle={group === 'rare' ? `In at most ${captures(data.rareLimit)}` : undefined}
             className="w-80 shrink-0"
           >
             {rows.length === 0 ? (
-              <EmptyState>No captures in this group.</EmptyState>
+              <EmptyState>Nothing in this group.</EmptyState>
             ) : (
               rows.map((candidate) => (
                 <DirRow
@@ -242,7 +239,7 @@ export function UnreviewedView({
                   <span className="shrink-0 text-xs text-text-muted">
                     {candidate.caseCaptures === null
                       ? captures(candidate.captures.length)
-                      : `${candidate.captures.length.toLocaleString()} unreviewed, ${candidate.caseCaptures.toLocaleString()} in the case`}
+                      : `${candidate.captures.length.toLocaleString()} unreviewed, ${candidate.caseCaptures.toLocaleString()} in this Case`}
                   </span>
                 </DirRow>
               ))
@@ -251,7 +248,7 @@ export function UnreviewedView({
 
           <Column title={row ? row.key : 'Captures'} className="min-w-0 flex-1">
             {!row ? (
-              <EmptyState>Select a row</EmptyState>
+              <EmptyState>Choose a value on the left.</EmptyState>
             ) : (
               row.captures.map((capture) => (
                 <button

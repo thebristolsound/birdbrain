@@ -1,6 +1,12 @@
 import { create } from 'zustand'
-import type { CaptureEvent, FieldHit, LaunchedBrowserNotice } from '@shared/types'
+import type {
+  CaptureEvent,
+  ExhibitVerification,
+  FieldHit,
+  LaunchedBrowserNotice
+} from '@shared/types'
 import type { ExtensionConnectionEvent } from '@shared/ipc'
+import type { SessionCheck } from '@renderer/components/data/checkState'
 import type { ExtensionVersions } from '@renderer/lib/extensionVersion'
 
 // The viewer's tab lives in the store rather than in CaptureViewer because the
@@ -74,6 +80,10 @@ interface AppState {
   // A file a note mentions, to select on the Data screen, which takes it (#1192). Apart from
   // `imageRequest`, since an image reached this way does not open in its editor.
   fileRequest: string | null
+  // What `exhibits:verify` answered in this session, by Case and then by Exhibit. Only a Capture's
+  // result is stored with the Case, so a failed check of any other file is known from here alone,
+  // until Birdbrain restarts.
+  exhibitChecks: Readonly<Record<string, ReadonlyMap<string, SessionCheck>>>
   // The Case the launched browser's start dialog is open for, or null while it is closed or
   // open with no Case named.
   startDialogCaseId: string | null
@@ -149,6 +159,7 @@ interface AppState {
   takeImageRequest: () => void
   openFileExhibit: (exhibitId: string) => void
   takeFileRequest: () => void
+  recordExhibitCheck: (result: ExhibitVerification) => void
   openStartDialog: (caseId: string) => void
   openStartDialogPicker: () => void
   closeStartDialog: () => void
@@ -261,6 +272,7 @@ export const useAppStore = create<AppState>((set) => ({
   caseSearchRequest: null,
   imageRequest: null,
   fileRequest: null,
+  exhibitChecks: {},
   startDialogCaseId: null,
   startDialogPicking: false,
   captureSessionPanelHidden: false,
@@ -300,6 +312,12 @@ export const useAppStore = create<AppState>((set) => ({
   takeImageRequest: () => set({ imageRequest: null }),
   openFileExhibit: (exhibitId) => set({ fileRequest: exhibitId }),
   takeFileRequest: () => set({ fileRequest: null }),
+  recordExhibitCheck: (result) =>
+    set(({ exhibitChecks }) => {
+      const checks = new Map(exhibitChecks[result.caseId])
+      checks.set(result.exhibitId, { result, checkedAt: new Date().toISOString() })
+      return { exhibitChecks: { ...exhibitChecks, [result.caseId]: checks } }
+    }),
   openStartDialog: (caseId) => set({ startDialogCaseId: caseId, startDialogPicking: false }),
   openStartDialogPicker: () => set({ startDialogCaseId: null, startDialogPicking: true }),
   closeStartDialog: () => set({ startDialogCaseId: null, startDialogPicking: false }),

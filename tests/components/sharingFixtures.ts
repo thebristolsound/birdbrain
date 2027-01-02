@@ -93,7 +93,7 @@ export function sync(overrides: Partial<SyncState> = {}): SyncState {
   }
 }
 
-const stamp = {
+export const stamp = {
   operatorId: 'inst-ar',
   operatorName: 'A. Renner',
   toolVersion: '1.0.1',

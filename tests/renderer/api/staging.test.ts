@@ -61,18 +61,15 @@ describe('useStagingMutations', () => {
       failure: 'names the file, the reason and the files already pooled',
       rejection: {
         message:
-          'big.bin was not added: it is over the 200 MB limit. ' +
-          '2 files before it are in the Staging Pool.',
+          'big.bin was not added: it is over the 200 MB limit. ' + '2 files before it were added.',
         code: 'STAGING_UPLOAD_FAILED'
       },
-      said:
-        'big.bin was not added: it is over the 200 MB limit. ' +
-        '2 files before it are in the Staging Pool.'
+      said: 'big.bin was not added: it is over the 200 MB limit. ' + '2 files before it were added.'
     },
     {
       failure: 'keeps the general sentence for any other refusal',
       rejection: { message: 'Case not found', code: 'NOT_FOUND' },
-      said: "Couldn't add files to the staging pool."
+      said: "Couldn't add the files."
     }
   ])('a failed upload $failure, in one notice', async ({ rejection, said }) => {
     fakeBridge({ staging: { upload: vi.fn(() => Promise.reject(rejection)) } })
@@ -137,7 +134,7 @@ describe('useStagingMutations', () => {
       ['changed', 'Not committed: leaflet.txt', CHANGED],
       ['missing', 'Not committed: leaflet.txt', MISSING],
       // An earlier Commit may have made it an Exhibit, so the title does not deny that.
-      ['not_found', 'No longer in Staging: leaflet.txt', GONE]
+      ['not_found', 'Already committed or discarded: leaflet.txt', GONE]
     ])('with the reason, when it is %s', async (reason, title, description) => {
       expect(await commit([refused('leaflet', reason)])).toEqual([
         [title, { description, code: 'staging.commit_failed' }]
@@ -146,7 +143,7 @@ describe('useStagingMutations', () => {
 
     it('without the name, when the inventory does not hold the row', async () => {
       expect(await commit([refused('leaflet', 'changed')], [])).toMatchObject([
-        ['Not committed: a pooled file', { description: CHANGED }]
+        ['Not committed: an uncommitted file', { description: CHANGED }]
       ])
     })
 
@@ -168,14 +165,14 @@ describe('useStagingMutations', () => {
       ])
     })
 
-    it('without counting a file no longer in Staging as not committed', async () => {
+    it('without counting a file already committed or discarded as not committed', async () => {
       const [a, b] = [refused('a', 'not_found'), refused('b', 'not_found')]
       expect(await commit([a, refused('c', 'changed'), b])).toMatchObject([
         ['Not committed: c.txt', { description: `a.txt, b.txt: ${GONE} c.txt: ${CHANGED}` }]
       ])
       notifyWarn.mockClear()
       expect(await commit([a, b])).toMatchObject([
-        ['No longer in Staging: 2 files', { description: `a.txt, b.txt: ${GONE}` }]
+        ['Already committed or discarded: 2 files', { description: `a.txt, b.txt: ${GONE}` }]
       ])
     })
 
@@ -439,29 +436,28 @@ describe('what a commit says of tool reports', () => {
       READ.recorded(1412),
       'success',
       'Committed a.json',
-      'The Maigret adapter maigret-ndjson.v1 read 1,412 records from it.'
+      'The Maigret reader maigret-ndjson.v1 read 1,412 records from it.'
     ],
     [
       'recorded with one record',
       READ.recorded(1),
       'success',
       'Committed a.json',
-      'The Maigret adapter maigret-ndjson.v1 read 1 record from it.'
+      'The Maigret reader maigret-ndjson.v1 read 1 record from it.'
     ],
     [
       'not recorded for want of an Operator name',
       READ.unnamed,
       'warn',
       'Committed a.json',
-      'Recognized as a tool report, not recorded: set an Operator name in Settings.'
+      'Recognized as a tool report, but its list was not stored: set an Operator name in Settings.'
     ],
     [
       'damaged',
       READ.unread('invalid-record'),
       'warn',
       'Committed a.json',
-      'Recognized as a tool report, not recorded: ' +
-        'the adapter that claims this file could not read line 3.'
+      'Recognized as a tool report, but its list was not stored: ' + 'line 3 could not be read.'
     ],
     [
       'not checked',
@@ -497,7 +493,7 @@ describe('what a commit says of tool reports', () => {
     expect((await commit(files)).notices).toEqual([
       [
         'warn',
-        'No longer in Staging: f.json',
+        'Already committed or discarded: f.json',
         'The file may have been committed or discarded already.'
       ],
       [
@@ -529,7 +525,7 @@ describe('what a commit says of tool reports', () => {
         'Committed 4 files',
         '1 read as a tool report, with 1 record. ' +
           '1 could not be checked for automatic report reading. ' +
-          'a.json, b.json: recognized as a tool report, not recorded: ' +
+          'a.json, b.json: recognized as a tool report, but its list was not stored: ' +
           'set an Operator name in Settings.'
       ]
     ])

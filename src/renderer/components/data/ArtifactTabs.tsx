@@ -1,27 +1,39 @@
 import { useState, type ReactNode } from 'react'
+import { TriangleAlert, X } from 'lucide-react'
 import { cn } from '@renderer/lib/utils'
 
 export interface ArtifactTab {
   id: string
   label: string
-  // A short right-aligned hint, like the mock's "n lines · extracted at capture".
-  hint?: string
   content: ReactNode
+}
+
+// One line under the file's name: what its last check found, or another fact worth seeing first.
+export interface ArtifactNote {
+  text: string
+  tone: 'danger' | 'warning' | null
 }
 
 interface ArtifactTabsProps {
   title: string
+  // What the file is: its Exhibit number, kind and date.
   subtitle: string
+  notes: ArtifactNote[]
   tabs: ArtifactTab[]
-  // Right-aligned control in the strip header — the row's Verify (#1151).
-  action?: ReactNode
-  // Selecting a row drives the strip (#1149). A tab absent from `tabs` is
-  // absent, not empty (#1150): the strip only ever shows tabs with data.
+  actions?: ReactNode
+  onClose: () => void
 }
 
-// The per-row strip below the table. Tabs beyond Properties arrive with #1150;
-// the strip already takes a list so that ticket adds entries, not markup.
-export function ArtifactTabs({ title, subtitle, tabs, action }: ArtifactTabsProps) {
+// The selected file's details, below the table. A tab absent from `tabs` is absent, not empty
+// (#1150): the strip only ever shows tabs with data.
+export function ArtifactTabs({
+  title,
+  subtitle,
+  notes,
+  tabs,
+  actions,
+  onClose
+}: ArtifactTabsProps) {
   // Only a tab the operator picked is remembered. Until then the strip shows
   // the leading tab, which it re-reads as tabs arrive: latching whatever
   // existed at mount opened it on the second tab once the text loaded (#1552).
@@ -30,22 +42,50 @@ export function ArtifactTabs({ title, subtitle, tabs, action }: ArtifactTabsProp
 
   return (
     <section
-      className="flex min-h-0 min-w-0 flex-[1.2] flex-col border-t border-border bg-surface"
+      aria-label={`Details of ${title}`}
+      className="flex min-h-0 min-w-0 flex-[1.6] flex-col border-t border-border bg-surface"
       data-testid="artifact-tabs"
     >
-      <div className="flex h-[42px] shrink-0 items-center gap-2.5 border-b border-border px-3.5">
-        <span className="font-mono text-xs font-semibold text-text-primary">{title}</span>
-        <span
-          className="min-w-0 truncate font-mono text-[11px] text-text-faint"
-          data-testid="artifact-tabs-subtitle"
+      <div className="flex shrink-0 items-start gap-2 border-b border-border px-3.5 py-2">
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-[13px] font-semibold text-text-primary" title={title}>
+            {title}
+          </h3>
+          <p className="truncate text-xs text-text-muted" data-testid="artifact-tabs-subtitle">
+            {subtitle}
+          </p>
+          {notes.map(({ text, tone }) => (
+            <p
+              key={text}
+              className={cn(
+                'mt-0.5 flex items-start gap-1.5 text-xs',
+                tone === 'danger'
+                  ? 'text-danger-fg'
+                  : tone === 'warning'
+                    ? 'text-warning-fg'
+                    : 'text-text-muted'
+              )}
+              data-testid="artifact-note"
+            >
+              {tone && <TriangleAlert aria-hidden size={12} className="mt-0.5 shrink-0" />}
+              <span className="min-w-0 wrap-anywhere">{text}</span>
+            </p>
+          ))}
+        </div>
+        {actions}
+        <button
+          type="button"
+          aria-label="Close details"
+          onClick={onClose}
+          className="grid h-7 w-7 shrink-0 place-items-center rounded text-text-muted hover:bg-elevated hover:text-text-primary"
+          data-testid="close-details"
         >
-          {subtitle}
-        </span>
-        <div className="flex-1" />
-        {action}
+          <X size={14} strokeWidth={2} />
+        </button>
       </div>
       <div
         role="tablist"
+        aria-label={`Details of ${title}`}
         className="flex h-[34px] shrink-0 items-center gap-0.5 border-b border-border bg-canvas px-2.5"
       >
         {tabs.map((tab) => (
@@ -65,10 +105,6 @@ export function ArtifactTabs({ title, subtitle, tabs, action }: ArtifactTabsProp
             {tab.label}
           </button>
         ))}
-        <div className="min-w-3 flex-1" />
-        {current?.hint && (
-          <span className="min-w-0 truncate text-[10px] text-text-faint">{current.hint}</span>
-        )}
       </div>
       <div className="min-h-0 flex-1 overflow-auto">{current?.content}</div>
     </section>

@@ -1,16 +1,13 @@
 import { Fragment, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { FileWarning } from 'lucide-react'
 import { Badge, Button } from '@renderer/components/ui'
 import { cn } from '@renderer/lib/utils'
 import { EntityContextMenu } from '@renderer/components/contextmenu/EntityContextMenu'
 import type { EntityMenuTarget } from '@renderer/components/contextmenu/entityMenu'
-import {
-  capturedTitle,
-  formatBytes,
-  formatStamp,
-  shortHash,
-  type ArtifactRow
-} from '@renderer/components/data/dataTableModel'
+import { checkLabel, checkSentence, checkTone } from '@renderer/components/data/checkState'
+import { formatBytes, formatStamp } from '@renderer/components/data/dataFormat'
+import { dateTitle, type ArtifactRow } from '@renderer/components/data/dataTableModel'
+
+export const COMMIT_TITLE = 'Add this file to the Case as an Exhibit and record it in the Manifest'
 
 // Inline Commit and Discard for pooled rows (X16, X38), the routes the staged
 // menu items accelerate.
@@ -22,6 +19,8 @@ export interface StagingRowActions {
 
 interface ArtifactTableProps {
   rows: ArtifactRow[]
+  // The Uncommitted files list, which has columns of its own.
+  staging?: boolean
   selectedId: string | null
   onSelect: (id: string) => void
   // Modifier-click toggles a row in or out of the multi-selection (#1552),
@@ -29,7 +28,7 @@ interface ArtifactTableProps {
   multiSelectedIds?: ReadonlySet<string>
   onToggleMulti?: (id: string) => void
   // Enter on a focused row, or a double-click: the inline route for the
-  // menu's Open in viewer (#1151).
+  // menu's Open in Captures (#1151).
   onOpen?: (row: ArtifactRow) => void
   stagingActions?: StagingRowActions
   emptyMessage: string
@@ -44,16 +43,32 @@ function MaybeMenu({ target, children }: { target: EntityMenuTarget | null; chil
   )
 }
 
-// The mock's six tracks (#1552).
-const COLUMNS =
-  'minmax(120px,1fr) minmax(56px,84px) minmax(60px,110px) minmax(48px,72px) minmax(70px,118px) minmax(66px,112px)'
+const FILE_COLUMNS =
+  'minmax(160px,1fr) minmax(48px,84px) minmax(64px,130px) minmax(100px,180px) minmax(70px,118px)'
+const STAGING_COLUMNS =
+  'minmax(140px,1fr) minmax(60px,84px) minmax(48px,72px) minmax(70px,118px) 164px'
 
-// NAME, SOURCE, KIND, SIZE, SHA-256, CAPTURED (#1149). Size is the recorded
-// size at ingest, never a fresh stat. A row whose file is missing on disk says
-// so on the name; a pooled row carries the not-anchored chip and, since the
-// CAPTURED track is too narrow for them, its Commit and Discard buttons.
+function CheckCell({ row }: { row: ArtifactRow }) {
+  if (!row.check) return null
+  const tone = checkTone(row.check)
+  const label = checkLabel(row.check)
+  return tone ? (
+    <Badge variant={tone} className="min-w-0 max-w-full font-sans">
+      <span className="truncate">{label}</span>
+    </Badge>
+  ) : (
+    <span className={row.check.state === 'matched' ? 'text-text-muted' : 'text-text-faint'}>
+      {label}
+    </span>
+  )
+}
+
+// Name, Exhibit, Kind, Last check and Date; the uncommitted list has Size, and Commit and Discard,
+// in place of the check, which never reads a pooled file. A problem is a badge with words in Last
+// check, so color is never its only sign. Size and SHA-256 are in the details.
 export function ArtifactTable({
   rows,
+  staging = false,
   selectedId,
   onSelect,
   multiSelectedIds,
@@ -125,27 +140,41 @@ export function ArtifactTable({
     if (event.target !== event.currentTarget) return
     // Only the row's own Enter: a keydown bubbling from the inline Commit or
     // Discard button is that button's activation, not an open.
-    if (event.key === 'Enter' && onOpen && event.target === event.currentTarget) {
+    if (event.key === 'Enter' && onOpen) {
       event.preventDefault()
       onOpen(row)
     }
+    if (event.key === ' ') {
+      event.preventDefault()
+      onSelect(row.id)
+    }
   }
+  const columns = staging ? STAGING_COLUMNS : FILE_COLUMNS
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden" data-testid="artifact-table">
-      <div ref={tableRef} role="grid" aria-label="Files" aria-rowcount={rows.length + 1}>
+      <div
+        ref={tableRef}
+        role="grid"
+        aria-label={staging ? 'Uncommitted files' : 'Files'}
+        aria-rowcount={rows.length + 1}
+      >
         <div
           role="row"
           className="sticky top-0 z-[2] grid h-[var(--d-head)] items-center border-b border-l-2 border-border border-l-transparent bg-canvas px-[var(--d-rowpad)] font-display text-[10px] font-semibold uppercase tracking-label text-text-faint"
-          style={{ gridTemplateColumns: COLUMNS }}
+          style={{ gridTemplateColumns: columns }}
         >
           <span role="columnheader">Name</span>
-          <span role="columnheader">Source</span>
+          {!staging && <span role="columnheader">Exhibit</span>}
           <span role="columnheader">Kind</span>
-          <span role="columnheader" className="pr-3.5 text-right">
-            Size
-          </span>
-          <span role="columnheader">SHA-256</span>
-          <span role="columnheader">Captured</span>
+          {staging ? (
+            <span role="columnheader" className="pr-3.5 text-right">
+              Size
+            </span>
+          ) : (
+            <span role="columnheader">Last check</span>
+          )}
+          <span role="columnheader">{staging ? 'Added (UTC)' : 'Date (UTC)'}</span>
+          {staging && <span role="columnheader" aria-label="Commit or discard" />}
         </div>
         {rows.map((row) => {
           const selected = row.id === selectedId
@@ -174,104 +203,98 @@ export function ArtifactTable({
                       ? 'border-l-accent bg-accent/[0.09]'
                       : 'border-l-transparent hover:bg-elevated'
                 )}
-                style={{ gridTemplateColumns: COLUMNS }}
+                style={{ gridTemplateColumns: columns }}
               >
                 <span role="gridcell" className="flex min-w-0 items-center gap-1.5 py-1 pr-2.5">
-                  {!row.exists && (
-                    <span
-                      title="File missing on disk"
-                      aria-label="File missing on disk"
-                      className="grid h-[17px] w-[17px] shrink-0 place-items-center rounded bg-danger-surface text-danger-fg"
-                    >
-                      <FileWarning size={11} strokeWidth={2} />
-                    </span>
-                  )}
                   <span
                     className={cn(
-                      'min-w-0 truncate font-mono text-xs',
+                      'min-w-0 truncate text-xs',
                       selected ? 'text-text-primary' : 'text-text-secondary'
                     )}
                     title={row.name}
                   >
                     {row.name}
                   </span>
-                  {row.staged && (
-                    <Badge variant="warning" data-testid={`not-anchored-${row.id}`}>
-                      not anchored
+                  {row.staged && row.path !== null && !row.exists && (
+                    <Badge variant="danger" className="font-sans">
+                      Missing
                     </Badge>
-                  )}
-                  {!row.staged && !row.anchored && (
-                    <Badge variant="outline" data-testid={`unanchored-${row.id}`}>
-                      unanchored
-                    </Badge>
-                  )}
-                  {row.staged && (
-                    <span
-                      className="ml-auto flex shrink-0 gap-1"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        tabIndex={-1}
-                        data-cell-control
-                        disabled={!stagingActions || stagingActions.pending}
-                        title="Commit to the chain"
-                        onClick={() => stagingActions?.commit(row.id)}
-                        data-testid={`staging-commit-${row.id}`}
-                      >
-                        Commit
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        tabIndex={-1}
-                        data-cell-control
-                        disabled={!stagingActions || stagingActions.pending}
-                        title="Discard from the pool"
-                        onClick={() => stagingActions?.discard(row.id)}
-                        data-testid={`staging-discard-${row.id}`}
-                      >
-                        Discard
-                      </Button>
-                    </span>
                   )}
                 </span>
+                {!staging && (
+                  <span
+                    role="gridcell"
+                    className="truncate pr-2 text-xs text-text-muted"
+                    title={row.exhibitDetail}
+                  >
+                    {row.exhibit}
+                  </span>
+                )}
                 <span
                   role="gridcell"
-                  className="truncate font-mono text-[11px] text-text-muted"
-                  title={row.sourceDetail}
+                  className="truncate pr-2 text-xs text-text-muted"
+                  title={row.kind}
                 >
-                  {row.source}
-                </span>
-                <span role="gridcell" className="truncate text-xs text-text-muted">
                   {row.kind}
                 </span>
+                {staging ? (
+                  <span
+                    role="gridcell"
+                    className="pr-3.5 text-right text-[11px] tabular-nums text-text-muted"
+                  >
+                    {formatBytes(row.sizeBytes)}
+                  </span>
+                ) : (
+                  <span
+                    role="gridcell"
+                    className="flex min-w-0 items-center pr-2 text-xs"
+                    title={row.check ? checkSentence(row.check, row.raw) : undefined}
+                    data-testid={`last-check-${row.id}`}
+                  >
+                    <CheckCell row={row} />
+                  </span>
+                )}
                 <span
                   role="gridcell"
-                  className="pr-3.5 text-right text-[11px] tabular-nums text-text-muted"
+                  className="truncate text-[11px] tabular-nums text-text-faint"
+                  title={dateTitle(row)}
                 >
-                  {formatBytes(row.sizeBytes)}
+                  {formatStamp(row.date)}
                 </span>
-                <span
-                  role="gridcell"
-                  className="truncate font-mono text-[11px] text-text-faint"
-                  title={row.hash}
-                >
-                  {shortHash(row.hash)}
-                </span>
-                <span
-                  role="gridcell"
-                  className="flex min-w-0 flex-col text-[11px] tabular-nums text-text-faint"
-                  title={capturedTitle(row)}
-                >
-                  <span className="truncate">{formatStamp(row.capturedAt)}</span>
-                  {row.capturedClock !== 'captured' && (
-                    <span className="truncate text-[10px]" data-testid={`captured-clock-${row.id}`}>
-                      {row.capturedClock}
-                    </span>
-                  )}
-                </span>
+                {staging && (
+                  <span
+                    role="gridcell"
+                    className="flex items-center justify-end gap-1"
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                  >
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-6"
+                      tabIndex={-1}
+                      data-cell-control
+                      disabled={!stagingActions || stagingActions.pending}
+                      title={COMMIT_TITLE}
+                      onClick={() => stagingActions?.commit(row.id)}
+                      data-testid={`staging-commit-${row.id}`}
+                    >
+                      Commit
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-6"
+                      tabIndex={-1}
+                      data-cell-control
+                      disabled={!stagingActions || stagingActions.pending}
+                      onClick={() => stagingActions?.discard(row.id)}
+                      data-testid={`staging-discard-${row.id}`}
+                    >
+                      Discard…
+                    </Button>
+                  </span>
+                )}
               </div>
             </MaybeMenu>
           )

@@ -223,8 +223,8 @@ describe('staging pool', () => {
     })
 
     it.each([
-      { before: ['a.pdf', 'b.pdf'], says: ' 2 files before it are in the Staging Pool.' },
-      { before: ['a.pdf'], says: ' 1 file before it is in the Staging Pool.' },
+      { before: ['a.pdf', 'b.pdf'], says: ' 2 files before it were added.' },
+      { before: ['a.pdf'], says: ' 1 file before it was added.' },
       { before: [], says: ' No other file was added.' }
     ])('stops at a refused file and says what is pooled: $before', async ({ before, says }) => {
       const upload = uploadToStaging(
@@ -262,8 +262,7 @@ describe('staging pool', () => {
           uploadToStaging(caseId, [sourceFile('a.pdf', PDF), sourceFile('b.pdf', PDF)])
         ).rejects.toMatchObject({
           code: 'STAGING_UPLOAD_FAILED',
-          message:
-            'b.pdf was not added: database is locked. 1 file before it is in the Staging Pool.'
+          message: 'b.pdf was not added: database is locked. 1 file before it was added.'
         })
       } finally {
         insert.mockRestore()
@@ -332,8 +331,7 @@ describe('staging pool', () => {
 
         await expect(uploadToStaging(caseId, twoFiles())).rejects.toMatchObject({
           code: 'STAGING_UPLOAD_FAILED',
-          message:
-            'b.pdf was not added: database or disk is full. 1 file before it is in the Staging Pool.'
+          message: 'b.pdf was not added: database or disk is full. 1 file before it was added.'
         })
 
         expect(listStagingFiles(caseId).map(({ name }) => name)).toEqual(['a.pdf'])
@@ -370,8 +368,7 @@ describe('staging pool', () => {
 
         await expect(uploadToStaging(caseId, twoFiles())).rejects.toMatchObject({
           code: 'STAGING_UPLOAD_FAILED',
-          message:
-            'b.pdf was not added: database or disk is full. 1 file before it is in the Staging Pool.'
+          message: 'b.pdf was not added: database or disk is full. 1 file before it was added.'
         })
 
         const context = { stagingId: ident(failedId) }
@@ -519,8 +516,7 @@ describe('staging pool', () => {
             maxSizeBytes: ONE_MB
           })
         ).rejects.toMatchObject({
-          message:
-            'big.bin was not added: it is over the 1 MB limit. 1 file before it is in the Staging Pool.'
+          message: 'big.bin was not added: it is over the 1 MB limit. 1 file before it was added.'
         })
       })
 
@@ -531,8 +527,7 @@ describe('staging pool', () => {
         })
 
         await expect(uploadToStaging(caseId, twoFiles())).rejects.toMatchObject({
-          message:
-            'b.pdf was not added: database or disk is full. 1 file before it is in the Staging Pool.'
+          message: 'b.pdf was not added: database or disk is full. 1 file before it was added.'
         })
       })
 

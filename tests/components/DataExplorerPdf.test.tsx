@@ -100,13 +100,20 @@ function renderExplorer() {
   )
 }
 
+/** The screen on its Files list; it opens on the Summary. */
+async function openFiles() {
+  renderExplorer()
+  const node = await screen.findByTestId('data-tree-node-data-sources')
+  fireEvent.click(node.querySelector('button:last-of-type')!)
+}
+
 async function selectRow(id: string) {
   fireEvent.click(await screen.findByTestId(`artifact-row-${id}`))
 }
 
 async function open(result: StoredPdfResult) {
   const readPdf = answer(result)
-  renderExplorer()
+  await openFiles()
   await selectRow('doc-a')
   return readPdf
 }
@@ -148,33 +155,33 @@ afterEach(() => cleanup())
 describe('DataExplorer, a PDF (#1190)', () => {
   it('leads the strip of a document Exhibit, and of a pooled PDF, with its text by page', async () => {
     const readPdf = await open(READING)
-    expect(tabNames()).toEqual(['PDF', 'Properties'])
+    expect(tabNames()).toEqual(['PDF', 'Details'])
     expect(await pages()).toEqual([
       'Page 1 of 2First page\nits second line',
       'Page 2 of 2Second page'
     ])
     expect(notices()).toEqual([])
     const scope = screen.getByTestId('pdf-scope').textContent
-    expect(scope).toContain('visible area')
-    expect(scope).toContain('annotations are not included')
-    expect(scope).toContain('Damage in the file, or a font that does not say correctly')
-    expect(scope).toContain('without a notice')
+    expect(scope).toContain('Visible text of each page')
+    expect(scope).toContain('leaves out comments, stamps and form values')
+    expect(scope).toContain('Damage or a faulty font can change it without a warning')
     expect(readPdf).toHaveBeenLastCalledWith('case1', 'doc-a')
 
     fireEvent.click(
       screen.getByTestId('data-tree-node-staging').querySelector('button:last-of-type')!
     )
     await selectRow('staged-1')
-    expect(tabNames()).toEqual(['PDF', 'Properties'])
+    expect(tabNames()).toEqual(['PDF', 'Details'])
     expect(await pages()).toHaveLength(2)
     expect(readPdf).toHaveBeenLastCalledWith('case1', 'staged-1')
   })
 
   it('offers a Capture no PDF tab', async () => {
     answer(READING)
-    renderExplorer()
+    await openFiles()
     await selectRow('cap-a')
-    expect(tabNames()).toEqual(['Properties'])
+    // The text tab stands only while the text is read.
+    await vi.waitFor(() => expect(tabNames()).toEqual(['Details']))
   })
 
   it('lists what the file says as written, apart from what the reader worked out', async () => {
@@ -211,15 +218,16 @@ describe('DataExplorer, a PDF (#1190)', () => {
         signatures: true
       }
     })
-    const facts = within(await screen.findByTestId('pdf-facts'))
+    // What changes the meaning of the text shows without opening anything.
+    const facts = within(await screen.findByTestId('pdf-notable'))
     expect(facts.getByText('Encryption').nextSibling?.textContent).toContain('Standard')
     expect(facts.getByText('Form fields').nextSibling?.textContent).toContain('not in the text')
-    expect(facts.getByText('XFA form').nextSibling?.textContent).toContain('not read')
-    expect(facts.getByText('Portfolio').nextSibling?.textContent).toBe(
-      'Yes. See "Files inside" for what was found.'
-    )
-    expect(facts.getByText('Signatures').nextSibling?.textContent).toContain('checks none')
-    expect(facts.getByText('Linearized').nextSibling?.textContent).toBe('Yes')
+    expect(facts.getByText('XFA form').nextSibling?.textContent).toContain('does not read it')
+    expect(facts.getByText('Portfolio').nextSibling?.textContent).toBe('Yes. See Files inside.')
+    expect(facts.getByText('Signatures').nextSibling?.textContent).toContain('does not check')
+    const other = within(screen.getByTestId('pdf-facts'))
+    expect(other.queryByText('Encryption')).toBeNull()
+    expect(other.getByText('Linearized').nextSibling?.textContent).toBe('Yes')
   })
 
   // The library does not report every property or packet it could not take.
@@ -234,14 +242,14 @@ describe('DataExplorer, a PDF (#1190)', () => {
     }
     await open({ ...READING, metadata: none })
     const stated = (await screen.findByTestId('pdf-stated')).textContent
-    expect(stated).toContain('No properties were read')
-    expect(stated).toContain('No XMP was read. The file may hold some')
+    expect(stated).toContain('No properties found.')
+    expect(stated).toContain('No XMP metadata was read. The file may hold some')
     expect(screen.queryByTestId('pdf-xmp')).toBeNull()
     cleanup()
 
     await open({ ...READING, metadata: null, facts: null })
     expect((await screen.findByTestId('pdf-stated')).textContent).toContain('could not be read')
-    expect(screen.getByTestId('pdf-facts').textContent).toContain('could not be worked out')
+    expect(screen.getByTestId('pdf-facts').textContent).toContain('could not be read')
   })
 
   // A missing warning would read as none being there.
@@ -251,9 +259,7 @@ describe('DataExplorer, a PDF (#1190)', () => {
   ])('says that it did not look for scripts or actions in a PDF %s', async (_name, reading) => {
     await open(reading)
     const facts = within(await screen.findByTestId('pdf-facts'))
-    expect(facts.getByText('Scripts and actions').nextSibling?.textContent).toBe(
-      'Birdbrain did not look for any.'
-    )
+    expect(facts.getByText('Scripts and actions').nextSibling?.textContent).toBe('Not searched for')
   })
 
   it('says a PDF without text may be a scan, and lists no blank page', async () => {
@@ -278,17 +284,14 @@ describe('DataExplorer, a PDF (#1190)', () => {
     const incompletePages = Array.from({ length: 12 }, (_, n) => n + 1)
     await open({ ...READING, pageCount: 12, pages: incompletePages.map(String), incompletePages })
     await screen.findByTestId('pdf-notice')
-    expect(notices()[0]).toContain('on pages 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 2 more.')
+    expect(notices()[0]).toContain('on pages 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 2 more')
   })
 
   it('says text is incomplete, never blank or a scan, when a character map is missing', async () => {
     await open({ ...READING, pages: ['', 'Second'], missingCharacterMaps: ['UniJIS-UTF16-H'] })
-    expect(await pages()).toEqual([
-      'Page 1 of 2No text was read from this page.',
-      'Page 2 of 2Second'
-    ])
+    expect(await pages()).toEqual(['Page 1 of 2No text found on this page.', 'Page 2 of 2Second'])
     expect(notices()).toHaveLength(1)
-    expect(notices()[0]).toContain('The text is incomplete')
+    expect(notices()[0]).toContain('Some text is missing')
     expect(notices()[0]).toContain('UniJIS-UTF16-H')
     cleanup()
 
@@ -304,24 +307,24 @@ describe('DataExplorer, a PDF (#1190)', () => {
     [
       'a stop at the text limit',
       { pageCount: 9, lastPageCut: true },
-      'stops part of the way through page 2 of 9'
+      'It stops partway through page 2 of 9.'
     ],
-    ['damage on a page', { incompletePages: [2] }, 'not support, on page 2. Text there may be'],
-    ['damage when it opened the file', { repaired: true }, 'pages or text may be missing'],
+    ['damage on a page', { incompletePages: [2] }, 'Text may be missing or wrong on page 2,'],
+    ['damage when it opened the file', { repaired: true }, 'Pages or text may be missing.'],
     [
       'a property left out',
       { metadata: { ...READING.metadata!, fieldsLeftOut: true } },
-      'The metadata is incomplete'
+      'A PDF property is not shown'
     ],
     [
       'metadata cut short',
       { metadata: { ...READING.metadata!, cut: true } },
-      'The metadata is longer than this tab reads'
+      'The PDF properties are too long to show in full.'
     ],
     [
       'damage in the metadata',
       { metadata: { ...READING.metadata!, damaged: true } },
-      'The metadata may be incomplete'
+      'The PDF properties are damaged.'
     ]
   ])('says so on %s', async (_name, change, text) => {
     await open({ ...READING, ...change })
@@ -332,15 +335,15 @@ describe('DataExplorer, a PDF (#1190)', () => {
   })
 
   it.each<[StoredPdfRefusal | { status: 'password' | 'damaged' }, string]>([
-    [{ status: 'password' }, 'opens only with a password'],
-    [{ status: 'damaged' }, 'is damaged, or uses something'],
+    [{ status: 'password' }, 'needs a password, so it was not read'],
+    [{ status: 'damaged' }, 'could not be opened. It may be damaged'],
     [{ status: 'too-large', size: 104857601, limit: 104857600 }, '104,857,601 bytes'],
-    [{ status: 'changed' }, 'no longer has the SHA-256'],
+    [{ status: 'changed' }, 'does not match its recorded SHA-256'],
     [{ status: 'missing', path: 'case1/documents/doc-a.pdf' }, 'case1/documents/doc-a.pdf'],
     [{ status: 'missing', path: null }, 'No stored file is recorded'],
     [{ status: 'not-found' }, 'no longer in the Case'],
-    [{ status: 'timeout', seconds: 60 }, 'did not finish in 60 seconds'],
-    [{ status: 'crashed' }, 'stopped before it had read this PDF']
+    [{ status: 'timeout', seconds: 60 }, 'took more than 60 seconds and was stopped'],
+    [{ status: 'crashed' }, 'Reading this PDF failed.']
   ])('says why nothing shows: %o', async (refusal, text) => {
     await open(refusal)
     expect((await screen.findByRole('alert')).textContent).toContain(text)
@@ -354,7 +357,7 @@ describe('DataExplorer, a PDF (#1190)', () => {
       .mockRejectedValueOnce(new Error('EACCES: permission denied'))
       .mockResolvedValue(READING)
     window.birdbrain.exhibits.readPdf = readPdf
-    renderExplorer()
+    await openFiles()
     await selectRow('doc-a')
     expect(
       await screen.findByText('Failed to load the PDF: EACCES: permission denied')
@@ -400,13 +403,11 @@ describe('DataExplorer, the history of a PDF (#1191)', () => {
 
   it('says that no earlier version was found, and not that the PDF never changed', async () => {
     const { readPdfVersions, readPdfFiles } = await openWith(NO_VERSIONS, NO_FILES)
-    expect(section('pdf-versions').textContent).toContain('No earlier version was found')
-    expect(section('pdf-versions').textContent).toContain(
-      'does not show that the PDF never changed'
-    )
+    expect(section('pdf-versions').textContent).toContain('No earlier version found.')
+    expect(section('pdf-versions').textContent).toContain('The PDF may still have been changed')
     expect(within(section('pdf-versions')).queryAllByRole('button')).toEqual([])
-    expect(section('pdf-files').textContent).toContain('No files were found.')
-    expect(section('pdf-files').textContent).toContain('this list can be short')
+    expect(section('pdf-files').textContent).toContain('No files found')
+    expect(section('pdf-files').textContent).toContain('A PDF can hold files in other places.')
     expect(section('pdf-files').textContent).not.toContain('SHA-256')
     expect([...notes('pdf-versions-notice'), ...notes('pdf-files-notice')]).toEqual([])
     expect(readPdfVersions).toHaveBeenCalledExactlyOnceWith('case1', 'doc-a')
@@ -417,21 +418,21 @@ describe('DataExplorer, the history of a PDF (#1191)', () => {
     await openWith(TWO, NO_FILES)
     const buttons = within(section('pdf-versions')).getAllByRole('button')
     expect(buttons.map((button) => button.textContent)).toEqual([
-      'Version 3 of 3, the latestThe whole file',
+      'Version 3 of 3, latestWhole file',
       'Version 2 of 3The first 2,400 bytes of the file',
       'Version 1 of 3The first 1,200 bytes of the file'
     ])
     const pressed = () => buttons.map((button) => button.getAttribute('aria-pressed'))
     expect(pressed()).toEqual(['true', 'false', 'false'])
-    expect(section('pdf-versions').textContent).toContain('still holds 2 earlier saved versions')
+    expect(section('pdf-versions').textContent).toContain('2 earlier versions found in this file.')
     expect(screen.queryByTestId('pdf-version-scope')).toBeNull()
 
     fireEvent.click(buttons[2])
     expect(await pages()).toEqual(['Page 1 of 1Amount 100'])
     expect(pressed()).toEqual(['false', 'false', 'true'])
     const scope = screen.getByTestId('pdf-version-scope').textContent
-    expect(scope).toContain('Version 1 of 3, an earlier one: the first 1,200 bytes')
-    expect(scope).toContain('beside it are those of the latest version')
+    expect(scope).toContain('This is version 1 of 3: the first 1,200 bytes')
+    expect(scope).toContain('on the right are for the latest version')
 
     fireEvent.click(buttons[0])
     expect(await pages()).toHaveLength(2)
@@ -454,11 +455,11 @@ describe('DataExplorer, the history of a PDF (#1191)', () => {
     )
     const buttons = within(section('pdf-versions')).getAllByRole('button')
     fireEvent.click(buttons[1])
-    expect(notices()[0]).toContain('on page 1.')
+    expect(notices()[0]).toContain('on page 1,')
     fireEvent.click(buttons[2])
-    expect(screen.getByTestId('pdf-version-refused').textContent).toContain('only with a password')
+    expect(screen.getByTestId('pdf-version-refused').textContent).toContain('needs a password')
     fireEvent.click(buttons[3])
-    expect(screen.getByTestId('pdf-version-refused').textContent).toContain('could not open')
+    expect(screen.getByTestId('pdf-version-refused').textContent).toContain('could not be opened')
     expect(screen.queryAllByTestId(/^pdf-page-/)).toEqual([])
   })
 
@@ -466,12 +467,16 @@ describe('DataExplorer, the history of a PDF (#1191)', () => {
     [
       'the record breaks off with none found',
       { found: 0, versions: [], record: 'broken' },
-      "A part of the file's own record of its saves is missing or damaged, so Birdbrain cannot say " +
-        'whether the file holds another version.',
+      "The PDF's save history is damaged, so Birdbrain cannot tell if there are earlier versions.",
       0
     ],
-    ['the record breaks off', { record: 'broken' }, 'is missing or damaged', 1],
-    ['the record is too long', { record: 'limit' }, 'more saves than this tab follows', 1],
+    [
+      'the record breaks off',
+      { record: 'broken' },
+      'is damaged, so there may be more versions.',
+      1
+    ],
+    ['the record is too long', { record: 'limit' }, 'saved more times than Birdbrain follows', 1],
     [
       'the count limit was reached',
       { found: 3_000, stopped: 'count' },
@@ -481,7 +486,7 @@ describe('DataExplorer, the history of a PDF (#1191)', () => {
     [
       'the text limit was reached',
       { versions: TWO.versions.slice(0, 1), stopped: 'text' },
-      'longer than this tab reads, so only the latest 1 of 2 earlier versions is listed.',
+      'more text than Birdbrain reads, so only the latest 1 of 2 earlier versions is listed.',
       1
     ],
     [
@@ -509,24 +514,25 @@ describe('DataExplorer, the history of a PDF (#1191)', () => {
       ]
     })
     const listed = screen.getAllByTestId('pdf-file').map((file) => file.textContent)
-    const said = section('pdf-files').textContent
-    expect(said).toContain('stores and opens none of the files')
+    const said = screen.getByTestId('pdf-files-method').textContent
+    expect(said).toContain('does not store or open these files')
     // Two files under one key: one is not listed, and the other can have its size and hash.
-    expect(said).toContain('list two files under the same key, which show here as one')
-    expect(said).toContain('they can be those of the one whose name is not shown')
-    expect(listed[0]).toBe(`ledger.csv1,234 bytesSHA-256 ${sha256}`)
+    expect(said).toContain('lists two files under one key, one name shows')
+    expect(said).toContain('its size and hash can belong to the other file')
+    expect(listed[0]).toBe(`ledger.csv1.2 KBSHA-256 (computed now) ${sha256}`)
+    expect(screen.getByText('1.2 KB', { selector: 'li:first-child p' }).title).toBe('1,234 bytes')
     expect(listed[1]).toContain('(no name)In a comment on page 7')
     expect(listed[1]).toContain('size and SHA-256 may be wrong')
     expect(listed[2]).toContain('could not be read')
     expect(listed[3]).toContain('Not unpacked')
-    expect(screen.queryByText('No files were found.')).toBeNull()
+    expect(screen.queryByText(/^No files found/)).toBeNull()
   })
 
   it.each<[string, Partial<PdfFiles>, string]>([
-    ['damage was met', { damaged: true }, 'one may be missing'],
+    ['damage was met', { damaged: true }, 'a file may be missing from this list'],
     ['the count limit was reached', { cut: true, pagesLeftOut: true }, 'Only the first 0 files'],
-    ['pages were left out', { pagesLeftOut: true }, 'Not every page was looked at'],
-    ['the size limit was reached', { stopped: 'size' }, 'more bytes than this tab unpacks'],
+    ['pages were left out', { pagesLeftOut: true }, 'Not every page was searched'],
+    ['the size limit was reached', { stopped: 'size' }, 'larger than Birdbrain unpacks'],
     ['the time was up', { stopped: 'time' }, 'took too long']
   ])('says so for the files when %s', async (_name, change, sentence) => {
     await openWith(NO_VERSIONS, { ...NO_FILES, ...change })
@@ -536,8 +542,8 @@ describe('DataExplorer, the history of a PDF (#1191)', () => {
 
   it('keeps the text and the other section when a read is refused or fails', async () => {
     await openWith({ status: 'timeout', seconds: 60 }, { status: 'crashed' })
-    expect(section('pdf-versions').textContent).toContain('did not finish in 60 seconds')
-    expect(section('pdf-files').textContent).toContain('stopped before it had read')
+    expect(section('pdf-versions').textContent).toContain('took more than 60 seconds')
+    expect(section('pdf-files').textContent).toContain('Reading this PDF failed.')
     expect(await pages()).toHaveLength(2)
     cleanup()
 

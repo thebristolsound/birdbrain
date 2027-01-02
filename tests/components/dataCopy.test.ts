@@ -57,7 +57,7 @@ describe('copyDigest', () => {
     expect(writeText).toHaveBeenCalledExactlyOnceWith(stored)
     expect(notifySuccess).not.toHaveBeenCalled()
     expect(notifyWarn).toHaveBeenCalledExactlyOnceWith(
-      "Copied the stored SHA-256 (not anchored), but it isn't a 64-character hex digest"
+      'Copied the stored SHA-256 (not anchored), but it is not a valid SHA-256'
     )
   })
 
@@ -79,7 +79,7 @@ describe('copyDigest', () => {
     await copyDigest('not a hash', 'previous hash')
 
     expect(notifyError).toHaveBeenCalledOnce()
-    expect(notifyError.mock.calls[0][0]).toBe("Couldn't copy the previous hash to your clipboard")
+    expect(notifyError.mock.calls[0][0]).toBe("Couldn't copy the previous hash")
     expect(notifyWarn).not.toHaveBeenCalled()
     expect(notifySuccess).not.toHaveBeenCalled()
   })

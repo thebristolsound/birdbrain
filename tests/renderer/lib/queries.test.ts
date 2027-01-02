@@ -49,7 +49,6 @@ import {
   extractedDataCategoriesQueryOptions,
   extractedDataSubcategoriesQueryOptions,
   extractedDataItemsQueryOptions,
-  extractedDataCountQueryOptions,
   extractedDataSearchQueryOptions,
   useExtractedDataMutations
 } from '@renderer/lib/api/extractedData'
@@ -276,8 +275,6 @@ describe('queryOptions queryFns', () => {
     expect(api.extractedData.subcategories).toHaveBeenCalledWith('c1', 'ioc')
     await extractedDataItemsQueryOptions('c1', 'ioc', 'email').queryFn?.({} as never)
     expect(api.extractedData.items).toHaveBeenCalledWith('c1', 'ioc', 'email')
-    await extractedDataCountQueryOptions('c1').queryFn?.({} as never)
-    expect(api.extractedData.count).toHaveBeenCalledWith('c1')
     expect(extractedDataSubcategoriesQueryOptions('c1', '').enabled).toBe(false)
     expect(extractedDataItemsQueryOptions('c1', 'ioc', '').enabled).toBe(false)
     await extractedDataSearchQueryOptions('c1', 'gmail').queryFn?.({} as never)
@@ -462,7 +459,6 @@ describe('the reads a delete or a copy of a Capture makes old', () => {
     extractedCategories: queryKeys.extractedDataCategories(caseId),
     extractedSubcategories: queryKeys.extractedDataSubcategories(caseId, 'links'),
     extractedItems: queryKeys.extractedDataItems(caseId, 'links', 'internal'),
-    extractedCount: queryKeys.extractedDataCount(caseId),
     extractedSearch: queryKeys.extractedDataSearch(caseId, 'ferry'),
     search: queryKeys.search(caseId, 'ferry'),
     fieldSearch: queryKeys.fieldSearch(caseId, 'ferry')

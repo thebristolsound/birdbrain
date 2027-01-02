@@ -1121,8 +1121,11 @@ test.describe('Annotations on an image Exhibit', () => {
     const onDisk = await readFile(join(storage.storageRoot, image.path!))
     expect(createHash('sha256').update(onDisk).digest('hex')).toBe(digest)
     await page.getByTestId('row-verify').click()
-    await openNode(page, 'integrity-exceptions')
-    await expect(page.getByTestId('bucket-verified')).toHaveText('1 matched when last checked')
+    await expect(page.locator('[data-testid^="last-check-"]')).toHaveText('Matched')
+    await openNode(page, 'summary')
+    await expect(page.getByTestId('summary-no-problems')).toHaveText(
+      'The Exhibit in this Case matched its recorded hash when last checked.'
+    )
   })
 
   // #2540, #2548: the note of a pin on an image is a Note in the Case, and leads back to the pin.

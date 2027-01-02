@@ -2,14 +2,28 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ManifestLedgerView, ManifestLedgerTab } from '@renderer/components/data/ManifestLedger'
+import type { ManifestEntry } from '@shared/schemas'
 import { fakeBridge } from '../renderer/fakeBridge'
-import { AR, members, snapshot, REVOKE, MERGE_31 } from './sharingFixtures'
+import { AR, members, snapshot, REVOKE, MERGE_31, stamp } from './sharingFixtures'
 
 afterEach(cleanup)
 
+const EXCLUDE_32: Extract<ManifestEntry, { type: 'exclude' }> = {
+  ...stamp,
+  type: 'exclude',
+  timestamp: MERGE_31.timestamp,
+  index: 32,
+  exhibitId: 'ex-1',
+  authorInstallationId: 'inst-ar'
+}
+
 function setup(tab = false, broken = false) {
   fakeBridge({ sharing: { getMembers: vi.fn(async () => members()) } })
-  const state = snapshot([REVOKE, { ...MERGE_31, timestamp: '2026-08-01T00:00:00Z' }])
+  const state = snapshot([
+    REVOKE,
+    { ...MERGE_31, timestamp: '2026-08-01T00:00:00Z' },
+    ...(tab ? [EXCLUDE_32] : [])
+  ])
   if (broken) state.chain = { valid: false, brokenAt: 30, reason: 'signature mismatch' }
   const actions = { onShowTarget: vi.fn(), onCopyHash: vi.fn() }
   const client = new QueryClient()
@@ -47,17 +61,17 @@ describe('Shared Case ledger', () => {
 
   it('defaults to chain order, identifies the writer and keeps the snapshot verdict', async () => {
     setup(false, true)
-    await screen.findByRole('button', { name: 'AR · 2' })
-    expect(screen.getByText('Actor')).toBeTruthy()
-    expect(await within(screen.getByTestId('ledger-row-30')).findByText('AR')).toBeTruthy()
-    expect(screen.getByTestId('chain-verdict').textContent).toContain('Chain broken')
-    expect(screen.queryByText('Verified chain · Seq is the entry index')).toBeNull()
-    expect(screen.getByText("Shows this installation's chain only.")).toBeTruthy()
+    await within(screen.getByTestId('ledger-row-31')).findByText('AR')
+    expect(screen.getByText('By')).toBeTruthy()
+    expect(within(screen.getByTestId('ledger-row-30')).getByText('AR')).toBeTruthy()
+    expect(screen.getByTestId('chain-verdict').textContent).toBe(
+      'Manifest check failed at entry 30: signature mismatch'
+    )
     expect(
       screen.getByText(
-        'The verdict above covers this installation’s chain only. It does not check other ' +
-          'members’ chain files or the states merge entries name, and it does not show who sat ' +
-          'at a member’s machine.'
+        'This list and its check cover this installation’s Manifest only. They do not cover ' +
+          'other members’ Manifests or the states that sync entries name, and do not show who ' +
+          'used a member’s computer.'
       )
     ).toBeTruthy()
     expect(screen.getAllByTestId(/ledger-row-\d/).map((row) => row.dataset.entryType)).toEqual([
@@ -66,36 +80,40 @@ describe('Shared Case ledger', () => {
     ])
   })
 
-  it('says why a broken chain lists no signers', async () => {
+  it('says why a Manifest that failed its check lists no signing keys', async () => {
     setup(false, true)
-    await screen.findByRole('button', { name: 'AR · 2' })
-    expect(screen.getByTestId('chain-verdict').textContent).toContain('Chain broken')
+    await within(screen.getByTestId('ledger-row-31')).findByText('AR')
+    fireEvent.click(screen.getByTestId('ledger-technical'))
     expect(screen.getByTestId('ledger-signers').textContent).toBe(
-      'Signers are listed only for an intact chain.'
+      'Signing keys are listed only when the Manifest check passes.'
     )
     expect(screen.queryAllByTestId('ledger-signer')).toHaveLength(0)
   })
 
   it('sorts the secondary timeline by asserted time and prefixes sequence values', async () => {
     setup()
-    await screen.findByRole('button', { name: 'AR · 2' })
-    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }))
+    await within(screen.getByTestId('ledger-row-31')).findByText('AR')
+    fireEvent.click(screen.getByRole('button', { name: 'By time' }))
     expect(
-      screen.getByText('Ordered by asserted time, which verification does not check')
+      screen.getByText(
+        'Times are as written by this installation. The Manifest check does not test them.'
+      )
     ).toBeTruthy()
     expect(screen.getAllByTestId(/ledger-row-\d/).map((row) => row.dataset.entryType)).toEqual([
       'merge',
       'member-revoke'
     ])
-    expect(within(screen.getByTestId('ledger-row-31')).getByText('AR·0031')).toBeTruthy()
+    expect(within(screen.getByTestId('ledger-row-31')).getByText('AR·31')).toBeTruthy()
   })
 
-  it('keeps target and hash actions on the per-Exhibit ledger', async () => {
+  it('lists only the entries of the file in its tab, with their target and hash actions', async () => {
     const { actions } = setup(true)
-    await screen.findByRole('button', { name: 'AR · 2' })
-    const row = screen.getByTestId('ledger-row-31')
+    await within(screen.getByTestId('ledger-row-32')).findByText('AR')
+    expect(screen.queryByTestId('ledger-row-31')).toBeNull()
+    const row = screen.getByTestId('ledger-row-32')
     fireEvent.keyDown(row, { key: 'Enter' })
-    expect(actions.onShowTarget).toHaveBeenCalledWith(expect.objectContaining({ index: 31 }))
+    expect(actions.onShowTarget).toHaveBeenCalledWith(expect.objectContaining({ index: 32 }))
+    fireEvent.click(screen.getByTestId('ledger-technical'))
     fireEvent.click(within(row).getByRole('button', { name: 'e' }))
     expect(actions.onCopyHash).toHaveBeenCalledWith('e', 'entry hash')
     expect(actions.onShowTarget).toHaveBeenCalledTimes(1)

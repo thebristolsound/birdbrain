@@ -13,7 +13,7 @@ export async function copyValue(value: string, label: string): Promise<void> {
     await navigator.clipboard.writeText(value)
     notify.success(`Copied ${label}`)
   } catch (cause) {
-    notify.error(`Couldn't copy the ${label} to your clipboard`, { cause })
+    notify.error(`Couldn't copy the ${label}`, { cause })
   }
 }
 
@@ -30,8 +30,8 @@ export async function copyDigest(value: string, label: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(value)
     if (SHA256_HEX.test(value)) notify.success(`Copied ${label}`)
-    else notify.warn(`Copied the stored ${label}, but it isn't a 64-character hex digest`)
+    else notify.warn(`Copied the stored ${label}, but it is not a valid SHA-256`)
   } catch (cause) {
-    notify.error(`Couldn't copy the ${label} to your clipboard`, { cause })
+    notify.error(`Couldn't copy the ${label}`, { cause })
   }
 }

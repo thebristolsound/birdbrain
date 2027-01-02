@@ -137,9 +137,9 @@ describe.each(['capture', 'exhibit'] as const)('method facts after %s verificati
           'Chain check failed'
         )
       )
-      await within(boundTls).findByText('Reading the signed record…')
+      await within(boundTls).findByText('Reading the Manifest entry…')
       expect(within(section).getByTestId('capture-method-summary').textContent).toBe(
-        'Reading the signed record…'
+        'Reading the Manifest entry…'
       )
       expect(within(section).queryByTestId('capture-method-body')).toBeNull()
       expect(within(boundTls).queryByTestId('bound-tls-details')).toBeNull()
@@ -154,7 +154,7 @@ describe.each(['capture', 'exhibit'] as const)('method facts after %s verificati
       if (outcome === 'withheld') resolveRead({ status: 'withheld' })
       else rejectRead(new Error('signed record unavailable'))
       const message =
-        outcome === 'withheld' ? WITHHELD_WORDING : 'The signed record could not be read.'
+        outcome === 'withheld' ? WITHHELD_WORDING : 'The Manifest entry could not be read.'
       await within(section).findByText(message)
       await within(boundTls).findByText(message)
       await within(other).findByText(message)

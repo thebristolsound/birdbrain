@@ -8,7 +8,6 @@ import type {
 } from '@shared/types'
 import {
   adapterName,
-  adapterShortName,
   filterCounts,
   heldLabel,
   offersRecording,
@@ -16,6 +15,7 @@ import {
   readsAsToolReport,
   recordRows,
   refusalReason,
+  reportName,
   selectedAddresses,
   toolReportOutcome,
   unrecordedReason
@@ -77,8 +77,27 @@ describe('readsAsToolReport (decision 1: attachments only, as at commit)', () =>
 
 describe('adapter labels', () => {
   it('name the tool, then the id and version as the Derivation name will', () => {
-    expect(adapterName(MAIGRET)).toBe('Maigret adapter maigret-ndjson.v1')
-    expect(adapterShortName({ ...SHERLOCK, version: 3 })).toBe('Sherlock sherlock-csv.v3')
+    expect(adapterName(MAIGRET)).toBe('Maigret reader maigret-ndjson.v1')
+  })
+
+  it('name a report by its tool and how many records it lists', () => {
+    const report = (count: number) =>
+      reportName({
+        ok: true,
+        adapter: SHERLOCK,
+        records: Array.from({ length: count }, () => ({
+          site: 'harborboard.example',
+          address: null,
+          identifier: null,
+          similar: null,
+          line: 1
+        }))
+      })
+    expect([0, 1, 1200].map(report)).toEqual([
+      'Sherlock report, 0 records',
+      'Sherlock report, 1 record',
+      'Sherlock report, 1,200 records'
+    ])
   })
 })
 
@@ -89,23 +108,23 @@ describe('toolReportOutcome (decision 3)', () => {
     toolReportOutcome(result, { entity: 'staged-file', sizeBytes })
   const outcome = (result: StagingToolReportResult) => arrivedAt(ARRIVED, result)
 
-  it('puts a file no adapter recognized in Properties, with its reason', () => {
+  it('puts a file no adapter recognized in Details, with its reason', () => {
     expect(outcome(refused('empty-file'))).toEqual({
       place: 'properties',
-      reason: 'The file is empty, so no tool can be told from it.'
+      reason: 'The file is empty.'
     })
     expect(outcome(refused('unknown-format'))).toEqual({
       place: 'properties',
-      reason: "Birdbrain reads Maigret's NDJSON report and Sherlock's CSV report."
+      reason: 'Birdbrain reads Maigret NDJSON reports and Sherlock CSV reports.'
     })
   })
 
   // Known-answer: main answers the size limit before it compares hashes, so the recorded size
   // tells a file that arrived too large from one that grew after it arrived.
-  it('puts a file that arrived over the size limit in Properties, and one that grew past it in the tab as changed', () => {
+  it('puts a file that arrived over the size limit in Details, and one that grew past it in the tab as changed', () => {
     const tooLarge = {
       place: 'properties',
-      reason: 'The file is over 32 MB, the limit for a tool report.'
+      reason: 'The file is over the 32 MB limit for tool reports.'
     }
     const changed = {
       place: 'refused',
@@ -120,15 +139,15 @@ describe('toolReportOutcome (decision 3)', () => {
   it('puts a claimed file’s refusal in the tab, with its reason', () => {
     expect(outcome(refused('invalid-record', 214))).toEqual({
       place: 'refused',
-      reason: 'The adapter that claims this file could not read line 214.'
+      reason: 'Line 214 could not be read.'
     })
     expect(outcome(refused('ambiguous-format'))).toEqual({
       place: 'refused',
-      reason: 'More than one adapter claims this file.'
+      reason: 'The file matches more than one report format.'
     })
     expect(outcome(refused('record-limit'))).toEqual({
       place: 'refused',
-      reason: 'The report holds more than 25,000 records, the limit for one reading.'
+      reason: 'The report has more than 25,000 records, the limit.'
     })
   })
 
@@ -141,11 +160,11 @@ describe('toolReportOutcome (decision 3)', () => {
     })
     expect(pool('missing')).toEqual({
       place: 'refused',
-      reason: 'The stored file is gone, so it cannot be checked against its recorded hash.'
+      reason: 'The stored file is not on disk.'
     })
     expect(pool('not_found')).toEqual({
       place: 'refused',
-      reason: 'The file is no longer in the Staging Pool.'
+      reason: 'This file is no longer uncommitted. It may have been committed or discarded.'
     })
   })
 
@@ -160,7 +179,7 @@ describe('toolReportOutcome (decision 3)', () => {
 
   it('words a bad line with no line number', () => {
     expect(refusalReason({ kind: 'invalid-record', message: 'x' })).toBe(
-      'The adapter that claims this file could not read one of its lines.'
+      'A line in the file could not be read.'
     )
   })
 })
@@ -173,18 +192,14 @@ describe('toolReportOutcome of a committed file', () => {
 
   it.each([
     ['changed', 'refused', 'The stored file does not match its recorded hash.'],
-    [
-      'missing',
-      'refused',
-      'The stored file is gone, so it cannot be checked against its recorded hash.'
-    ],
+    ['missing', 'refused', 'The stored file is not on disk.'],
     ['not_found', 'refused', 'This Exhibit is no longer in the Case.'],
     ['unverified', 'properties', 'The Manifest does not confirm this file.'],
     [
       'unsupported',
       'properties',
-      'The Manifest holds an entry from a newer version of Birdbrain, so this file could not be ' +
-        'checked.'
+      'This file could not be checked. The Manifest has an entry from a newer version of ' +
+        'Birdbrain.'
     ]
   ] as const)('puts %s in its place, %s, with its reason', (refusal, place, reason) => {
     expect(outcome({ status: 'refused', reason: refusal })).toEqual({
@@ -196,13 +211,10 @@ describe('toolReportOutcome of a committed file', () => {
   it.each([
     [
       'list-changed',
-      'The recorded list does not match its hash in the Manifest, so it is not shown.'
+      'The stored list does not match its hash in the Manifest, so it is not shown.'
     ],
-    ['list-missing', 'The recorded list is not on disk, so it is not shown.'],
-    [
-      'list-unreadable',
-      'The recorded list is in a form this version of Birdbrain does not read, so it is not shown.'
-    ]
+    ['list-missing', 'The stored list is not on disk.'],
+    ['list-unreadable', 'This version of Birdbrain cannot read the stored list.']
   ] as const)('shows no list for a recorded one that is %s', (refusal, reason) => {
     expect(outcome({ status: 'refused', reason: refusal })).toEqual({ place: 'unshown', reason })
   })
@@ -220,7 +232,7 @@ describe('toolReportOutcome of a committed file', () => {
     expect(outcome(preview(refused('unknown-format'))).place).toBe('properties')
     expect(outcome(preview(refused('invalid-record', 214)))).toEqual({
       place: 'refused',
-      reason: 'The adapter that claims this file could not read line 214.'
+      reason: 'Line 214 could not be read.'
     })
   })
 
@@ -228,7 +240,7 @@ describe('toolReportOutcome of a committed file', () => {
   it('says a file over the size limit was committed over it', () => {
     expect(outcome(preview(refused('size-limit')))).toEqual({
       place: 'properties',
-      reason: 'The file is over 32 MB, the limit for a tool report.'
+      reason: 'The file is over the 32 MB limit for tool reports.'
     })
   })
 
@@ -265,10 +277,10 @@ describe('Read as tool report (frame 7)', () => {
     ).toBe(false)
   })
 
-  it('has a line in Properties beside it', () => {
+  it('has a line in Details beside it', () => {
     const reading = { kind: 'preview', recording: 'possible' } as const
     const list = { place: 'list', report, reading } as const
-    expect(propertiesLine(list, true)).toBe('The list of this report is not recorded.')
+    expect(propertiesLine(list, true)).toBe("This report's list is not stored.")
     expect(propertiesLine(list, false)).toBeUndefined()
     expect(propertiesLine({ place: 'refused', reason: 'Why.' }, true)).toBe(
       'Not read as a tool report. Why.'
@@ -287,7 +299,7 @@ describe('Read as tool report (frame 7)', () => {
     ],
     [
       { status: 'unrecorded', reason: 'other-member' },
-      'Only the installation that added this Exhibit can record a reading.'
+      'Only the member who added this file can store its list.'
     ],
     [
       { status: 'unrecorded', reason: 'exhibit-unconfirmed' },
@@ -295,10 +307,10 @@ describe('Read as tool report (frame 7)', () => {
     ],
     [
       { status: 'unrecorded', reason: 'already-recorded' },
-      'A reading by this adapter is in the Manifest already.'
+      'A list from this reader version is already stored.'
     ],
-    [{ status: 'unrecorded', reason: 'failed' }, 'An error stopped it, and the log names it.'],
-    [{ status: 'unchecked', reason: 'failed' }, 'An error stopped it, and the log names it.'],
+    [{ status: 'unrecorded', reason: 'failed' }, 'An error occurred. See the log.'],
+    [{ status: 'unchecked', reason: 'failed' }, 'An error occurred. See the log.'],
     [{ status: 'unchecked', reason: 'not_found' }, 'This Exhibit is no longer in the Case.'],
     [
       { status: 'unchecked', reason: 'changed' },
@@ -306,7 +318,7 @@ describe('Read as tool report (frame 7)', () => {
     ],
     [
       { status: 'unread', refusal: { kind: 'invalid-record', message: 'x', line: 4 } },
-      'The adapter that claims this file could not read line 4.'
+      'Line 4 could not be read.'
     ]
   ])('gives the reason of %o', (result, reason) => {
     expect(unrecordedReason(result)).toBe(reason)

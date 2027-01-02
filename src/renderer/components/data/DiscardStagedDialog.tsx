@@ -44,9 +44,10 @@ export function DiscardStagedDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent onClose={() => onOpenChange(false)} data-testid="discard-staged-dialog">
         <DialogHeader>
-          <DialogTitle>Discard &lsquo;{file.name}&rsquo; from the pool?</DialogTitle>
+          <DialogTitle>Discard {file.name}?</DialogTitle>
           <DialogDescription>
-            Never anchored, so the Manifest keeps no record of it. This cannot be undone.
+            This deletes Birdbrain&rsquo;s copy of the file. The Manifest will have no record that
+            it was added. You cannot undo this.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
@@ -63,7 +64,7 @@ export function DiscardStagedDialog({
             disabled={discard.isPending}
             onClick={() => void handleDiscard()}
           >
-            {discard.isPending ? 'Discarding…' : 'Discard'}
+            {discard.isPending ? 'Discarding…' : 'Discard file'}
           </Button>
         </DialogFooter>
       </DialogContent>

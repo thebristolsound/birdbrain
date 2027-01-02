@@ -261,8 +261,8 @@ export interface NodeMenuTarget {
   nodeKey: string
   label: string
   hasChildren: boolean
-  // Whether any Exhibit sits under this node, for Verify.
-  hasExhibits: boolean
+  // How many Exhibits the node lists, for Verify.
+  exhibitCount: number
   actions: {
     showOnly: () => void
     expandBelow: () => void
@@ -725,9 +725,9 @@ export function tagMenuEntries(target: TagMenuTarget): MenuEntry[] {
 /**
  * Exhibit and Derived File rows on the Data screen (#1151, X38).
  *
- * Open in viewer accelerates Enter on the focused row (and a double-click);
- * the two copies and Save a copy accelerate buttons on the Properties tab; Verify
- * accelerates the strip's Verify button. A Derived File opens its parent,
+ * Open in Captures accelerates Enter on the focused row (and a double-click);
+ * the two copies and Save a copy accelerate buttons on the Details tab; Verify
+ * accelerates the details' Verify button. A Derived File opens its parent,
  * because it has no viewer of its own; a non-Capture Exhibit opens nothing
  * yet and the item says so rather than vanishing.
  */
@@ -736,7 +736,7 @@ export function exhibitMenuEntries(target: ExhibitMenuTarget): MenuEntry[] {
   return [
     {
       id: 'exhibit-open',
-      label: entity === 'derived-file' ? 'Open parent in viewer' : 'Open in viewer',
+      label: entity === 'derived-file' ? 'Open its Capture' : 'Open in Captures',
       icon: Eye,
       shortcut: 'Enter',
       disabled: !canOpen,
@@ -751,7 +751,7 @@ export function exhibitMenuEntries(target: ExhibitMenuTarget): MenuEntry[] {
     },
     {
       id: 'exhibit-copy-path',
-      label: 'Copy relative path',
+      label: 'Copy stored path',
       icon: Clipboard,
       disabled: !hasPath,
       run: actions.copyPath
@@ -765,7 +765,7 @@ export function exhibitMenuEntries(target: ExhibitMenuTarget): MenuEntry[] {
     },
     {
       id: 'exhibit-verify',
-      label: 'Verify',
+      label: entity === 'derived-file' ? 'Verify its Exhibit' : 'Verify',
       icon: ShieldCheck,
       separatorBefore: true,
       run: actions.verify
@@ -773,22 +773,27 @@ export function exhibitMenuEntries(target: ExhibitMenuTarget): MenuEntry[] {
   ]
 }
 
+/** What a button that verifies a list of Exhibits says. */
+export function verifyCountLabel(count: number): string {
+  return `Verify ${count.toLocaleString()} ${count === 1 ? 'Exhibit' : 'Exhibits'}`
+}
+
 /**
- * Tree nodes on the Data screen. Show only this is the click; Expand and
+ * Tree nodes on the Data screen. Show is the click; Expand and
  * Collapse below are Shift+click on the twist; Verify is the pane header's
- * Verify listed over the rows the node would list, so a typed search narrows
- * both. On Integrity Exceptions the header's Verify all covers every anchored
- * Exhibit and this covers only the exceptions listed. An item the node cannot
- * take is left out rather than greyed, and a node with nothing beyond Show only
- * this gets no menu at all (`useDataContextMenu`): a menu that only repeats the
+ * Verify over the rows the node would list, so a typed search narrows
+ * both. On Problems the header's Verify all covers every Exhibit and this
+ * covers only the ones listed. An item the node cannot
+ * take is left out rather than greyed, and a node with nothing beyond Show
+ * gets no menu at all (`useDataContextMenu`): a menu that only repeats the
  * click is noise.
  */
 export function nodeMenuEntries(target: NodeMenuTarget): MenuEntry[] {
-  const { actions, hasChildren, hasExhibits } = target
+  const { actions, hasChildren, exhibitCount } = target
   const entries: MenuEntry[] = [
     {
       id: 'node-show-only',
-      label: 'Show only this',
+      label: 'Show',
       icon: Target,
       shortcut: 'Enter',
       run: actions.showOnly
@@ -798,23 +803,23 @@ export function nodeMenuEntries(target: NodeMenuTarget): MenuEntry[] {
     entries.push(
       {
         id: 'node-expand-below',
-        label: 'Expand below',
+        label: 'Expand all',
         icon: ChevronsUpDown,
         separatorBefore: true,
         run: actions.expandBelow
       },
       {
         id: 'node-collapse-below',
-        label: 'Collapse below',
+        label: 'Collapse all',
         icon: ChevronsDownUp,
         run: actions.collapseBelow
       }
     )
   }
-  if (hasExhibits) {
+  if (exhibitCount > 0) {
     entries.push({
       id: 'node-verify',
-      label: 'Verify',
+      label: verifyCountLabel(exhibitCount),
       icon: ShieldCheck,
       separatorBefore: true,
       run: actions.verify
@@ -824,9 +829,9 @@ export function nodeMenuEntries(target: NodeMenuTarget): MenuEntry[] {
 }
 
 /**
- * Pooled rows in the Staging group. Commit and Discard are the row's inline
+ * Pooled rows under Uncommitted files. Commit and Discard are the row's inline
  * buttons; Discard confirms through the same dialog either way. The copied
- * hash is labelled not anchored (X38): a pooled file's digest names bytes the
+ * hash is announced as an uncommitted file's (X38): a pooled file's digest names bytes the
  * chain does not cover, and a paste that read as evidence would be wrong.
  */
 export function stagedMenuEntries(target: StagedMenuTarget): MenuEntry[] {
@@ -834,7 +839,7 @@ export function stagedMenuEntries(target: StagedMenuTarget): MenuEntry[] {
   return [
     {
       id: 'staged-commit',
-      label: 'Commit to the chain',
+      label: 'Commit',
       icon: Check,
       run: actions.commit
     },
@@ -847,7 +852,7 @@ export function stagedMenuEntries(target: StagedMenuTarget): MenuEntry[] {
     },
     {
       id: 'staged-copy-hash',
-      label: 'Copy SHA-256 (not anchored)',
+      label: 'Copy SHA-256',
       icon: Hash,
       separatorBefore: true,
       run: actions.copyHash
@@ -1099,22 +1104,22 @@ export function entityMenuHeader(target: EntityMenuTarget): MenuHeader {
       return {
         icon: FileText,
         title: target.name,
-        subtitle: target.entity === 'derived-file' ? 'derived file' : 'exhibit',
-        ariaLabel: `Exhibit actions: ${target.name}`
+        subtitle: target.entity === 'derived-file' ? 'made by Birdbrain' : 'Exhibit',
+        ariaLabel: `Actions for ${target.name}`
       }
     case 'node':
       return {
         icon: Folder,
         title: target.label,
-        subtitle: 'node',
-        ariaLabel: `Node actions: ${target.label}`
+        subtitle: '',
+        ariaLabel: `Actions for ${target.label}`
       }
     case 'staged':
       return {
         icon: FileText,
         title: target.name,
-        subtitle: 'pooled · not anchored',
-        ariaLabel: `Pooled file actions: ${target.name}`
+        subtitle: 'not committed',
+        ariaLabel: `Actions for ${target.name}`
       }
   }
 }

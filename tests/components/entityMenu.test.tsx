@@ -511,7 +511,7 @@ describe('data screen kinds', () => {
       nodeKey: 'kind:capture',
       label: 'Captures',
       hasChildren: true,
-      hasExhibits: true,
+      exhibitCount: 3,
       actions: { showOnly: vi.fn(), expandBelow: vi.fn(), collapseBelow: vi.fn(), verify: vi.fn() },
       ...overrides
     }
@@ -532,13 +532,13 @@ describe('data screen kinds', () => {
     return entry
   }
 
-  it('exhibit: Open in viewer, Copy SHA-256, Copy relative path, Save a copy, Verify — and nothing else', () => {
+  it('exhibit: Open in Captures, Copy SHA-256, Copy stored path, Save a copy, Verify — and nothing else', () => {
     const target = exhibitTarget()
     const entries = exhibitMenuEntries(target)
     expect(labels(entries)).toEqual([
-      'Open in viewer',
+      'Open in Captures',
       'Copy SHA-256',
-      'Copy relative path',
+      'Copy stored path',
       'Save a copy…',
       'Verify'
     ])
@@ -555,26 +555,27 @@ describe('data screen kinds', () => {
     expect(entityMenuEntries(target)).toEqual(entries)
   })
 
-  it('exhibit: a Derived File opens its parent, and a kind with no viewer cannot open', () => {
+  it('exhibit: a made file opens its Capture and verifies its Exhibit, and a file that is no Capture cannot open', () => {
     const derived = exhibitMenuEntries(exhibitTarget({ entity: 'derived-file' }))
-    expect(derived[0].label).toBe('Open parent in viewer')
+    expect(derived[0].label).toBe('Open its Capture')
+    expect(derived[4].label).toBe('Verify its Exhibit')
     const attachment = exhibitMenuEntries(exhibitTarget({ canOpen: false }))
     expect((attachment[0] as MenuAction).disabled).toBe(true)
-    // No stored path, nothing to copy: the item is off, like the Properties button.
+    // No stored path, nothing to copy: the item is off, like the button in the details.
     const pathless = exhibitMenuEntries(exhibitTarget({ hasPath: false }))
     expect((pathless[2] as MenuAction).disabled).toBe(true)
     const uncopied = exhibitMenuEntries(exhibitTarget({ canSaveCopy: false }))
     expect((uncopied[3] as MenuAction).disabled).toBe(true)
     expect(entityMenuHeader(exhibitTarget({ entity: 'derived-file' }))).toMatchObject({
-      subtitle: 'derived file',
-      ariaLabel: 'Exhibit actions: Example page'
+      subtitle: 'made by Birdbrain',
+      ariaLabel: 'Actions for Example page'
     })
   })
 
-  it('node: Show only this, Expand below, Collapse below, Verify, with the last three left out where they do not apply', () => {
+  it('node: Show, Expand all, Collapse all, Verify, with the last three left out where they do not apply', () => {
     const target = nodeTarget()
     const entries = nodeMenuEntries(target)
-    expect(labels(entries)).toEqual(['Show only this', 'Expand below', 'Collapse below', 'Verify'])
+    expect(labels(entries)).toEqual(['Show', 'Expand all', 'Collapse all', 'Verify 3 Exhibits'])
     run(entries, 'node-show-only')
     run(entries, 'node-expand-below')
     run(entries, 'node-collapse-below')
@@ -586,29 +587,26 @@ describe('data screen kinds', () => {
 
     // Nothing is greyed: an item the node cannot take is not offered.
     expect(labels(nodeMenuEntries(nodeTarget({ hasChildren: false })))).toEqual([
-      'Show only this',
-      'Verify'
+      'Show',
+      'Verify 3 Exhibits'
     ])
-    expect(labels(nodeMenuEntries(nodeTarget({ hasExhibits: false })))).toEqual([
-      'Show only this',
-      'Expand below',
-      'Collapse below'
+    expect(labels(nodeMenuEntries(nodeTarget({ exhibitCount: 0 })))).toEqual([
+      'Show',
+      'Expand all',
+      'Collapse all'
     ])
-    expect(labels(nodeMenuEntries(nodeTarget({ hasChildren: false, hasExhibits: false })))).toEqual(
-      ['Show only this']
-    )
+    expect(labels(nodeMenuEntries(nodeTarget({ hasChildren: false, exhibitCount: 0 })))).toEqual([
+      'Show'
+    ])
+    expect(nodeMenuEntries(nodeTarget({ exhibitCount: 1 })).at(-1)?.label).toBe('Verify 1 Exhibit')
     expect(nodeMenuEntries(nodeTarget()).some((e) => (e as MenuAction).disabled)).toBe(false)
-    expect(entityMenuHeader(nodeTarget())).toMatchObject({ ariaLabel: 'Node actions: Captures' })
+    expect(entityMenuHeader(nodeTarget())).toMatchObject({ ariaLabel: 'Actions for Captures' })
   })
 
-  it('staged: Commit, Discard (confirmed), Copy SHA-256 labelled not anchored', () => {
+  it('staged: Commit, Discard (confirmed), Copy SHA-256', () => {
     const target = stagedTarget()
     const entries = stagedMenuEntries(target)
-    expect(labels(entries)).toEqual([
-      'Commit to the chain',
-      'Discard…',
-      'Copy SHA-256 (not anchored)'
-    ])
+    expect(labels(entries)).toEqual(['Commit', 'Discard…', 'Copy SHA-256'])
     expect((entries[1] as MenuAction).danger).toBe(true)
     run(entries, 'staged-commit')
     run(entries, 'staged-discard')
@@ -617,8 +615,8 @@ describe('data screen kinds', () => {
     expect(target.actions.discard).toHaveBeenCalledOnce()
     expect(target.actions.copyHash).toHaveBeenCalledOnce()
     expect(entityMenuHeader(target)).toMatchObject({
-      subtitle: 'pooled · not anchored',
-      ariaLabel: 'Pooled file actions: report.pdf'
+      subtitle: 'not committed',
+      ariaLabel: 'Actions for report.pdf'
     })
   })
 

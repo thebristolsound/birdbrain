@@ -5,6 +5,7 @@ import type { ExhibitCitationRule } from '@shared/exhibitCitation'
 import {
   describeSigner,
   entryNames,
+  eventName,
   formatSeq,
   rowsNaming,
   summarizeVerdict,
@@ -172,28 +173,28 @@ describe('toLedgerRows', () => {
       UNSHARED
     )
     expect(rows.map((r) => [r.index, r.type, r.target])).toEqual([
-      [0, 'capture', 'cap-a · https://example.com/page'],
-      [1, 'timestamp', 'hash aaaaaaaaaaaa'],
+      [0, 'capture', 'https://example.com/page'],
+      [1, 'timestamp', 'Hash aaaaaaaaaaaa'],
       [2, 'exhibit', 'Exhibit 2 · bundle.zip'],
-      [3, 'derivation', 'thumbnail of cap-a'],
-      [4, 'renumber', '1 assignment'],
+      [3, 'derivation', 'Thumbnail from cap-a'],
+      [4, 'renumber', '1 Exhibit'],
       [5, 'unreadable', 'Entry does not match the manifest schema'],
       [6, 'deletion', 'cap-gone · pipeline-test'],
-      [7, 'export', 'package 111111111111 · 2 selected · working copy'],
-      [8, 'archive-export', 'archive 222222222222'],
-      [9, 'import', 'from case case-src']
+      [7, 'export', 'Package 111111111111 · 2 selected · Working Copy'],
+      [8, 'archive-export', 'Archive 222222222222'],
+      [9, 'import', 'From Case case-src']
     ])
     // The wording that flips per field: an unstamped timestamp, a case-scoped
     // evidence export.
     expect(toLedgerRows([line({ ...TIMESTAMP, tsaToken: undefined })], UNSHARED)[0].target).toBe(
-      'hash aaaaaaaaaaaa · no token'
+      'Hash aaaaaaaaaaaa · no timestamp token'
     )
     expect(
       toLedgerRows(
         [line({ ...EXPORT, scope: undefined, captureIds: undefined, exportClass: undefined })],
         UNSHARED
       )[0].target
-    ).toBe('package 111111111111')
+    ).toBe('Package 111111111111')
     expect(rows[0].schemaVersion).toBe(2)
     expect(rows[2].schemaVersion).toBe(3)
     expect(rows[5].parsed).toBe(false)
@@ -215,8 +216,8 @@ describe('toLedgerRows', () => {
         r.target
       ])
     ).toEqual([
-      ['timestamping', 'trusted timestamping switched off'],
-      ['timestamping', 'trusted timestamping switched on']
+      ['timestamping', 'Switched off'],
+      ['timestamping', 'Switched on']
     ])
     expect(entryNames(switched(false), { id: 'case1', contentHash: 'a'.repeat(64) })).toBe(false)
     expect(targetExhibitId(line(switched(false)), [])).toBeNull()
@@ -237,6 +238,24 @@ describe('toLedgerRows', () => {
     expect(target({ prefixed: true, localMemberCode: 'NK' })).toBe('Exhibit NK-2 · bundle.zip')
     expect(target({ prefixed: false, localMemberCode: 'NK' })).toBe('Exhibit 2 · bundle.zip')
     expect(target(UNSHARED)).toBe('Exhibit 2 · bundle.zip')
+  })
+})
+
+describe('the words of an entry', () => {
+  it('names an Exhibit an entry gives only the id of, when the Case still holds it', () => {
+    const nameOf = (id: string) => (id === 'cap-a' ? 'Example page' : undefined)
+    const targets = toLedgerRows([line(DERIVATION), line(DELETION)], UNSHARED, nameOf)
+    expect(targets.map((row) => row.target)).toEqual([
+      'Thumbnail from Example page',
+      'cap-gone · pipeline-test'
+    ])
+  })
+
+  it('names an event in words, and never guesses one for an entry it cannot read', () => {
+    expect(eventName('capture')).toBe('Capture added')
+    expect(eventName('merge')).toBe('Synced')
+    expect(eventName('hologram')).toBe('Unreadable entry')
+    expect(eventName('unreadable')).toBe('Unreadable entry')
   })
 })
 
@@ -285,8 +304,8 @@ describe('toLedgerRows — schema 4 (#1509)', () => {
     )
     expect(rows.map((r) => [r.type, r.target])).toEqual([
       ['member-add', 'member RM · Robin Member'],
-      ['member-revoke', 'member inst-b'],
-      ['merge', '1 head'],
+      ['member-revoke', 'Member inst-b'],
+      ['merge', '1 member Manifest'],
       ['exclude', 'att-1 · duplicate']
     ])
     expect(toLedgerRows([line({ ...EXCLUDE, reason: undefined })], UNSHARED)[0].target).toBe(
@@ -295,22 +314,22 @@ describe('toLedgerRows — schema 4 (#1509)', () => {
     expect(
       toLedgerRows([line({ ...MERGE, heads: [...MERGE.heads, ...MERGE.heads] })], UNSHARED)[0]
         .target
-    ).toBe('2 heads')
+    ).toBe('2 member Manifests')
   })
 
   // A receipt stamp (#1515): a `timestamp` with `subject: 'entry'` over a
   // `merge` entry's Entry Hash. It is labelled as a receipt, and an Entry Hash
   // names no Exhibit, so a row whose Content Hash happens to equal it is not
   // its target. The content row keeps its label and target.
-  it('labels a receipt stamp as a receipt for an entry, with no Exhibit target', () => {
+  it('labels a receipt stamp as one for an entry, with no Exhibit target', () => {
     const RECEIPT: ManifestEntry = { ...TIMESTAMP, index: 8, subject: 'entry', schemaVersion: 4 }
     const rows = [{ id: 'cap-a', contentHash: 'a'.repeat(64), entity: 'capture' }]
     expect(toLedgerRows([line(TIMESTAMP), line(RECEIPT)], UNSHARED).map((r) => r.target)).toEqual([
-      'hash aaaaaaaaaaaa',
-      'receipt for entry aaaaaaaaaaaa'
+      'Hash aaaaaaaaaaaa',
+      'Entry with hash aaaaaaaaaaaa'
     ])
     expect(toLedgerRows([line({ ...RECEIPT, tsaToken: undefined })], UNSHARED)[0].target).toBe(
-      'receipt for entry aaaaaaaaaaaa · no token'
+      'Entry with hash aaaaaaaaaaaa · no timestamp token'
     )
     expect(targetExhibitId(line(TIMESTAMP), rows)).toBe('cap-a')
     expect(targetExhibitId(line(RECEIPT), rows)).toBeNull()
@@ -353,24 +372,27 @@ describe('entryNames', () => {
   })
 })
 
-// The verdict printed unpadded sequence numbers under a padded Seq column
-// before #1552; the mock pads both.
 describe('summarizeVerdict', () => {
-  it('reports intact through the head, and never claims it without a head', () => {
-    expect(summarizeVerdict({ valid: true }, { index: 4, entryHash: 'x' })).toEqual({
+  it('says the check passed and over how many entries, and never without a head', () => {
+    expect(summarizeVerdict({ valid: true }, { index: 4, entryHash: 'x' })).toMatchObject({
       tone: 'intact',
-      text: 'Chain intact through seq 0004'
+      text: 'Manifest check passed, 5 entries'
     })
+    const one = summarizeVerdict({ valid: true }, { index: 0, entryHash: 'x' })
+    expect(one.text).toBe('Manifest check passed, 1 entry')
+    // What a passed check does not show.
+    expect(one.detail).toContain('does not detect entries removed from the end')
+    expect(one.detail).toContain("changes made with this installation's signing key")
     expect(summarizeVerdict({ valid: true }, null)).toEqual({
       tone: 'empty',
-      text: 'No entries yet'
+      text: 'No entries'
     })
   })
 
-  it('reports a broken chain at its index with the reason', () => {
+  it('reports a failed check at its entry with the reason', () => {
     expect(
       summarizeVerdict({ valid: false, brokenAt: 2, reason: 'Invalid signature' }, null)
-    ).toEqual({ tone: 'broken', text: 'Chain broken at seq 0002: Invalid signature' })
+    ).toEqual({ tone: 'broken', text: 'Manifest check failed at entry 2: Invalid signature' })
   })
 
   it('reports verifier too old as its own outcome, never as broken (X25)', () => {
@@ -387,10 +409,13 @@ describe('summarizeVerdict', () => {
       { index: 3, entryHash: 'x' }
     )
     expect(verdict.tone).toBe('unsupported')
-    expect(verdict.text).toContain('verifier too old')
-    expect(verdict.text).toContain("'hologram'")
-    expect(verdict.text).toContain('seq 0003')
-    expect(verdict.text).not.toMatch(/broken|tamper/i)
+    expect(verdict.text).toBe(
+      'Cannot check the Manifest. Entry 3 was written by a newer version of Birdbrain.'
+    )
+    expect(verdict.detail).toBe(
+      'Entry type hologram, schema version 4. This version reads up to 3.'
+    )
+    expect(verdict.text).not.toMatch(/broken|failed|tamper/i)
   })
 })
 
@@ -406,15 +431,15 @@ describe('describeSigner', () => {
   it('names the range, the fingerprint and whose key it was', () => {
     expect(
       describeSigner({ fromIndex: 0, toIndex: 3, fingerprint: 'f'.repeat(64), source: 'embedded' })
-    ).toBe('seq 0–3: ffffffffffff (embedded import key)')
+    ).toBe('Entries 0 to 3: signed with a key from an imported Case, ffffffffffff')
     expect(describeSigner({ fromIndex: 4, toIndex: 5, fingerprint: null, source: 'local' })).toBe(
-      'seq 4–5: unreadable key (this installation)'
+      "Entries 4 to 5: signed with this installation's key, which cannot be read"
     )
   })
 
   it('names no key for entries nobody signed', () => {
     expect(
       describeSigner({ fromIndex: 0, toIndex: 2, fingerprint: null, source: 'unsigned' })
-    ).toBe('seq 0–2: no signature')
+    ).toBe('Entries 0 to 2: not signed')
   })
 })

@@ -45,7 +45,7 @@ import {
   PagesLeftOut
 } from '@renderer/components/export/AnnotationChoices'
 import { captureCount } from '@renderer/components/export/captureCount'
-import { formatBytes } from '@renderer/components/data/dataTableModel'
+import { formatBytes } from '@renderer/components/data/dataFormat'
 import { UndrawnPrompt, undrawnQuestion } from '@renderer/components/export/UndrawnPrompt'
 import { notify } from '@renderer/lib/notify'
 import { notifyExportWritten } from '@renderer/components/export/exportNotice'

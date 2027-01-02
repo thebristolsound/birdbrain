@@ -12,7 +12,7 @@ interface DataTreeProps {
   onSelect: (key: DataNodeKey) => void
   onToggle: (key: DataNodeKey) => void
   // Shift+click on the twist: the whole subtree, not one level. The inline
-  // route for the menu's Expand below and Collapse below (#1151).
+  // route for the menu's Expand all and Collapse all (#1151).
   onToggleBelow?: (key: DataNodeKey, expanded: boolean) => void
   // The right-click target for a row (#1151); absent means no menu.
   menuTargetFor?: (node: DataTreeNode) => EntityMenuTarget | null
@@ -145,21 +145,18 @@ export function DataTree({
                 onFocus={() => setFocusedKey(node.key)}
                 onClick={() => onSelect(node.key)}
                 className={cn(
-                  'flex h-[var(--d-tree)] min-w-0 flex-1 items-center gap-1.5 rounded px-[7px] text-left',
-                  node.group
-                    ? 'font-display text-[10px] font-bold uppercase tracking-label text-text-faint'
-                    : 'text-xs',
-                  !node.group &&
-                    (isSelected
-                      ? 'bg-accent-subtle font-semibold text-text-primary'
-                      : 'font-medium text-text-secondary hover:bg-elevated')
+                  'flex h-[var(--d-tree)] min-w-0 flex-1 items-center gap-1.5 rounded px-[7px] text-left text-xs',
+                  isSelected
+                    ? 'bg-accent-subtle font-semibold text-text-primary'
+                    : 'font-medium text-text-secondary hover:bg-elevated'
                 )}
               >
                 <span className="min-w-0 flex-1 truncate">{node.label}</span>
                 {node.alert && (
                   <span
-                    aria-label="Has exceptions"
-                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning-fg"
+                    role="img"
+                    aria-label="Has problems"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-danger-fg"
                   />
                 )}
                 {node.count !== null && (

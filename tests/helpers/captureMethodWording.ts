@@ -17,7 +17,7 @@ export const NOTHING_MISSING_WORDING =
   'Page archive, screenshot, Transaction Record and PDF present.'
 export const NOT_RECORDED_WORDING = 'Not recorded by this Capture'
 export const WITHHELD_WORDING =
-  "Withheld. No verified Manifest Entry matches this Capture's database record, so these records cannot be shown as signed."
+  'Not shown. The Manifest does not confirm this Capture, so these details may not be the ones that were signed.'
 
 export const TRANSACTION_RECORD_ABSENCE_WORDING: Record<
   (typeof TRANSACTION_RECORD_ABSENCE_REASONS)[number],
@@ -47,7 +47,7 @@ export const SCREENSHOT_ABSENCE_WORDING: Record<
 export const BOUND_TLS_ABSENCE_WORDING: Record<BoundTlsAbsence, string> = {
   'not-recorded': 'the browser recorded no connection for the page',
   'not-https': 'the page was not loaded over HTTPS',
-  'from-cache': 'the browser served the page from its cache, over no connection',
+  'from-cache': 'the page came from the browser cache, so there was no connection',
   'not-reported': "the browser did not report the connection's details"
 }
 

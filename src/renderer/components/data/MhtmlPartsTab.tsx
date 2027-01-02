@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import type { MhtmlPartRow, MhtmlPartsListing } from '@shared/types'
-import { formatBytes } from '@renderer/components/data/dataTableModel'
+import { formatBytes } from '@renderer/components/data/dataFormat'
+import { MoreDetails } from '@renderer/components/data/MoreDetails'
 import {
   byteRange,
   countText,
@@ -13,6 +14,7 @@ import {
   PARTS_CAPTION,
   PARTS_COLUMNS,
   partsBanners,
+  partsSummary,
   refusalSentence,
   showValue,
   UNANCHORED_PARTS_CAPTION,
@@ -51,10 +53,10 @@ function CardLine({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function ArchiveCard({ listing }: { listing: ListedParts }) {
-  const { topContentType, boundary, snapshotLocation, totalParts, fileSize, readAt } = listing
+  const { topContentType, boundary, snapshotLocation } = listing
   return (
     <div
-      className="mb-3 rounded-lg border border-border bg-card px-3 py-2.5 font-mono text-[11px] leading-[1.8] text-text-muted"
+      className="font-mono text-[11px] leading-[1.8] text-text-muted"
       data-testid="mhtml-parts-archive"
     >
       <CardLine label="Content-Type">
@@ -64,14 +66,6 @@ function ArchiveCard({ listing }: { listing: ListedParts }) {
       <CardLine label="Snapshot-Content-Location">
         {snapshotLocation === null ? '(none)' : showValue(snapshotLocation)}
       </CardLine>
-      <div>
-        <span className="text-text-faint">Parts: </span>
-        {countText(totalParts)} · <span className="text-text-faint">File: </span>
-        {countText(fileSize)} bytes, as read now
-      </div>
-      <div className="text-text-faint" title={readAt}>
-        Read at {new Date(readAt).toLocaleString()}
-      </div>
     </div>
   )
 }
@@ -109,7 +103,7 @@ function locationCell({ contentLocation, contentId }: MhtmlPartRow): ReactNode {
 }
 
 function typeCell({ contentType, headersTerminated }: MhtmlPartRow): ReactNode {
-  if (!headersTerminated) return <span className="text-text-faint">(headers unterminated)</span>
+  if (!headersTerminated) return <span className="text-text-faint">(headers not readable)</span>
   return contentType === null ? (
     <span className="text-text-faint">(none)</span>
   ) : (
@@ -119,69 +113,81 @@ function typeCell({ contentType, headersTerminated }: MhtmlPartRow): ReactNode {
 
 function PartRow({
   part,
+  technical,
   onCopy,
   onCopyDigest
 }: {
   part: MhtmlPartRow
+  // With the numbers, hashes and offsets, which are hidden at first.
+  technical: boolean
   onCopy: (value: string, label: string) => void
   onCopyDigest: (value: string, label: string) => void
 }) {
   const { position, mainDocument, contentLocation, fieldsTruncated, offset, size, sha256 } = part
-  const html = htmlPartLabel(part)
   return (
     <tr
       className="border-b border-border bg-card align-top last:border-b-0 hover:bg-elevated"
       data-testid={`mhtml-part-${position}`}
     >
       <td className="px-2.5 py-1.5 text-text-faint">{position}</td>
-      <td className="whitespace-nowrap px-2.5 py-1.5" data-testid="mhtml-part-html">
-        {html}
-        {mainDocument && (
-          <span className="ml-1.5 rounded bg-elevated px-1.5 py-px text-[10px] text-text-muted">
-            main
-          </span>
-        )}
-      </td>
+      {technical && (
+        <td className="whitespace-nowrap px-2.5 py-1.5" data-testid="mhtml-part-html">
+          {htmlPartLabel(part)}
+        </td>
+      )}
       <td
-        className="max-w-[320px] wrap-anywhere px-2.5 py-1.5 text-text-secondary"
+        className="wrap-anywhere px-2.5 py-1.5 text-text-secondary"
         data-testid="mhtml-part-location"
       >
         {locationCell(part)}
+        {mainDocument && (
+          <span className="ml-1.5 whitespace-nowrap rounded bg-elevated px-1.5 py-px font-sans text-[10px] text-text-muted">
+            main page
+          </span>
+        )}
       </td>
       <td className="wrap-anywhere px-2.5 py-1.5">{typeCell(part)}</td>
-      <td className="whitespace-nowrap px-2.5 py-1.5">{encodingText(part)}</td>
-      <td className="px-2.5 py-1.5 text-right">{offset}</td>
+      {technical && (
+        <>
+          <td className="whitespace-nowrap px-2.5 py-1.5">{encodingText(part)}</td>
+          <td className="px-2.5 py-1.5 text-right">{offset}</td>
+        </>
+      )}
       <td className="whitespace-nowrap px-2.5 py-1.5 text-right" title={`${countText(size)} bytes`}>
         {formatBytes(size)}
       </td>
-      <td className="break-all px-2.5 py-1.5 text-text-faint" data-testid="mhtml-part-sha256">
-        {sha256}
-      </td>
-      <td className="whitespace-nowrap px-1.5 py-1">
-        <CopyButton
-          label={`Copy the SHA-256 of part ${position}`}
-          testId="mhtml-part-copy-sha256"
-          onClick={() => onCopyDigest(sha256, COPY_LABELS.sha256)}
-        >
-          SHA-256
-        </CopyButton>
-        {contentLocation !== null && !fieldsTruncated && (
-          <CopyButton
-            label={`Copy the Content-Location of part ${position}`}
-            testId="mhtml-part-copy-location"
-            onClick={() => onCopy(contentLocation, COPY_LABELS.contentLocation)}
-          >
-            Location
-          </CopyButton>
-        )}
-        <CopyButton
-          label={`Copy the byte range of part ${position}`}
-          testId="mhtml-part-copy-range"
-          onClick={() => onCopy(byteRange(part), COPY_LABELS.byteRange)}
-        >
-          Range
-        </CopyButton>
-      </td>
+      {technical && (
+        <>
+          <td className="break-all px-2.5 py-1.5 text-text-faint" data-testid="mhtml-part-sha256">
+            {sha256}
+          </td>
+          <td className="whitespace-nowrap px-1.5 py-1">
+            <CopyButton
+              label={`Copy the SHA-256 of part ${position}`}
+              testId="mhtml-part-copy-sha256"
+              onClick={() => onCopyDigest(sha256, COPY_LABELS.sha256)}
+            >
+              SHA-256
+            </CopyButton>
+            {contentLocation !== null && !fieldsTruncated && (
+              <CopyButton
+                label={`Copy the address of part ${position}`}
+                testId="mhtml-part-copy-location"
+                onClick={() => onCopy(contentLocation, COPY_LABELS.contentLocation)}
+              >
+                Address
+              </CopyButton>
+            )}
+            <CopyButton
+              label={`Copy the byte range of part ${position}`}
+              testId="mhtml-part-copy-range"
+              onClick={() => onCopy(byteRange(part), COPY_LABELS.byteRange)}
+            >
+              Byte range
+            </CopyButton>
+          </td>
+        </>
+      )}
     </tr>
   )
 }
@@ -197,9 +203,9 @@ function Listed({
   onCopy: (value: string, label: string) => void
   onCopyDigest: (value: string, label: string) => void
 }) {
+  const [technical, setTechnical] = useState(false)
   return (
     <div className="px-4 pb-6 pt-3.5" data-testid="mhtml-parts-listed">
-      <ArchiveCard listing={listing} />
       {partsBanners(listing).map(({ id, text }) => (
         <p
           key={id}
@@ -210,6 +216,18 @@ function Listed({
           {text}
         </p>
       ))}
+      <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-text-muted">
+        <span data-testid="mhtml-parts-summary">{partsSummary(listing)}</span>
+        <button
+          type="button"
+          aria-expanded={technical}
+          onClick={() => setTechnical((shown) => !shown)}
+          className="text-accent underline underline-offset-2"
+          data-testid="mhtml-parts-technical"
+        >
+          {technical ? 'Hide hashes and offsets' : 'Show hashes and offsets'}
+        </button>
+      </div>
       <div className="overflow-hidden rounded-lg border border-border">
         <table
           className="w-full font-mono text-[11px] text-text-muted"
@@ -218,16 +236,30 @@ function Listed({
           <thead>
             <tr className="border-b border-border text-left font-display text-[10px] font-semibold text-text-faint">
               <th className="px-2.5 py-1.5 font-semibold">{PARTS_COLUMNS.position}</th>
-              <th className="px-2.5 py-1.5 font-semibold">{PARTS_COLUMNS.htmlPart}</th>
-              <th className="px-2.5 py-1.5 font-semibold">{PARTS_COLUMNS.contentLocation}</th>
-              <th className="px-2.5 py-1.5 font-semibold">{PARTS_COLUMNS.contentType}</th>
-              <th className="px-2.5 py-1.5 font-semibold">{PARTS_COLUMNS.encoding}</th>
-              <th className="px-2.5 py-1.5 text-right font-semibold" title={OFFSET_TITLE}>
-                {PARTS_COLUMNS.offset}
+              {technical && (
+                <th className="px-2.5 py-1.5 font-semibold">{PARTS_COLUMNS.htmlPart}</th>
+              )}
+              <th className="px-2.5 py-1.5 font-semibold" title="Content-Location">
+                {PARTS_COLUMNS.contentLocation}
               </th>
+              <th className="px-2.5 py-1.5 font-semibold" title="Content-Type">
+                {PARTS_COLUMNS.contentType}
+              </th>
+              {technical && (
+                <>
+                  <th className="px-2.5 py-1.5 font-semibold">{PARTS_COLUMNS.encoding}</th>
+                  <th className="px-2.5 py-1.5 text-right font-semibold" title={OFFSET_TITLE}>
+                    {PARTS_COLUMNS.offset}
+                  </th>
+                </>
+              )}
               <th className="px-2.5 py-1.5 text-right font-semibold">{PARTS_COLUMNS.size}</th>
-              <th className="px-2.5 py-1.5 font-semibold">{PARTS_COLUMNS.sha256}</th>
-              <th className="px-1.5 py-1.5 font-semibold">{PARTS_COLUMNS.copy}</th>
+              {technical && (
+                <>
+                  <th className="px-2.5 py-1.5 font-semibold">{PARTS_COLUMNS.sha256}</th>
+                  <th className="px-1.5 py-1.5 font-semibold">{PARTS_COLUMNS.copy}</th>
+                </>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -235,6 +267,7 @@ function Listed({
               <PartRow
                 key={part.position}
                 part={part}
+                technical={technical}
                 onCopy={onCopy}
                 onCopyDigest={onCopyDigest}
               />
@@ -242,12 +275,19 @@ function Listed({
           </tbody>
         </table>
       </div>
-      <p
-        className="mx-0.5 mt-2.5 text-[11px] leading-relaxed text-text-faint"
-        data-testid="mhtml-parts-caption"
-      >
-        {anchored ? PARTS_CAPTION : UNANCHORED_PARTS_CAPTION}
-      </p>
+      {technical && (
+        <p
+          className="mx-0.5 mt-2.5 max-w-prose text-[11px] leading-relaxed text-text-muted"
+          data-testid="mhtml-parts-caption"
+        >
+          {anchored ? PARTS_CAPTION : UNANCHORED_PARTS_CAPTION}
+        </p>
+      )}
+      <div className="mt-3">
+        <MoreDetails label="File headers" testId="mhtml-parts-headers">
+          <ArchiveCard listing={listing} />
+        </MoreDetails>
+      </div>
     </div>
   )
 }

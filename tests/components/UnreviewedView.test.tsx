@@ -117,7 +117,7 @@ const GROUP_IDS: Record<string, string> = {
   From: 'from',
   'Reply-To': 'reply-to',
   'Link host': 'link-host',
-  'Rare identifiers': 'rare'
+  'Rare values': 'rare'
 }
 
 function button(text: string): HTMLButtonElement {
@@ -142,18 +142,18 @@ describe('UnreviewedView', () => {
     stub(result())
     renderView()
     await screen.findByTestId('unreviewed-view')
-    const groups = ['From', 'Reply-To', 'Link host', 'Rare identifiers'].map(
+    const groups = ['From', 'Reply-To', 'Link host', 'Rare values'].map(
       (label) => button(label).textContent
     )
-    expect(groups).toEqual(['From1', 'Reply-To1', 'Link host2', 'Rare identifiers1'])
+    expect(groups).toEqual(['From1', 'Reply-To1', 'Link host2', 'Rare values1'])
     // From is picked when the view opens.
     expect(button('wren@hollis-mail.example.org').textContent).toBe(
-      'wren@hollis-mail.example.org1 capture'
+      'wren@hollis-mail.example.org1 Capture'
     )
-    expect(screen.getByText('Select a row')).toBeTruthy()
+    expect(screen.getByText('Choose a value on the left.')).toBeTruthy()
 
     pick('Link host')
-    expect(button('ledger.example.org').textContent).toBe('ledger.example.org2 captures')
+    expect(button('ledger.example.org').textContent).toBe('ledger.example.org2 Captures')
     pick('ledger.example.org')
     expect(screen.getByTestId('unreviewed-capture-cap-forum').textContent).toBe(
       'Exhibit 7Forum thread'
@@ -162,9 +162,9 @@ describe('UnreviewedView', () => {
       'Exhibit 4Original message'
     )
 
-    pick('Rare identifiers')
+    pick('Rare values')
     expect(button('ada.penrose@larchfield.example.org').textContent).toBe(
-      'Email Addressada.penrose@larchfield.example.org1 unreviewed, 2 in the case'
+      'Email Addressada.penrose@larchfield.example.org1 unreviewed, 2 in this Case'
     )
   })
 
@@ -173,38 +173,40 @@ describe('UnreviewedView', () => {
     renderView()
     const header = await screen.findByTestId('unreviewed-header')
     expect([...header.children].map((child) => child.textContent)).toEqual([
-      '631 unreviewed captures',
-      'No note names them and no selector matched them.',
-      '2 of them are in no group.',
-      '3 have no current link and header records, so they are not in the From, Reply-To or link host groups.',
-      '4 have link and header records that a size limit cut short, so those groups may leave some of their values out.'
+      '631 unreviewed Captures',
+      'Not mentioned in a note and not matched by a Selector.',
+      '2 in no group.',
+      '3 not in the From, Reply-To or link host groups, because their links and mail headers are not indexed.',
+      '4 only partly indexed because of their size. Some values may be missing from those groups.'
     ])
   })
 
   it('words one of each in the singular, and leaves out a count of 0', async () => {
     expect(unreviewedNotes({ ungrouped: 1, notCurrent: 1, partial: 1 })).toEqual([
-      '1 of them is in no group.',
-      '1 has no current link and header records, so it is not in the From, Reply-To or link host groups.',
-      '1 has link and header records that a size limit cut short, so those groups may leave some of its values out.'
+      '1 in no group.',
+      '1 not in the From, Reply-To or link host groups, because its links and mail headers are not indexed.',
+      '1 only partly indexed because of its size. Some values may be missing from those groups.'
     ])
     expect(unreviewedNotes({ ungrouped: 0, notCurrent: 0, partial: 0 })).toEqual([])
     stub(result({ total: 1, ungrouped: 0 }))
     renderView()
     const header = await screen.findByTestId('unreviewed-header')
     expect([...header.children].map((child) => child.textContent)).toEqual([
-      '1 unreviewed capture',
-      'No note names it and no selector matched it.'
+      '1 unreviewed Capture',
+      'Not mentioned in a note and not matched by a Selector.'
     ])
   })
 
   it('says when the Case has no Captures, and shows no columns', async () => {
     stub(result({ captures: 0, total: 0, ungrouped: 0 }))
     renderView()
-    expect((await screen.findByTestId('unreviewed-empty')).textContent).toBe('No Captures yet.')
+    expect((await screen.findByTestId('unreviewed-empty')).textContent).toBe(
+      'No Captures in this Case.'
+    )
     expect(screen.queryByTestId('unreviewed-group-from')).toBeNull()
   })
 
-  it('shows its columns with counts of 0 when every Capture is reviewed', async () => {
+  it('says in one line that every Capture is reviewed, and shows no columns', async () => {
     stub(
       result({
         captures: 4,
@@ -215,22 +217,27 @@ describe('UnreviewedView', () => {
     )
     renderView()
     const header = await screen.findByTestId('unreviewed-header')
-    expect(header.firstElementChild?.textContent).toBe('0 unreviewed captures')
-    expect(screen.queryByTestId('unreviewed-empty')).toBeNull()
-    expect(
-      ['From', 'Reply-To', 'Link host', 'Rare identifiers'].map(
-        (label) => button(label).textContent
-      )
-    ).toEqual(['From0', 'Reply-To0', 'Link host0', 'Rare identifiers0'])
-    expect(screen.getByText('No captures in this group.')).toBeTruthy()
-    expect(screen.getByText('Select a row')).toBeTruthy()
+    expect(header.firstElementChild?.textContent).toBe('0 unreviewed Captures')
+    expect(screen.getByTestId('unreviewed-empty').textContent).toBe(
+      'Every Capture is mentioned in a note or matched by a Selector.'
+    )
+    expect(screen.queryByTestId('unreviewed-group-from')).toBeNull()
+  })
+
+  it('says when a group is empty while others are not', async () => {
+    const { groups } = result()
+    stub(result({ groups: { ...groups, from: [] } }))
+    renderView()
+    await screen.findByTestId('unreviewed-view')
+    expect(button('From').textContent).toBe('From0')
+    expect(screen.getByText('Nothing in this group.')).toBeTruthy()
   })
 
   it('shows a failed read with its reason, and Retry reads again', async () => {
     stub(new Error('database is locked'), result())
     renderView()
     expect((await screen.findByTestId('unreviewed-error')).textContent).toBe(
-      'Failed to load the unreviewed captures: database is locked'
+      'Failed to load the unreviewed Captures: database is locked'
     )
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByTestId('unreviewed-view')).toBeTruthy()
@@ -284,7 +291,7 @@ describe('UnreviewedView', () => {
     useAppStore.setState({ selectedCaptureId: 'cap-mail', viewerHit: FROM_HIT })
     renderView()
     await screen.findByTestId('unreviewed-view')
-    pick('Rare identifiers')
+    pick('Rare values')
     pick('ada.penrose@larchfield.example.org')
     fireEvent.click(screen.getByTestId('unreviewed-capture-cap-mail'))
     expect(useAppStore.getState()).toMatchObject({ selectedCaptureId: 'cap-mail', viewerHit: null })
@@ -330,14 +337,14 @@ describe('UnreviewedView', () => {
     renderView()
     await screen.findByTestId('unreviewed-view')
     fireEvent.click(screen.getByTestId('unreviewed-group-rare'))
-    expect(screen.getByText('Found in at most 2 captures')).toBeTruthy()
+    expect(screen.getByText('In at most 2 Captures')).toBeTruthy()
     const limit = screen.getByTestId('unreviewed-rare-limit') as HTMLInputElement
     fireEvent.change(limit, { target: { value: '3' } })
-    await screen.findByText('Found in at most 3 captures')
+    await screen.findByText('In at most 3 Captures')
     // A refused value stays in the box; the rows still answer 3, and the title says so.
     fireEvent.change(limit, { target: { value: '0' } })
     expect(limit.value).toBe('0')
-    expect(screen.getByText('Found in at most 3 captures')).toBeTruthy()
+    expect(screen.getByText('In at most 3 Captures')).toBeTruthy()
     expect(screen.queryByText('Found in at most 0 captures')).toBeNull()
     expect(listUnreviewed).toHaveBeenLastCalledWith('case1', 3)
   })
@@ -366,7 +373,7 @@ describe('UnreviewedView', () => {
     renderView()
     const view = await screen.findByTestId('unreviewed-view')
     const seen: string[] = [view.textContent ?? '']
-    for (const group of ['Reply-To', 'Link host', 'Rare identifiers']) {
+    for (const group of ['Reply-To', 'Link host', 'Rare values']) {
       pick(group)
       for (const row of within(view).getAllByTestId('unreviewed-row-key')) {
         fireEvent.click(row.closest('button')!)

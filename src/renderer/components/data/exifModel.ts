@@ -1,5 +1,5 @@
 import type { StoredExifResult } from '@shared/ipc'
-import { countText } from '@renderer/components/data/mhtmlPartsModel'
+import { overLimitText } from '@renderer/components/data/dataFormat'
 import type {
   ExifDate,
   ExifLocation,
@@ -7,36 +7,37 @@ import type {
   GpsAngle
 } from '../../../packages/image-exif/types'
 
-// The words of the EXIF section in Properties (#47). The data is read from the stored file for
+// The words of the EXIF section in Details (#47). The data is read from the stored file for
 // this showing, so nothing here says that it is stored, signed or verified.
 
-export const EXIF_HEADING = 'EXIF data, stated in the file and not checked by Birdbrain'
+export const EXIF_CAPTION =
+  'Written in the file by a camera or a program. Birdbrain does not check it.'
 
 /** Why there is nothing to show, or null when there is. */
 export function exifNotice(result: StoredExifResult): string | null {
   switch (result.status) {
     case 'read':
       return exifRows(result).length === 0
-        ? 'The file has EXIF data, but no camera, date taken or location was found in it. Other dates, such as when the file was changed or digitized, are not shown here.'
+        ? 'The EXIF data has no camera, date taken or location. Other EXIF fields are not shown.'
         : null
     case 'none':
-      return 'No EXIF data was found in this file.'
+      return 'No EXIF data found.'
     case 'unreadable':
-      return 'EXIF data could not be read from this file. It may be damaged, cut off, or in a form Birdbrain does not read, so it may hold EXIF data that is not shown here.'
+      return 'The EXIF data could not be read. The file may hold some.'
     case 'not-found':
       return 'This file is no longer in the Case.'
     case 'missing':
       return result.path === null
-        ? 'No stored file is recorded for this row, so its EXIF data was not read.'
-        : `The stored file is not on disk at ${result.path}, so its EXIF data was not read.`
+        ? 'No stored file is recorded.'
+        : `The stored file is not on disk at ${result.path}.`
     case 'changed':
-      return 'The stored file no longer has the SHA-256 recorded for it, so its EXIF data was not read.'
+      return 'The stored file does not match its recorded SHA-256, so its EXIF data was not read.'
     case 'too-large':
-      return `The stored file is ${countText(result.size)} bytes, over the ${countText(result.limit)}-byte limit for reading EXIF data.`
+      return overLimitText(result.size, result.limit, 'EXIF data is read from files')
     case 'timeout':
-      return `The reader did not finish in ${result.seconds} seconds and was stopped.`
+      return `Reading took more than ${result.seconds} seconds and was stopped.`
     case 'crashed':
-      return "The reader stopped before it had read this file's EXIF data."
+      return 'Reading the EXIF data failed.'
   }
 }
 
@@ -78,10 +79,13 @@ export function exifRows({
   if (make !== null) rows.push(['Camera make', make])
   if (model !== null) rows.push(['Camera model', model])
   if (taken !== null) {
-    rows.push(['Date taken', taken === 'invalid' ? 'recorded, not a valid date' : dateText(taken)])
+    rows.push([
+      'Date taken',
+      taken === 'invalid' ? 'Recorded, but not a valid date' : dateText(taken)
+    ])
   }
   if (location === 'incomplete') {
-    rows.push(['Location', 'recorded, incomplete or out of range'])
+    rows.push(['Location', 'Recorded, but incomplete or out of range'])
   } else if (location !== null) {
     rows.push(['Location', locationText(location)])
   }

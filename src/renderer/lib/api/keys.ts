@@ -91,7 +91,6 @@ export const queryKeys = {
     ['extractedData', 'subcategories', caseId, category] as const,
   extractedDataItems: (caseId: string, category: string, subcategory: string) =>
     ['extractedData', 'items', caseId, category, subcategory] as const,
-  extractedDataCount: (caseId: string) => ['extractedData', 'count', caseId] as const,
   extractedDataSearch: (caseId: string, query: string) =>
     ['extractedData', 'search', caseId, query] as const,
   annotationsAll: ['annotations'] as const,

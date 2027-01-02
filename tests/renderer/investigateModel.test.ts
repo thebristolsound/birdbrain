@@ -64,8 +64,8 @@ describe('the not-read breakdown', () => {
 
   it('names each kind as the Data screen does, singular for one', () => {
     expect(notReadRows(RUN.counts.notRead).map(({ text }) => text)).toEqual([
-      '1 Attachment · the run cannot read this kind',
-      '1 Document · the run cannot read this kind'
+      '1 Other file · the run cannot read this kind',
+      '1 PDF · the run cannot read this kind'
     ])
     expect(
       notReadRows([
@@ -73,7 +73,7 @@ describe('the not-read breakdown', () => {
         { kind: 'capture', reason: 'build-older', count: 3 }
       ])
     ).toEqual([
-      { key: 'document:kind-not-read', text: '2 Documents · the run cannot read this kind' },
+      { key: 'document:kind-not-read', text: '2 PDFs · the run cannot read this kind' },
       { key: 'capture:build-older', text: '3 Captures · older field build' }
     ])
     expect(notReadTotal(RUN.counts.notRead)).toBe(2)

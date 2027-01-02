@@ -17,6 +17,7 @@ vi.mock('@renderer/lib/notify', () => ({
 import { DataExplorer } from '@renderer/components/dashboard/cases/DataExplorer'
 import { certRole, commonName, parseHeaders } from '@renderer/components/data/HeadersTlsTab'
 import { splitLine, highlightRegex } from '@renderer/components/data/ExtractedTextTab'
+import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { CAPTURES, HASH_A, INVENTORY } from '../renderer/dataFixtures'
 
@@ -111,6 +112,16 @@ async function select(key: string) {
   )
 }
 
+/** The screen on its Files list; it opens on the Summary. */
+async function openFiles() {
+  renderExplorer()
+  await select('data-sources')
+}
+
+const tabNames = () => screen.getAllByRole('tab').map(text)
+const notes = () => screen.queryAllByTestId('artifact-note').map(text)
+const check = (id: string) => text(screen.getByTestId(`last-check-${id}`))
+
 beforeEach(() => {
   snapshotStub = SNAPSHOT
   verify = vi.fn(async (_caseId: string, exhibitId: string): Promise<ExhibitVerification> => ({
@@ -171,29 +182,21 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  useAppStore.setState({ exhibitChecks: {} })
+})
 
 describe('DataExplorer results and tabs (#1150)', () => {
-  it('shows the five-minus-one tabs for a Capture and only Properties for a pooled row', async () => {
-    renderExplorer()
+  it('leads with the text of a Capture, and gives a tab to everything else it holds', async () => {
+    await openFiles()
     fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
     const strip = within(await screen.findByTestId('artifact-tabs'))
+    // No MHTML parts tab: the fixture names no stored MHTML, and a tab with no data is absent.
     await waitFor(() =>
-      expect(strip.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
-        'Extracted Text',
-        'Headers & TLS',
-        'Manifest',
-        'Properties'
-      ])
+      expect(tabNames()).toEqual(['Text', 'Details', 'Headers & TLS', 'Manifest'])
     )
-    // No MHTML Parts tab: #991 owns it, and a tab with no data is absent.
-    expect(strip.queryByRole('tab', { name: /MHTML/ })).toBeNull()
-
-    // The strip opens on the leading tab once the text arrives; it used to
-    // keep the tab that was first when it mounted, before the text (#1552).
-    expect(strip.getByRole('tab', { name: 'Extracted Text' }).getAttribute('aria-selected')).toBe(
-      'true'
-    )
+    expect(strip.getByRole('tab', { name: 'Text' }).getAttribute('aria-selected')).toBe('true')
     const textTab = within(strip.getByTestId('extracted-text-tab'))
     expect(text(textTab.getByText('mail me at proton.me today'))).toBeTruthy()
     expect(getContent).toHaveBeenCalledWith('cap-a', 'txt')
@@ -201,27 +204,19 @@ describe('DataExplorer results and tabs (#1150)', () => {
     fireEvent.click(strip.getByRole('tab', { name: 'Headers & TLS' }))
     const headers = within(strip.getByTestId('headers-tls-tab'))
     expect(text(headers.getByText('server').nextSibling)).toBe('nginx')
-    expect(headers.getByTestId('tls-chain')).toBeTruthy()
-    // The card heads with the role pill and the common name, the full subject
-    // on its title, then labelled issuer, validity and fingerprint (#1552).
-    const cert = within(headers.getByTestId('tls-cert-0'))
-    expect(text(cert.getByTestId('tls-cert-role'))).toBe('leaf')
-    expect(text(cert.getByTitle('CN=example.com'))).toBe('example.com')
-    expect(text(cert.getByText('issuer').nextSibling)).toBe('CN=Test CA')
-    expect(text(cert.getByText('valid').nextSibling)).toBe('2026-01-01 → 2027-01-01')
-    expect(text(cert.getByText('fingerprint').nextSibling)).toBe('ab'.repeat(32))
-    expect(headers.getByText(/Corroboration only/)).toBeTruthy()
+    expect(text(headers.getByTestId('tls-section'))).toContain(
+      'Fetched from https://example.com/page at 2026-09-01 10:00 UTC, in a separate connection ' +
+        'after the Capture. It does not show which certificate the captured page used.'
+    )
 
     fireEvent.click(strip.getByRole('tab', { name: 'Manifest' }))
     const ledger = within(strip.getByTestId('manifest-ledger-tab'))
     expect(ledger.getByTestId('ledger-row-0').getAttribute('data-entry-type')).toBe('capture')
     expect(ledger.getByTestId('ledger-row-1').getAttribute('data-entry-type')).toBe('derivation')
-    expect(text(ledger.getByTestId('chain-verdict'))).toBe('Chain intact through seq 0001')
+    expect(text(ledger.getByTestId('chain-verdict'))).toBe('Manifest check passed, 2 entries')
   })
 
-  // The tab used to list only the entries naming the row; the mock shows the
-  // whole ledger and tints those entries instead (#1552).
-  it('shows the whole ledger in the row’s tab and tints the entries naming the row', async () => {
+  it('lists only the entries that name the file in its tab, with a route to them all', async () => {
     const [capture, other] = SNAPSHOT.entries
     if (!other.parsed || other.entry.type !== 'derivation') throw new Error('fixture shape')
     snapshotStub = {
@@ -234,32 +229,28 @@ describe('DataExplorer results and tabs (#1150)', () => {
         }
       ]
     }
-    renderExplorer()
+    await openFiles()
     fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
     fireEvent.click(await screen.findByRole('tab', { name: 'Manifest' }))
     const ledger = within(await screen.findByTestId('manifest-ledger-tab'))
-    expect(ledger.getByTestId('ledger-row-0').getAttribute('data-highlighted')).toBe('true')
-    expect(ledger.getByTestId('ledger-row-0').className).toContain('bg-accent-subtle')
-    expect(ledger.getByTestId('ledger-row-1').getAttribute('data-highlighted')).toBeNull()
-    expect(text(ledger.getByTestId('ledger-row-1'))).toContain('0001')
-    const heads = ledger.getByTestId('ledger-rows').firstElementChild
-    expect(Array.from(heads?.children ?? []).map((el) => el.textContent)).toEqual([
-      'Seq',
-      'Time (UTC)',
-      'Event',
-      'Actor',
-      'Target',
-      'Entry hash',
-      'Prev hash'
-    ])
+    expect(ledger.getByTestId('ledger-row-0')).toBeTruthy()
+    expect(ledger.queryByTestId('ledger-row-1')).toBeNull()
+    const heads = () =>
+      Array.from(ledger.getByTestId('ledger-rows').firstElementChild?.children ?? []).map(text)
+    expect(heads()).toEqual(['Entry', 'Time (UTC)', 'Event', 'By', 'About'])
+    fireEvent.click(ledger.getByTestId('ledger-technical'))
+    expect(heads().slice(5)).toEqual(['Entry hash', 'Previous hash'])
+
+    fireEvent.click(ledger.getByTestId('ledger-show-all'))
+    const view = within(await screen.findByTestId('manifest-ledger-view'))
+    expect(view.getByTestId('ledger-row-1')).toBeTruthy()
   })
 
-  it('gives a legacy Capture with no text and no headers only the Properties tab', async () => {
-    renderExplorer()
+  it('gives a legacy Capture with no text and no headers only the Details tab', async () => {
+    await openFiles()
     fireEvent.click(await screen.findByTestId('artifact-row-cap-legacy'))
-    const strip = within(await screen.findByTestId('artifact-tabs'))
     await waitFor(() => expect(getContent).toHaveBeenCalledWith('cap-legacy', 'txt'))
-    expect(strip.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Properties'])
+    await waitFor(() => expect(tabNames()).toEqual(['Details']))
   })
 
   it('filters the table to a Selector’s matched Exhibits with no snippet, and highlights the text', async () => {
@@ -271,7 +262,7 @@ describe('DataExplorer results and tabs (#1150)', () => {
     expect(text(rail.getByTestId('data-tree-node-keyword:s2'))).toContain('bc1q\\w+')
 
     await select('keyword:s1')
-    expect(screen.getByTestId('data-node-title').textContent).toBe('Selector matches')
+    expect(screen.getByTestId('data-node-title').textContent).toBe('Matches for proton.me')
     await waitFor(() => expect(matchingCaptures).toHaveBeenCalledWith('case1', ['s1']))
     expect(await screen.findByTestId('artifact-row-cap-legacy')).toBeTruthy()
     expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull()
@@ -283,24 +274,17 @@ describe('DataExplorer results and tabs (#1150)', () => {
     await select('data-sources')
     await select('keyword:s1')
     fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
-    fireEvent.click(await screen.findByRole('tab', { name: 'Extracted Text' }))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Text' }))
     expect((await screen.findAllByTestId('text-hit')).map((m) => m.textContent)).toEqual(['proton'])
   })
 
-  it('shows the three buckets, runs Verify all in sequence with progress, and re-buckets', async () => {
+  it('runs Verify all in sequence with its progress, and then lists what is still wrong', async () => {
     renderExplorer()
     await select('integrity-exceptions')
-    const strip = within(await screen.findByTestId('integrity-strip'))
-    // Persisted state: cap-a tampered, cap-legacy legacy; the thumbnail has no
-    // state of its own and none is inferred.
-    expect(text(strip.getByTestId('bucket-verified'))).toBe('0 matched when last checked')
-    expect(text(strip.getByTestId('bucket-exception'))).toBe(
-      '1 integrity exception: changed since capture, missing, chain check failed or repeated number'
-    )
-    expect(text(strip.getByTestId('bucket-unverified'))).toBe('2 unverified')
-    expect(screen.getByTestId('artifact-row-cap-a')).toBeTruthy()
-    expect(screen.queryByTestId('artifact-row-thumb-a')).toBeNull()
-    expect(text(screen.getByTestId('chain-verdict'))).toBe('Chain intact through seq 0001')
+    const counts = () => text(screen.getByTestId('problem-counts'))
+    // Persisted state: cap-a changed. cap-legacy has no file on disk.
+    expect(counts()).toBe('2 of 2 Exhibits have a problem.')
+    expect([check('cap-a'), check('cap-legacy')]).toEqual(['Changed', 'Missing'])
 
     // Sequential (X37): the second verify is not requested until the first
     // resolves, and the progress counter advances between them.
@@ -316,51 +300,96 @@ describe('DataExplorer results and tabs (#1150)', () => {
       if (exhibitId === 'cap-a') await firstDone
       return original(caseId, exhibitId)
     })
-    fireEvent.click(strip.getByTestId('verify-all'))
+    fireEvent.click(screen.getByTestId('verify-all'))
     await waitFor(() => expect(verify).toHaveBeenCalledTimes(1))
-    expect(text(strip.getByTestId('verify-all-progress'))).toBe('0 / 2')
+    expect(text(screen.getByTestId('verify-all-progress'))).toBe('0 of 2')
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(verify).toHaveBeenCalledTimes(1)
     releaseFirst!()
     await waitFor(() => expect(verify).toHaveBeenCalledTimes(2))
-    // One call per anchored Exhibit, in inventory order, never for the pool.
+    // One call for each Exhibit, in inventory order, never for the pool.
     expect(verify.mock.calls.map((c) => c[1])).toEqual(['cap-a', 'cap-legacy'])
     await waitFor(() =>
-      expect(text(strip.getByTestId('bucket-verified'))).toBe('2 matched when last checked')
+      expect(counts()).toBe('1 of 2 Exhibits has a problem. 1 matched when last checked.')
     )
-    expect(text(strip.getByTestId('bucket-exception'))).toBe(
-      '0 integrity exceptions: changed since capture, missing, chain check failed or repeated number'
-    )
-    expect(text(strip.getByTestId('bucket-unverified'))).toBe('1 unverified')
     expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull()
-    expect(screen.getByText('No exceptions among the verified rows.')).toBeTruthy()
-    const rail = await tree()
+    expect(text((await tree()).getByTestId('data-tree-count-integrity-exceptions'))).toBe('1')
+  })
+
+  it('opens on a Summary whose lines lead to what they name', async () => {
+    verify.mockImplementation(async (_caseId: string, exhibitId: string) => ({
+      exhibitId,
+      caseId: 'case1',
+      kind: 'capture',
+      status: exhibitId === 'cap-a' ? 'tampered' : 'verified'
+    }))
+    renderExplorer()
+    const summary = within(await screen.findByTestId('summary-view'))
+    expect(text(await summary.findByTestId('summary-line-changed'))).toBe(
+      'Example pageThe stored file does not match its recorded hash'
+    )
+    expect(text(summary.getByTestId('summary-line-missing-now'))).toBe(
+      'Old pageThe stored file is not on disk'
+    )
+    expect(text(summary.getByTestId('summary-line-staged'))).toBe('1 file is not committed')
+    expect(text(summary.getByTestId('summary-line-s1'))).toBe('proton.me')
+    expect(summary.queryByTestId('summary-line-s2')).toBeNull()
+
+    fireEvent.click(summary.getByTestId('summary-line-changed'))
+    expect(screen.getByTestId('data-node-title').textContent).toBe('Example page')
     await waitFor(() =>
-      expect(text(rail.getByTestId('data-tree-count-integrity-exceptions'))).toBe('0')
+      expect(notes()).toEqual(['A stored file of this Capture does not match its recorded hash.'])
+    )
+
+    await select('summary')
+    fireEvent.click(screen.getByTestId('summary-line-staged'))
+    expect(screen.getByTestId('data-node-title').textContent).toBe('Uncommitted files')
+    await select('summary')
+    fireEvent.click(screen.getByTestId('summary-line-s1'))
+    expect(screen.getByTestId('data-node-title').textContent).toBe('Matches for proton.me')
+  })
+
+  it('puts a failed Manifest check first, in the Summary, in the tree and under Problems', async () => {
+    snapshotStub = {
+      ...SNAPSHOT,
+      chain: { valid: false, brokenAt: 1, reason: 'hash mismatch' },
+      signers: []
+    }
+    renderExplorer()
+    const line = await screen.findByTestId('summary-line-manifest')
+    expect(text(line)).toBe('The Manifest check failed at entry 1Hash mismatch')
+    expect(
+      screen.getByTestId('summary-problems').querySelector('[data-testid^="summary-line-"]')
+    ).toBe(line)
+    expect((await tree()).getByRole('img', { name: 'Has problems' })).toBeTruthy()
+    await select('integrity-exceptions')
+    expect(text(screen.getByTestId('problem-counts'))).toContain(
+      'The Manifest check failed at entry 1. Hash mismatch.'
     )
   })
 
-  it('files a verify that threw as unverified for the session, not as its stale persisted state', async () => {
+  it('says the Manifest could not be read, and nothing about problems, when its read fails', async () => {
+    window.birdbrain.manifest.snapshot = vi.fn(async () => {
+      throw new Error('disk offline')
+    })
+    renderExplorer()
+    expect(await screen.findByText('Failed to load the Manifest: disk offline')).toBeTruthy()
+    expect(screen.queryByTestId('summary-no-problems')).toBeNull()
+  })
+
+  it('says a check that threw did not finish, and not the result stored before it', async () => {
     verify.mockImplementation(async (_caseId: string, exhibitId: string) => {
       if (exhibitId === 'cap-a') throw new Error('EBUSY')
       return { exhibitId, caseId: 'case1', kind: 'capture', status: 'verified' }
     })
     renderExplorer()
     await select('integrity-exceptions')
-    const strip = within(await screen.findByTestId('integrity-strip'))
-    expect(text(strip.getByTestId('bucket-exception'))).toBe(
-      '1 integrity exception: changed since capture, missing, chain check failed or repeated number'
-    )
-    fireEvent.click(strip.getByTestId('verify-all'))
+    expect(check('cap-a')).toBe('Changed')
+    fireEvent.click(screen.getByTestId('verify-all'))
     await waitFor(() => expect(verify).toHaveBeenCalledTimes(2))
-    await waitFor(() =>
-      expect(text(strip.getByTestId('bucket-verified'))).toBe('1 matched when last checked')
-    )
-    // cap-a's persisted "tampered" is not repeated and it is not verified either.
-    expect(text(strip.getByTestId('bucket-exception'))).toBe(
-      '0 integrity exceptions: changed since capture, missing, chain check failed or repeated number'
-    )
-    expect(text(strip.getByTestId('bucket-unverified'))).toBe('2 unverified')
+    await waitFor(() => expect(check('cap-a')).toBe('Did not finish'))
+    fireEvent.click(screen.getByTestId('artifact-row-cap-a'))
+    expect(notes()).toEqual(['The last check did not finish. Verify it again.'])
   })
 
   it('omits the text tab for a zero-byte sidecar and the ledger tab when only an unreadable line names the row', async () => {
@@ -372,27 +401,25 @@ describe('DataExplorer results and tabs (#1150)', () => {
       signers: [],
       head: { index: 0, entryHash: 'z'.repeat(64) }
     }
-    renderExplorer()
+    await openFiles()
     fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
-    const strip = within(await screen.findByTestId('artifact-tabs'))
     await waitFor(() => expect(getContent).toHaveBeenCalledWith('cap-a', 'txt'))
-    expect(strip.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
-      'Headers & TLS',
-      'Properties'
-    ])
+    await waitFor(() => expect(tabNames()).toEqual(['Details', 'Headers & TLS']))
   })
 
-  it('renders the whole ledger with the verdict and the signer fingerprint', async () => {
+  it('shows the whole Manifest with its check, and the signing key on request', async () => {
     renderExplorer()
     await select('manifest-ledger')
     const view = within(await screen.findByTestId('manifest-ledger-view'))
-    expect(text(view.getByTestId('chain-verdict'))).toBe('Chain intact through seq 0001')
+    expect(text(view.getByTestId('chain-verdict'))).toBe('Manifest check passed, 2 entries')
+    expect(view.queryByTestId('ledger-signer')).toBeNull()
+    fireEvent.click(view.getByTestId('ledger-technical'))
     expect(text(view.getByTestId('ledger-signer'))).toBe(
-      'seq 0–1: abababababab (this installation)'
+      "Entries 0 to 1: signed with this installation's key, abababababab"
     )
     expect(view.getByTestId('ledger-signer').getAttribute('title')).toBe('ab'.repeat(32))
     expect(view.getByTestId('ledger-row-0').getAttribute('data-entry-type')).toBe('capture')
-    expect(text(view.getByTestId('ledger-row-0'))).toContain('cap-a · https://example.com/page')
+    expect(text(view.getByTestId('ledger-row-0'))).toContain('https://example.com/page')
     expect(screen.queryByTestId('artifact-table')).toBeNull()
   })
 
@@ -407,10 +434,11 @@ describe('DataExplorer results and tabs (#1150)', () => {
     renderExplorer()
     await select('manifest-ledger')
     const view = within(await screen.findByTestId('manifest-ledger-view'))
+    fireEvent.click(view.getByTestId('ledger-technical'))
     const signers = view.getAllByTestId('ledger-signer')
     expect(signers.map(text)).toEqual([
-      'seq 0–0: no signature',
-      'seq 1–1: abababababab (this installation)'
+      'Entry 0: not signed',
+      "Entry 1: signed with this installation's key, abababababab"
     ])
     expect(signers.map((el) => el.getAttribute('title'))).toEqual([null, 'ab'.repeat(32)])
   })
@@ -439,10 +467,11 @@ describe('DataExplorer results and tabs (#1150)', () => {
     const view = within(await screen.findByTestId('manifest-ledger-view'))
     const verdict = view.getByTestId('chain-verdict')
     expect(verdict.getAttribute('data-tone')).toBe('unsupported')
-    expect(text(verdict)).toContain('verifier too old')
+    expect(text(verdict)).toContain('Cannot check the Manifest. Entry 2')
     expect(text(verdict)).not.toMatch(/broken|tamper/i)
+    fireEvent.click(view.getByTestId('ledger-technical'))
     expect(text(view.getByTestId('ledger-signers'))).toBe(
-      'Signers are listed only for an intact chain.'
+      'Signing keys are listed only when the Manifest check passes.'
     )
     expect(view.getByTestId('ledger-row-2').getAttribute('data-entry-type')).toBe('unreadable')
   })
@@ -460,13 +489,13 @@ describe('TLS card helpers (#1552)', () => {
   })
 
   it('reads the role from the chain position and a self-named issuer only', () => {
-    expect(certRole(cert('CN=a.example', 'CN=R11'), 0)).toBe('leaf')
+    expect(certRole(cert('CN=a.example', 'CN=R11'), 0)).toBe('Site')
     // A self-named leaf is still the leaf: position 0 is what was served.
-    expect(certRole(cert('CN=self', 'CN=self'), 0)).toBe('leaf')
-    expect(certRole(cert('CN=R11', 'CN=ISRG Root X1'), 1)).toBe('intermediate')
-    expect(certRole(cert('CN=ISRG Root X1', 'CN=ISRG Root X1'), 2)).toBe('root')
+    expect(certRole(cert('CN=self', 'CN=self'), 0)).toBe('Site')
+    expect(certRole(cert('CN=R11', 'CN=ISRG Root X1'), 1)).toBe('Intermediate')
+    expect(certRole(cert('CN=ISRG Root X1', 'CN=ISRG Root X1'), 2)).toBe('Root')
     // A chain the origin sent without its root ends on an intermediate.
-    expect(certRole(cert('CN=R11', 'CN=ISRG Root X1'), 2)).toBe('intermediate')
+    expect(certRole(cert('CN=R11', 'CN=ISRG Root X1'), 2)).toBe('Intermediate')
   })
 
   it('takes the common name from a recorded name, or keeps the whole name', () => {

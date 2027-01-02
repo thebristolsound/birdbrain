@@ -155,7 +155,7 @@ describe('copyCaptureHash', () => {
     // A fixed literal, not a template: notify keys its toast id off the message
     // so repeats collapse onto one, and interpolating the digest would stack a
     // separate toast per capture instead.
-    expect(message).toBe("Couldn't copy the SHA-256 to your clipboard")
+    expect(message).toBe("Couldn't copy the SHA-256")
     expect(opts.cause).toBe(cause)
   })
 
@@ -181,7 +181,7 @@ describe('copyCaptureHash', () => {
     expect(writeText).toHaveBeenCalledExactlyOnceWith(stored)
     expect(notifySuccess).not.toHaveBeenCalled()
     expect(notifyWarn).toHaveBeenCalledExactlyOnceWith(
-      "Copied the stored SHA-256, but it isn't a 64-character hex digest"
+      'Copied the stored SHA-256, but it is not a valid SHA-256'
     )
   })
 

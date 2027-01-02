@@ -207,7 +207,7 @@ describe('ImageTab', () => {
     cleanup()
     const img = await show(MAX_SHOWN_PIXELS / 1000 + 1, 1000)
     expect(screen.getByRole('alert').textContent).toBe(
-      "The image is 100,001 by 1,000 pixels, over the 100,000,000-pixel limit this tab shows. The file's details are in Properties."
+      'The image is 100,001 by 1,000 pixels. Birdbrain shows images up to 100,000,000 pixels.'
     )
     expect(img.isConnected).toBe(false)
     // Only the first was decoded.
@@ -218,7 +218,7 @@ describe('ImageTab', () => {
     render(<ImageTab name="dock.png" result={{ status: 'read', dataUrl: DATA_URL }} />)
     fireEvent.error(screen.getByAltText('dock.png'))
     expect(screen.getByRole('alert').textContent).toBe(
-      "The stored file could not be decoded as an image. It may be damaged or cut short. The file's details are in Properties."
+      'This image could not be read. The file may be damaged or cut short.'
     )
     expect(screen.queryByAltText('dock.png')).toBeNull()
   })
@@ -235,7 +235,7 @@ describe('ImageTab', () => {
     decode = vi.fn(async () => Promise.reject(new Error('EncodingError')))
     await show(300, 200)
     expect((await screen.findByRole('alert')).textContent).toContain(
-      'The stored file could not be decoded in full.'
+      'Only part of this image could be read.'
     )
     expect(screen.getByAltText('dock.png')).toBeTruthy()
   })
@@ -250,21 +250,17 @@ describe('ImageTab', () => {
         }}
       />
     )
-    expect(screen.getByRole('alert').textContent).toBe(
-      "Birdbrain cannot display TIFF images. The file's details are in Properties."
-    )
+    expect(screen.getByRole('alert').textContent).toBe('Birdbrain cannot display TIFF images.')
     expect(refusalSentence({ reason: 'not-found' })).toBe('This file is no longer in the Case.')
     expect(refusalSentence({ reason: 'missing', path: 'case1/images/a.png' })).toBe(
-      "The stored file is not on disk at case1/images/a.png. The file's details are in Properties."
+      'The stored file is not on disk at case1/images/a.png.'
     )
-    expect(refusalSentence({ reason: 'missing', path: null })).toBe(
-      "No stored file is recorded for this row. The file's details are in Properties."
-    )
+    expect(refusalSentence({ reason: 'missing', path: null })).toBe('No stored file is recorded.')
     expect(refusalSentence({ reason: 'not-an-image' })).toBe(
-      "The stored file does not start as any image format Birdbrain knows. The file's details are in Properties."
+      'This file is not an image Birdbrain can read.'
     )
     expect(refusalSentence({ reason: 'too-large', size: 104857601, limit: 104857600 })).toBe(
-      "The stored file is 104,857,601 bytes, over the 104,857,600-byte limit this tab reads. The file's details are in Properties."
+      'The file is 104,857,601 bytes. Birdbrain shows images up to 104,857,600 bytes.'
     )
   })
 })

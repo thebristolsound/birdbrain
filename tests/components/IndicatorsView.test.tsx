@@ -67,6 +67,7 @@ function Harness() {
         category={pick.category}
         subcategory={pick.subcategory}
         railPicks={railPicks}
+        onSelectCategory={(category) => setPick({ category, subcategory: null })}
         onSelectSubcategory={(category, subcategory) => setPick({ category, subcategory })}
       />
     </>
@@ -91,7 +92,6 @@ beforeEach(() => {
       items: vi.fn(async () => [
         { value: 'someone@example.com', pageCount: 1, sourceUrls: [SOURCE_URL] }
       ]),
-      count: vi.fn(async () => 1),
       search: vi.fn(async () => ({ results: [], truncated: false }))
     },
     captures: { openExternal }
@@ -107,17 +107,42 @@ afterEach(() => {
 // The IOC browser that was the whole Data screen before #1149; these tests
 // moved with it and cover the same behaviour under its new name.
 describe('IndicatorsView', () => {
-  it('uses the rail for category selection and lists the selected subcategories', async () => {
+  it('lists the categories first, and the types of the one picked on the left', async () => {
     renderExplorer()
 
-    await screen.findByPlaceholderText('Search Extracted Data…')
-    expect(screen.queryByText('Categories')).toBeNull()
-    expect(screen.getByText('Select a category under Extracted Data')).toBeTruthy()
+    await screen.findByPlaceholderText('Search extracted data')
+    expect(screen.getByRole('button', { name: /emails/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /personal/ })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
 
     expect(await screen.findByRole('button', { name: /personal/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /emails/ })).toBeNull()
+    expect(screen.getByText('Choose a type on the left.')).toBeTruthy()
+  })
+
+  it('opens a category picked in the list', async () => {
+    renderExplorer()
+    fireEvent.click(await screen.findByRole('button', { name: /emails/ }))
+    expect(await screen.findByRole('button', { name: /personal/ })).toBeTruthy()
+  })
+
+  it('shows three of the pages a value was found on, and the rest on request', async () => {
+    const pages = [1, 2, 3, 4, 5].map((n) => `https://example.com/dump/${n}`)
+    vi.mocked(window.birdbrain.extractedData.items).mockResolvedValue([
+      { value: 'someone@example.com', pageCount: 5, sourceUrls: pages }
+    ])
+    renderExplorer()
+    fireEvent.click(await screen.findByRole('button', { name: 'Rail pick' }))
+    fireEvent.click(await screen.findByText('personal'))
+    await screen.findByText('someone@example.com')
+    const shown = () =>
+      screen.getAllByTitle(/^Open .* in your browser$/).map(({ textContent }) => textContent)
+    expect(shown()).toEqual(pages.slice(0, 3))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 more' }))
+    expect(shown()).toEqual(pages)
+    expect(screen.queryByRole('button', { name: /more$/ })).toBeNull()
   })
 
   it('reports a failed shell launch when an extracted source URL cannot be opened', async () => {
@@ -165,7 +190,7 @@ describe('IndicatorsView', () => {
       '2 Captures'
     ])
 
-    fireEvent.change(screen.getByPlaceholderText('Search Extracted Data…'), {
+    fireEvent.change(screen.getByPlaceholderText('Search extracted data'), {
       target: { value: 'example.com' }
     })
     await screen.findAllByTitle('Create a Selector from this value')
@@ -181,7 +206,7 @@ describe('IndicatorsView', () => {
       truncated: query === 'cut'
     }))
     renderExplorer()
-    const input = await screen.findByPlaceholderText('Search Extracted Data…')
+    const input = await screen.findByPlaceholderText('Search extracted data')
 
     fireEvent.change(input, { target: { value: 'found' } })
     await screen.findByText('found@example.com')
@@ -202,7 +227,6 @@ describe('IndicatorsView', () => {
         categories: vi.fn(async () => [{ category: 'emails', count: 1 }]),
         subcategories: vi.fn(async () => [{ subcategory: 'personal', count: 1 }]),
         items: vi.fn(async () => []),
-        count: vi.fn(async () => 1),
         search: vi.fn(async () => ({
           results: [
             {
@@ -222,7 +246,7 @@ describe('IndicatorsView', () => {
 
     // The query input is debounced by 250ms, so the result row arrives a beat
     // after the change event.
-    fireEvent.change(await screen.findByPlaceholderText('Search Extracted Data…'), {
+    fireEvent.change(await screen.findByPlaceholderText('Search extracted data'), {
       target: { value: 'someone' }
     })
     fireEvent.click(await screen.findByTitle('Create a Selector from this value'))
@@ -240,7 +264,7 @@ describe('IndicatorsView', () => {
 
   it('leaves search mode when the rail picks a category, so the pick shows', async () => {
     renderExplorer()
-    const input = (await screen.findByPlaceholderText('Search Extracted Data…')) as HTMLInputElement
+    const input = (await screen.findByPlaceholderText('Search extracted data')) as HTMLInputElement
     fireEvent.change(input, { target: { value: 'someone' } })
     expect(await screen.findByText(/No values match/)).toBeTruthy()
 
@@ -255,7 +279,7 @@ describe('IndicatorsView', () => {
     renderExplorer()
     fireEvent.click(await screen.findByText('Rail pick'))
     expect(await screen.findByText('personal')).toBeTruthy()
-    const input = (await screen.findByPlaceholderText('Search Extracted Data…')) as HTMLInputElement
+    const input = (await screen.findByPlaceholderText('Search extracted data')) as HTMLInputElement
     fireEvent.change(input, { target: { value: 'someone' } })
     expect(await screen.findByText(/No values match/)).toBeTruthy()
 
@@ -266,115 +290,82 @@ describe('IndicatorsView', () => {
     expect(screen.queryByText(/No values match/)).toBeNull()
   })
 
-  it('runs the whole-case reprocess from its header and refreshes', async () => {
+  it('extracts the whole Case again from its header', async () => {
     const reprocess = vi.fn(async () => ({ processed: 2, failed: [] }))
     fakeBridge({
       extractedData: {
         categories: vi.fn(async () => [{ category: 'emails', count: 1 }]),
         subcategories: vi.fn(async () => []),
         items: vi.fn(async () => []),
-        count: vi.fn(async () => 1),
         search: vi.fn(async () => ({ results: [], truncated: false })),
         reprocess
       }
     })
     renderExplorer()
-    fireEvent.click(await screen.findByRole('button', { name: /Reprocess/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Extract again' }))
     await waitFor(() => expect(reprocess).toHaveBeenCalledWith('case1'))
   })
 
-  it('warns when a reprocess could not process some Captures', async () => {
+  it('warns when some Captures could not be extracted again', async () => {
     const reprocess = vi.fn(async () => ({ processed: 5, failed: ['cap-1'] }))
     fakeBridge({
       extractedData: {
         categories: vi.fn(async () => [{ category: 'emails', count: 1 }]),
         subcategories: vi.fn(async () => []),
         items: vi.fn(async () => []),
-        count: vi.fn(async () => 1),
         search: vi.fn(async () => ({ results: [], truncated: false })),
         reprocess
       }
     })
     renderExplorer()
-    fireEvent.click(await screen.findByRole('button', { name: 'Reprocess' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Extract again' }))
     await waitFor(() => expect(notifyWarn).toHaveBeenCalledOnce())
     // Exact match: the message holds counts only, never which Capture failed.
     expect(notifyWarn).toHaveBeenCalledWith(
-      "Couldn't reprocess 1 of 5 captures: the stored page was not found or couldn't be processed",
+      "Couldn't extract data from 1 of 5 Captures. The stored page was missing or could not be read.",
       { code: 'captureLifecycle.reprocess_failed' }
     )
 
     notifyWarn.mockClear()
     reprocess.mockResolvedValue({ processed: 1, failed: ['cap-1'] })
-    fireEvent.click(await screen.findByRole('button', { name: 'Reprocess' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Extract again' }))
     await waitFor(() => expect(notifyWarn).toHaveBeenCalledOnce())
     expect(notifyWarn).toHaveBeenCalledWith(
-      "Couldn't reprocess 1 of 1 capture: the stored page was not found or couldn't be processed",
+      "Couldn't extract data from 1 of 1 Capture. The stored page was missing or could not be read.",
       { code: 'captureLifecycle.reprocess_failed' }
     )
   })
 
-  it('says nothing when a reprocess processed every Capture', async () => {
+  it('says nothing when every Capture was extracted again', async () => {
     const reprocess = vi.fn(async () => ({ processed: 2, failed: [] }))
     fakeBridge({
       extractedData: {
         categories: vi.fn(async () => [{ category: 'emails', count: 1 }]),
         subcategories: vi.fn(async () => []),
         items: vi.fn(async () => []),
-        count: vi.fn(async () => 1),
         search: vi.fn(async () => ({ results: [], truncated: false })),
         reprocess
       }
     })
     renderExplorer()
-    fireEvent.click(await screen.findByRole('button', { name: 'Reprocess' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Extract again' }))
     await waitFor(() => expect(reprocess).toHaveBeenCalledOnce())
-    expect(await screen.findByRole('button', { name: 'Reprocess' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Extract again' })).toBeTruthy()
     expect(notifyWarn).not.toHaveBeenCalled()
   })
 
-  it('explains the empty state when nothing has been extracted', async () => {
-    fakeBridge({
-      extractedData: {
-        categories: vi.fn(async () => []),
-        subcategories: vi.fn(async () => []),
-        items: vi.fn(async () => []),
-        count: vi.fn(async () => 0),
-        search: vi.fn(async () => ({ results: [], truncated: false }))
-      }
-    })
-    const { client } = renderExplorer()
-    expect(await screen.findAllByText('No data extracted yet')).toHaveLength(1)
-    await waitFor(() =>
-      expect(client.getQueryState(queryKeys.extractedDataCount('case1'))?.status).toBe('success')
-    )
-    // The header says nothing at a count of 0: the one icon is the empty state's.
-    expect(screen.queryByText('No extracted data yet')).toBeNull()
-    expect(screen.queryByText('0 values extracted')).toBeNull()
-    expect(document.querySelectorAll('svg.lucide-database')).toHaveLength(1)
-  })
-
-  it('shows its icon beside a count above 0', async () => {
+  it('says so when the Case has no extracted data', async () => {
+    vi.mocked(window.birdbrain.extractedData.categories).mockResolvedValue([])
     renderExplorer()
-
-    const count = await screen.findByText('1 value extracted')
-    expect(count.parentElement?.querySelectorAll('svg.lucide-database')).toHaveLength(1)
-  })
-
-  it('gives a count above 1 in the plural', async () => {
-    vi.mocked(window.birdbrain.extractedData.count).mockResolvedValue(3)
-    renderExplorer()
-
-    expect(await screen.findByText('3 values extracted')).toBeTruthy()
+    expect(await screen.findByText('No extracted data in this Case.')).toBeTruthy()
   })
 })
 
 describe('IndicatorsView when a read fails (#683)', () => {
   const EMPTY_COPY = [
-    '0 values extracted',
-    'No data extracted yet',
-    'No subcategories',
-    'No items found.',
+    'No extracted data in this Case.',
+    'Nothing in this category.',
+    'No values found.',
     /No values match/
   ]
 
@@ -383,7 +374,7 @@ describe('IndicatorsView when a read fails (#683)', () => {
   }
 
   /** Fails one read of the seeded bridge once; the next call works. */
-  function failOnce(method: 'categories' | 'subcategories' | 'items' | 'count' | 'search') {
+  function failOnce(method: 'categories' | 'subcategories' | 'items' | 'search') {
     vi.mocked(window.birdbrain.extractedData[method]).mockRejectedValueOnce(
       new Error('database is locked')
     )
@@ -402,45 +393,28 @@ describe('IndicatorsView when a read fails (#683)', () => {
     failOnce('categories')
     renderExplorer()
 
-    await failureThenRetry('Extracted Data categories')
-    expect(await screen.findByText('Select a category under Extracted Data')).toBeTruthy()
-  })
-
-  it('shows a failed count read in the header, and the count after a Retry', async () => {
-    failOnce('count')
-    renderExplorer()
-
-    await failureThenRetry('the Extracted Data count')
-    expect(await screen.findByText('1 value extracted')).toBeTruthy()
-  })
-
-  it('shows the header icon beside a count that failed to read', async () => {
-    failOnce('count')
-    renderExplorer()
-
-    const failure = await screen.findByTestId('read-failed')
-    expect(failure.textContent).toContain('Failed to load the Extracted Data count')
-    expect(failure.parentElement?.querySelectorAll('svg.lucide-database')).toHaveLength(1)
+    await failureThenRetry('the extracted data categories')
+    expect(await screen.findByRole('button', { name: /emails/ })).toBeTruthy()
   })
 
   it('shows a failed subcategories read, and its rows after a Retry', async () => {
     failOnce('subcategories')
     renderExplorer()
-    await screen.findByPlaceholderText('Search Extracted Data…')
+    await screen.findByPlaceholderText('Search extracted data')
     fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
 
-    await failureThenRetry('subcategories')
+    await failureThenRetry('the types')
     expect(await screen.findByText('personal')).toBeTruthy()
   })
 
   it('shows a failed items read, and its rows after a Retry', async () => {
     failOnce('items')
     renderExplorer()
-    await screen.findByPlaceholderText('Search Extracted Data…')
+    await screen.findByPlaceholderText('Search extracted data')
     fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
     fireEvent.click(await screen.findByText('personal'))
 
-    await failureThenRetry('items')
+    await failureThenRetry('the values')
     expect(await screen.findByText('someone@example.com')).toBeTruthy()
   })
 
@@ -448,7 +422,7 @@ describe('IndicatorsView when a read fails (#683)', () => {
     vi.mocked(window.birdbrain.extractedData.search).mockResolvedValue(FOUND)
     failOnce('search')
     renderExplorer()
-    fireEvent.change(await screen.findByPlaceholderText('Search Extracted Data…'), {
+    fireEvent.change(await screen.findByPlaceholderText('Search extracted data'), {
       target: { value: 'found' }
     })
 
@@ -459,7 +433,7 @@ describe('IndicatorsView when a read fails (#683)', () => {
   it('keeps the results of an earlier search when a repeat of it fails', async () => {
     vi.mocked(window.birdbrain.extractedData.search).mockResolvedValueOnce(FOUND)
     const { client } = renderExplorer()
-    const input = await screen.findByPlaceholderText('Search Extracted Data…')
+    const input = await screen.findByPlaceholderText('Search extracted data')
     fireEvent.change(input, { target: { value: 'found' } })
     await screen.findByText('found@example.com')
     fireEvent.change(input, { target: { value: '' } })
@@ -486,7 +460,7 @@ describe('IndicatorsView when a read fails (#683)', () => {
   it('keeps the results of an earlier search on screen while a repeat of it is in flight', async () => {
     vi.mocked(window.birdbrain.extractedData.search).mockResolvedValueOnce(FOUND)
     const { client } = renderExplorer()
-    const input = await screen.findByPlaceholderText('Search Extracted Data…')
+    const input = await screen.findByPlaceholderText('Search extracted data')
     fireEvent.change(input, { target: { value: 'found' } })
     await screen.findByText('found@example.com')
     fireEvent.change(input, { target: { value: '' } })
@@ -507,7 +481,7 @@ describe('IndicatorsView when a read fails (#683)', () => {
     expect(screen.queryByText('Searching…')).toBeNull()
   })
 
-  it('says a category has no subcategories only once they are read as none', async () => {
+  it('says a category holds nothing only once they are read as none', async () => {
     let answer!: (rows: { subcategory: string; count: number }[]) => void
     vi.mocked(window.birdbrain.extractedData.subcategories).mockReturnValue(
       new Promise((resolve) => {
@@ -518,15 +492,15 @@ describe('IndicatorsView when a read fails (#683)', () => {
     fireEvent.click(await screen.findByText('Rail pick'))
 
     expect(await screen.findByText('Loading…')).toBeTruthy()
-    expect(screen.queryByText('No subcategories')).toBeNull()
+    expect(screen.queryByText('Nothing in this category.')).toBeNull()
 
     await act(async () => answer([]))
-    expect(await screen.findByText('No subcategories')).toBeTruthy()
+    expect(await screen.findByText('Nothing in this category.')).toBeTruthy()
     expect(screen.queryByText('Loading…')).toBeNull()
     expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 
-  it('says a subcategory has no items, and counts none as unique, only once they are read as none', async () => {
+  it('says a type has no values, and counts none, only once they are read as none', async () => {
     let answer!: (rows: { value: string; pageCount: number; sourceUrls: string[] }[]) => void
     vi.mocked(window.birdbrain.extractedData.items).mockReturnValue(
       new Promise((resolve) => {
@@ -538,34 +512,33 @@ describe('IndicatorsView when a read fails (#683)', () => {
     fireEvent.click(await screen.findByText('personal'))
 
     expect(await screen.findByText('Loading…')).toBeTruthy()
-    expect(screen.queryByText('No items found.')).toBeNull()
-    expect(screen.queryByText(/unique/)).toBeNull()
+    expect(screen.queryByText('No values found.')).toBeNull()
+    expect(screen.queryByText(/different/)).toBeNull()
 
     await act(async () => answer([]))
-    expect(await screen.findByText('No items found.')).toBeTruthy()
+    expect(await screen.findByText('No values found.')).toBeTruthy()
     expect(screen.queryByText('Loading…')).toBeNull()
-    expect(screen.queryByText(/unique/)).toBeNull()
+    expect(screen.queryByText(/different/)).toBeNull()
     expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 
-  it('does not say nothing was extracted while the count is still being read', async () => {
-    vi.mocked(window.birdbrain.extractedData.count).mockReturnValue(new Promise(() => {}))
+  it('does not say nothing was extracted while the categories are still being read', async () => {
+    vi.mocked(window.birdbrain.extractedData.categories).mockReturnValue(new Promise(() => {}))
     renderExplorer()
 
-    expect(await screen.findByText('Select a category under Extracted Data')).toBeTruthy()
+    expect(await screen.findByText('Loading…')).toBeTruthy()
     expectNoEmptyCopy()
-    expect(document.querySelectorAll('svg.lucide-database')).toHaveLength(0)
     expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 
-  it('keeps the count and the rows when every refetch fails', async () => {
+  it('keeps the rows when every refetch fails', async () => {
     const { client } = renderExplorer()
-    await screen.findByPlaceholderText('Search Extracted Data…')
+    await screen.findByPlaceholderText('Search extracted data')
     fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
     fireEvent.click(await screen.findByText('personal'))
     await screen.findByText('someone@example.com')
 
-    for (const method of ['categories', 'subcategories', 'items', 'count'] as const) {
+    for (const method of ['categories', 'subcategories', 'items'] as const) {
       failOnce(method)
     }
     // Query results reach the screen on a later tick, so wait for one before looking.
@@ -577,14 +550,12 @@ describe('IndicatorsView when a read fails (#683)', () => {
     for (const key of [
       queryKeys.extractedDataCategories('case1'),
       queryKeys.extractedDataSubcategories('case1', 'emails'),
-      queryKeys.extractedDataItems('case1', 'emails', 'personal'),
-      queryKeys.extractedDataCount('case1')
+      queryKeys.extractedDataItems('case1', 'emails', 'personal')
     ]) {
       expect(client.getQueryState(key)?.status).toBe('error')
     }
     expect(screen.getByText('someone@example.com')).toBeTruthy()
     expect(screen.getByRole('button', { name: /personal/ })).toBeTruthy()
-    expect(screen.getByText('1 value extracted')).toBeTruthy()
     expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 })

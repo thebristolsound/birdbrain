@@ -13,13 +13,13 @@
 // Exit codes: 0 the runs were read, whatever they say; 2 could not read or publish them.
 
 import { appendFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createGh } from '../repo-health/lib/gh.mjs'
 import { readJobs } from './lib/jobs.mjs'
 import { publish, renderBody } from './lib/publish.mjs'
 
-const WORKFLOWS = join(fileURLToPath(new URL('.', import.meta.url)), '../../.github/workflows')
+const WORKFLOWS = join(dirname(fileURLToPath(import.meta.url)), '../../.github/workflows')
 
 export const main = (deps = {}) => {
   const {

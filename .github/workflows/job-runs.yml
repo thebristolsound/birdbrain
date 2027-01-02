@@ -1,0 +1,57 @@
+name: Job runs
+
+# Keeps one issue, labelled `job-runs`, holding the last ten scheduled runs of every
+# scheduled workflow (ADR-0072). The operations dashboard reads issues but cannot read
+# Actions runs, so without this it shows a saved copy that goes stale.
+#
+# It is a view. The run rewrites that one issue and changes nothing else. It goes red
+# only when the runs cannot be read or the issue cannot be written, never because
+# another job failed.
+#
+# No model is called and no stored credential is read: every step uses this workflow's
+# own token. Nothing is installed, and no pull request is checked out.
+#
+# To pause it, disable the workflow (`gh workflow disable job-runs.yml`).
+
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Print the issue writes instead of making them'
+        type: boolean
+        default: true
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+
+# Apart by kind of start, so a manual run never cancels a waiting scheduled one: the
+# Health workflow counts a cancelled scheduled run towards its failure streak.
+concurrency:
+  group: job-runs-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # A scheduled run writes. A manual run writes only from main with dry_run
+          # unticked. The tool writes only when this is exactly `false`.
+          DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) || github.ref != 'refs/heads/main' }}
+        run: node scripts/job-runs/cli.mjs

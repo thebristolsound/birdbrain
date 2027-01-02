@@ -39,7 +39,7 @@ The human investigator. Identified by `installationId` (per-install UUID) and th
 _Avoid_: user, analyst.
 
 **Persona**:
-A signed-in browser identity, the Operator's own or a pseudonym, registered installation-wide and recorded on each Exhibit it was present for. Orthogonal to the Operator, who is always the human and is always recorded beside it. Its sign-ins come from a cookie file, from a Firefox profile on the same computer (the sites the Operator picks, or every one), or by hand in a launched browser.
+A signed-in browser identity, the Operator's own or a pseudonym, registered installation-wide and recorded on each Exhibit it was present for. Orthogonal to the Operator, who is always the human and is always recorded beside it. Its sign-ins come from a cookie file, from a browser profile on the same computer (the sites the Operator picks, or every one), or by hand in a launched browser.
 _Avoid_: alias, sock account, profile, identity, account.
 
 **Case Archive**:

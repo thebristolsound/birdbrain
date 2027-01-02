@@ -30,7 +30,8 @@ const NO_SITES: readonly BrowserImportSite[] = []
 
 const sitesWord = (count: number): string => `${count} site${count === 1 ? '' : 's'}`
 
-const isWindows = (): boolean => navigator.platform.toLowerCase().startsWith('win')
+const onPlatform = (start: 'win' | 'mac'): boolean =>
+  navigator.platform.toLowerCase().startsWith(start)
 
 // Settings → Personas → Import cookies → From a browser (#2948, ADR-0052). The Operator picks one
 // profile of an installed browser and the sites to bring over. Nothing is ticked for them, and
@@ -50,6 +51,7 @@ export function BrowserImportDialog({
   // Whether `refused` is about the profile now chosen.
   const [asked, setAsked] = useState(false)
   const aloneHintId = useId()
+  const allowHintId = useId()
   const statusRef = useRef<HTMLParagraphElement>(null)
 
   const profiles = useQuery(browserProfilesQueryOptions)
@@ -75,7 +77,7 @@ export function BrowserImportDialog({
   const sites = answer.data && 'sites' in answer.data ? answer.data.sites : NO_SITES
   // A list already on screen stays there while it is read again.
   const reading = profiles.isFetching || (answer.isFetching && sites.length === 0)
-  const problem = reading ? null : problemOf(profiles.isError, answer.isError, answer.data)
+  const problem = reading ? null : problemOf(profile, profiles.isError, answer.isError, answer.data)
 
   // What the profile holds can have changed since the list was read, and that can be why main
   // refused. Without a second read the same import would be refused again.
@@ -92,6 +94,7 @@ export function BrowserImportDialog({
   const wanted = search.trim().toLowerCase()
   const shown = useMemo(() => sites.filter(({ site }) => site.includes(wanted)), [sites, wanted])
   const count = alone ? sites.length : chosen.length
+  const asksForKey = profile !== null && profile.browser !== 'firefox' && onPlatform('mac')
   const listed = profile !== null && !reading && !problem && sites.length > 0
 
   function toggle(site: string) {
@@ -121,7 +124,7 @@ export function BrowserImportDialog({
 
   let status = ''
   if (importing) status = 'Importing…'
-  else if (profiles.isFetching) status = 'Looking for Firefox profiles…'
+  else if (profiles.isFetching) status = 'Looking for browser profiles…'
   else if (reading) status = 'Reading the sites in this profile…'
   else if (listed) {
     const total = wanted
@@ -157,9 +160,10 @@ export function BrowserImportDialog({
           {!reading && profiles.isSuccess && found.length === 0 && (
             <div data-testid="browser-import-none" className="space-y-3">
               <p>
-                Birdbrain found no Firefox profile with cookies on this computer. You can import a
-                cookie file instead.
-                {isWindows() &&
+                Birdbrain found no{' '}
+                {onPlatform('win') ? 'Firefox' : 'Firefox, Chrome, Chromium, Brave or Edge'} profile
+                with cookies on this computer. You can import a cookie file instead.
+                {onPlatform('win') &&
                   ' On Windows, Chrome and Edge do not let other programs read their cookies, so ' +
                     'those need a file too.'}
               </p>
@@ -183,8 +187,10 @@ export function BrowserImportDialog({
 
           {profile && !reading && !problem && sites.length === 0 && (
             <p data-testid="browser-import-empty">
-              This profile has no cookies that can be imported. Firefox does not save a sign-in that
-              ends when it closes, and one kept in a Firefox container can&rsquo;t be imported.
+              This profile has no cookies that can be imported.
+              {profile.browser === 'firefox' &&
+                ' Firefox does not save a sign-in that ends when it closes, and one kept in a ' +
+                  'Firefox container can’t be imported.'}
             </p>
           )}
 
@@ -235,10 +241,20 @@ export function BrowserImportDialog({
                   accounts would end up in this Persona.
                 </p>
               </div>
-              <p className="text-[11px] text-text-muted">
-                A sign-in that ends when Firefox closes can&rsquo;t be brought over, because Firefox
-                does not keep it with its saved cookies.
-              </p>
+              {profile.browser === 'firefox' ? (
+                <p className="text-[11px] text-text-muted">
+                  A sign-in that ends when Firefox closes can&rsquo;t be brought over, because
+                  Firefox does not keep it with its saved cookies.
+                </p>
+              ) : (
+                asksForKey && (
+                  <p id={allowHintId} data-testid="browser-import-allow">
+                    When you import, macOS asks whether Birdbrain may use {profile.label}&rsquo;s
+                    key. Choose <strong>Allow</strong>, not <strong>Always Allow</strong>. Always
+                    Allow would let Birdbrain read that key at any time without asking you.
+                  </p>
+                )
+              )}
             </>
           )}
 
@@ -263,6 +279,7 @@ export function BrowserImportDialog({
             disabled={!importing && (!listed || count === 0)}
             // Not `disabled`, which would drop the focus that is on it out of the dialog.
             aria-disabled={importing || undefined}
+            aria-describedby={listed && asksForKey ? allowHintId : undefined}
             className={cn(importing && 'opacity-50')}
             onClick={submit}
           >
@@ -285,15 +302,16 @@ export function BrowserImportDialog({
 
 // What stands in the way of a site list, in words. An unreadable profile never reads as empty.
 function problemOf(
+  profile: BrowserImportProfile | null,
   profilesFailed: boolean,
   sitesFailed: boolean,
   answer: { sites: BrowserImportSite[] } | { refused: string; browserOpen: boolean } | undefined
 ): string | null {
-  if (profilesFailed) return 'Birdbrain could not look for Firefox profiles.'
+  if (profilesFailed) return 'Birdbrain could not look for browser profiles.'
   if (sitesFailed) return 'Birdbrain could not read this browser profile.'
   if (!answer || 'sites' in answer) return null
   return answer.browserOpen
-    ? "Close Firefox to continue. Birdbrain can't read its cookies while it is open."
+    ? `Close ${profile?.label ?? 'the browser'} to continue. Birdbrain can't read its cookies while it is open.`
     : answer.refused
 }
 
@@ -307,11 +325,16 @@ interface ProfileChoiceProps {
 function ProfileChoice({ profiles, chosenId, disabled, onChoose }: ProfileChoiceProps) {
   const name = useId()
   if (profiles.length === 1) {
-    return <p data-testid="browser-import-profile">From the Firefox profile {profiles[0].name}</p>
+    const [{ label, name: only }] = profiles
+    return (
+      <p data-testid="browser-import-profile">
+        From the {label} profile {only}
+      </p>
+    )
   }
   return (
     <fieldset className="max-h-32 space-y-1.5 overflow-y-auto">
-      <legend className="mb-1.5 text-text-muted">Choose a Firefox profile</legend>
+      <legend className="mb-1.5 text-text-muted">Choose a browser profile</legend>
       {profiles.map((profile) => (
         <label key={profile.id} className="flex items-center gap-2 text-text-primary">
           <input
@@ -322,7 +345,7 @@ function ProfileChoice({ profiles, chosenId, disabled, onChoose }: ProfileChoice
             disabled={disabled}
             onChange={() => onChoose(profile.id)}
           />
-          {profile.name}
+          {profile.label}: {profile.name}
         </label>
       ))}
     </fieldset>

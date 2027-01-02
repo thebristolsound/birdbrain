@@ -5,8 +5,8 @@ import type { BrowserImportSite } from '@shared/types'
 import type { CookieParseResult } from '@main/services/persona/cookieFiles/types'
 
 // What the readers of installed browsers share (#541, ADR-0052). A reader opens the cookie
-// database of one profile and no other file that holds the browser's data. The database is read
-// into memory, so no copy of it is ever on disk and nothing is left to clean up after a crash.
+// database of one profile, and the files that list the browser's profiles by name. The database is
+// read into memory, so no copy of it is ever on disk and nothing is left to clean up after a crash.
 
 export type BrowserImportCode =
   | 'SOURCE_BROWSER_RUNNING'
@@ -14,6 +14,10 @@ export type BrowserImportCode =
   | 'SOURCE_PROFILE_UNKNOWN'
   | 'NO_SITE_PICKED'
   | 'SITE_UNKNOWN'
+  | 'KEY_REFUSED'
+  | 'KEYRING_LOCKED'
+  | 'KEY_MISSING'
+  | 'KEYRING_UNAVAILABLE'
 
 const MESSAGES: Readonly<Record<BrowserImportCode, string>> = {
   SOURCE_BROWSER_RUNNING: 'The browser is open. Close it and try again. Nothing changed.',
@@ -22,7 +26,12 @@ const MESSAGES: Readonly<Record<BrowserImportCode, string>> = {
     'and try again. Nothing changed.',
   SOURCE_PROFILE_UNKNOWN: 'This browser profile is no longer on this computer. Nothing changed.',
   NO_SITE_PICKED: 'No site was picked. Nothing changed.',
-  SITE_UNKNOWN: 'The browser no longer has cookies for a picked site. Nothing changed.'
+  SITE_UNKNOWN: 'The browser no longer has cookies for a picked site. Nothing changed.',
+  KEY_REFUSED:
+    "macOS did not give Birdbrain the browser's key. Try again and choose Allow. Nothing changed.",
+  KEYRING_LOCKED: 'The keyring is locked. Unlock it and try again. Nothing changed.',
+  KEY_MISSING: "The browser's key is not on this computer. Nothing changed.",
+  KEYRING_UNAVAILABLE: 'Birdbrain cannot read the key store of this computer. Nothing changed.'
 }
 
 // Carries no site, no cookie, no path and no text of another error, because a message can reach
@@ -39,10 +48,19 @@ export interface BrowserCookies extends CookieParseResult {
   // Cookies of the picked sites that the browser keeps apart, by container or by the site they
   // were set under. A Persona's session cannot keep them apart, so they are left out.
   isolated: number
+  // Cookies of the picked sites that no key on this computer opens. Firefox encrypts none.
+  undecryptable: number
 }
 
 // The sites to read: names that the site list gave for the same profile, or every one.
 export type PickedSites = readonly string[] | 'every'
+
+// Where to look for profiles. Each part defaults to this computer's own.
+export interface ProfileSearchDeps {
+  platform?: NodeJS.Platform
+  home?: string
+  env?: Readonly<Record<string, string | undefined>>
+}
 
 export interface CookieStoreSource {
   cookieFile: string

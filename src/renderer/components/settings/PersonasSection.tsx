@@ -719,7 +719,7 @@ function notSeededLine(
 // per-store counts wait behind Details.
 function summariseImport(result: ImportResult): ImportSummary {
   const { accepted, rejected, profiles } = result
-  const isolated = 'isolated' in result ? isolatedLine(result.isolated) : []
+  const leftOut = 'isolated' in result ? leftOutLines(result) : []
   // An import that loaded nothing fills no browser profile, and says so with what it skipped.
   if (profiles.state === 'not-seeded' && profiles.reason === 'no-cookies') {
     const skippedAll = rejected.length
@@ -728,7 +728,7 @@ function summariseImport(result: ImportResult): ImportSummary {
     return {
       text: [
         `Imported 0 cookies just now${skippedAll}. No browser profile was filled.`,
-        ...isolated
+        ...leftOut
       ].join(' '),
       tone: 'attention',
       stores: [],
@@ -783,7 +783,7 @@ function summariseImport(result: ImportResult): ImportSummary {
   const attention =
     refusing.length > 0 || (profiles.state === 'not-seeded' && profiles.reason !== 'no-browser')
   return {
-    text: [lead, ...differences, ...isolated].join(' '),
+    text: [lead, ...differences, ...leftOut].join(' '),
     tone: failed.length > 0 ? 'failed' : attention ? 'attention' : 'plain',
     stores,
     failures: failed.map(({ label, message }) => `${label} profile: ${message}`),
@@ -798,11 +798,20 @@ function skippedRows(count: number, fromBrowser: boolean): string {
   return `${count} ${noun}${fromBrowser ? '' : ' of the file'}`
 }
 
-function isolatedLine(count: number): string[] {
-  if (count === 0) return []
+function leftOutLines({ isolated, undecryptable }: PersonaBrowserImportResult): string[] {
+  const were = (count: number): string => `${count} cookie${count === 1 ? ' was' : 's were'}`
   return [
-    `${count} cookie${count === 1 ? ' was' : 's were'} left out, because Firefox keeps ` +
-      `${count === 1 ? 'it' : 'them'} in a container or for use inside one other site.`
+    ...(isolated > 0
+      ? [
+          `${were(isolated)} left out, because the browser keeps ${isolated === 1 ? 'it' : 'them'} ` +
+            'in a container or for use inside one other site.'
+        ]
+      : []),
+    ...(undecryptable > 0
+      ? [
+          `${were(undecryptable)} left out, because Birdbrain could not decrypt ${undecryptable === 1 ? 'it' : 'them'}.`
+        ]
+      : [])
   ]
 }
 

@@ -175,10 +175,11 @@ describe('importBrowserCookies', () => {
     const p = createPersona({ label: 'browser' })
     ctl.rejectNames.add('refused')
     const cookies = [cookie, { ...cookie, line: 3, name: 'refused' }]
-    const read = vi.fn(() => ({
+    const read = vi.fn(async () => ({
       cookies,
       rejected: [{ line: 2, reason: 'expired' as const }],
-      isolated: 4
+      isolated: 4,
+      undecryptable: 5
     }))
     const seedProfiles = vi.fn(async () => NO_BROWSER)
     const result = await importBrowserCookies(p.id, read, { ...deps, seedProfiles })
@@ -190,6 +191,7 @@ describe('importBrowserCookies', () => {
         { line: 3, reason: 'rejected-by-session' }
       ],
       isolated: 4,
+      undecryptable: 5,
       profiles: NO_BROWSER
     })
     expect(seedProfiles).toHaveBeenCalledExactlyOnceWith(cookies)
@@ -200,7 +202,7 @@ describe('importBrowserCookies', () => {
   it('changes nothing when the read is refused, or the Persona is gone', async () => {
     const p = createPersona({ label: 'refused' })
     const refusal = new Error('refused')
-    const read = vi.fn(() => {
+    const read = vi.fn(async () => {
       throw refusal
     })
     await expect(importBrowserCookies(p.id, read, deps)).rejects.toBe(refusal)

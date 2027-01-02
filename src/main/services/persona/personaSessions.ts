@@ -124,23 +124,23 @@ export function importCookies(
 // one that throws has changed nothing.
 export function importBrowserCookies(
   personaId: string,
-  read: (nowSeconds: number) => BrowserCookies,
+  read: (nowSeconds: number) => Promise<BrowserCookies>,
   deps: ImportCookiesDeps
 ): Promise<PersonaBrowserImportResult> {
   return serialised(personaId, async () => {
     const { result, parsed } = await runImport(personaId, read, deps)
-    return { ...result, isolated: parsed.isolated }
+    return { ...result, isolated: parsed.isolated, undecryptable: parsed.undecryptable }
   })
 }
 
 async function runImport<T extends CookieParseResult>(
   personaId: string,
-  read: (nowSeconds: number) => T,
+  read: (nowSeconds: number) => T | Promise<T>,
   deps: ImportCookiesDeps
 ): Promise<{ result: PersonaImportResult; parsed: T }> {
   if (!personaRepo.getPersona(personaId)) throw new PersonaNotFoundError(personaId)
   const nowSeconds = deps.nowSeconds ?? (() => Math.floor(Date.now() / 1000))
-  const parsed = read(nowSeconds())
+  const parsed = await read(nowSeconds())
   const ses = resolveSession(personaId, deps)
   const rejected: CookieRejection[] = [...parsed.rejected]
   let accepted = 0

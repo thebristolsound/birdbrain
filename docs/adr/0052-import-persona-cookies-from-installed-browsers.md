@@ -16,7 +16,7 @@ research states the ruling under "Maintainer rulings (2026-10-10)". Nothing in i
 when it was accepted.
 Part of #541; the issue for this record is #1901.
 
-**Built 2027-01-01 with no temporary copy (#2947):** the importer reads the closed source database
+**Built 2027-01-01 with no temporary copy (#2947, #2949):** the importer reads the closed source database
 into memory and writes no copy of it to disk. Wherever this record or the stage-2 spec speaks of a
 temporary copy that Birdbrain deletes, the copy is in memory instead, and ADR-0030 needs no
 amendment for one on disk.

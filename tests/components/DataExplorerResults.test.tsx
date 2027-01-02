@@ -390,6 +390,22 @@ describe('DataExplorer results and tabs (#1150)', () => {
       'bg-warning-fg'
     )
     expect(screen.queryByTestId('data-tree-count-integrity-exceptions')).toBeNull()
+    await select('integrity-exceptions')
+    expect(screen.getByText('No other problem was found when last checked.')).toBeTruthy()
+    expect(screen.queryByText(/matched its recorded hash/)).toBeNull()
+  })
+
+  it('marks a changed file as danger when the Manifest problem is only a warning', async () => {
+    snapshotStub = {
+      ...SNAPSHOT,
+      chain: { valid: false, unsupported: { index: 1, supportedSchemaVersion: 3 } },
+      signers: []
+    }
+    renderExplorer()
+    await screen.findByTestId('summary-line-manifest')
+    expect(
+      (await tree()).getByRole('img', { name: 'Has problems' }).className.split(' ')
+    ).toContain('bg-danger-fg')
   })
 
   it('says how many Exhibits matched while others have no result', async () => {
@@ -450,6 +466,9 @@ describe('DataExplorer results and tabs (#1150)', () => {
     const failure = 'Failed to load the Manifest: disk offline'
     expect(await screen.findByText(failure)).toBeTruthy()
     expect(screen.queryByTestId('summary-no-problems')).toBeNull()
+    expect((await tree()).getByRole('img', { name: 'Has problems' }).className).toContain(
+      'bg-warning-fg'
+    )
 
     // Problems would otherwise read as complete without the Manifest.
     await select('integrity-exceptions')
@@ -463,10 +482,12 @@ describe('DataExplorer results and tabs (#1150)', () => {
   })
 
   it('says under Problems that the Manifest is still being read', async () => {
+    onlyMatchedCapture()
     window.birdbrain.manifest.snapshot = vi.fn(() => new Promise<CaseManifestSnapshot>(() => {}))
     renderExplorer()
     await select('integrity-exceptions')
     expect(await screen.findByText('Loading the Manifest…')).toBeTruthy()
+    expect(screen.queryByText('Incomplete without the Manifest.')).toBeNull()
   })
 
   it('says a check that threw did not finish, and not the result stored before it', async () => {

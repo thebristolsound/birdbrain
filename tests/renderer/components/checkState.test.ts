@@ -240,6 +240,12 @@ describe('the words of a check', () => {
     expect(checkSentence(finding, CAPTURE_A)).toBe(sentence)
   })
 
+  it('leaves the time out of a missing file’s sentence when none is stored', () => {
+    expect(checkSentence({ state: 'missing' }, CAPTURE_A)).toBe(
+      'The stored file was missing or could not be read when last checked.'
+    )
+  })
+
   it('words a repeated number, and several files made from one Exhibit', () => {
     const repeated = { state: 'repeated-number', repeated: { number: 3, others: 2 } } as const
     expect(checkLabel(repeated)).toBe('Repeated number')

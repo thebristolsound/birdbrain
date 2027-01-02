@@ -416,7 +416,9 @@ export function DataExplorer() {
         results: {
           problems: {
             count: counts.problems,
-            alert: counts.danger ? 'danger' : (manifestLine?.tone ?? null)
+            alert: counts.danger
+              ? 'danger'
+              : (manifestLine?.tone ?? (snapshotFailed ? 'warning' : null))
           },
           manifestLedger: snapshot ? snapshot.entries.length : null,
           unreviewed: unreviewedTotal
@@ -436,6 +438,7 @@ export function DataExplorer() {
       counts,
       manifestLine,
       snapshot,
+      snapshotFailed,
       matchCounts,
       indicatorNodes,
       unreviewedTotal
@@ -924,7 +927,9 @@ export function DataExplorer() {
       // Without the Manifest, no sentence here may read as the whole answer.
       if (!snapshot) return snapshotFailed ? 'Incomplete without the Manifest.' : ''
       return [
-        noProblems ?? 'No Exhibits in this Case.',
+        manifestLine && counts.matched > 0
+          ? 'No other problem was found when last checked.'
+          : (noProblems ?? 'No Exhibits in this Case.'),
         counts.matched > 0 && uncheckedText(counts)
       ]
         .filter(Boolean)

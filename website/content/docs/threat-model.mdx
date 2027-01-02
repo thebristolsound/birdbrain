@@ -290,6 +290,32 @@ Each Persona has stores of its own on disk:
 A sign-in you complete by hand in a launched browser stays in that profile. It
 does not carry over to the background session.
 
+### Where a Persona's cookies come from
+
+An import reads a cookie file you chose, or the cookie database of a Firefox
+profile on this computer. A regular Firefox stores cookie values unencrypted and
+asks nobody before another program reads them, so Birdbrain's own dialog is the
+only consent for that import. Any other program running as you can read the same
+database without asking.
+
+- **What is read.** Birdbrain reads the database to list its sites: as soon as
+  the import dialog opens with one profile or you choose one of several, and
+  again after a refused import or when you select **Try again**. It reads the
+  database once more for each import. It does so only while Firefox is closed.
+  Each time it reads the whole file into memory and writes no copy to disk. It
+  imports the cookies of the sites you ticked and no others.
+- **What the screen shows.** The dialog lists the names of the sites the profile
+  has cookies for. Anyone who can see your screen can then see where that profile
+  has been. Birdbrain saves no list of them.
+- **Your own accounts.** A Firefox profile you use yourself holds your own
+  sign-ins. Nothing is ticked for you, and an import of every site needs you to
+  confirm that the profile is used only for this Persona. Birdbrain cannot check
+  that statement. If it is wrong, your own accounts are signed in under the
+  Persona, and a site can link the two.
+- **The sign-in is copied, not moved.** It stays in Firefox as well. A site that
+  sees one sign-in used from two browsers can notice, and signing out in one may
+  sign out the other.
+
 ### A Capture under the wrong Persona
 
 Birdbrain signs the Persona you chose. It cannot check which account a site

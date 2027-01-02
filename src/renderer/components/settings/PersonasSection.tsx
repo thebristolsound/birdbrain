@@ -1,17 +1,18 @@
 import { useId, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, LoaderCircle } from 'lucide-react'
+import { AlertTriangle, ChevronDown, LoaderCircle } from 'lucide-react'
 import {
   seedingBrowsers,
   type CookieRejection,
   type CookieRejectionReason,
   type KeptSignIn,
   type Persona,
+  type PersonaBrowserImportResult,
   type PersonaImportResult,
   type PersonaProfileStore,
   type PersonaProfilesResult
 } from '@shared/types'
-import { refusalCode, type PersonaCookieSummary } from '@shared/ipc'
+import { refusalCode, type ImportFromBrowserParams, type PersonaCookieSummary } from '@shared/ipc'
 import { useTimeTick } from '@renderer/hooks/useTimeTick'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { cn } from '@renderer/lib/utils'
@@ -40,10 +41,15 @@ import {
   DialogTitle,
   Input,
   Label,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
   Popover,
   PopoverContent,
   PopoverTrigger
 } from '@renderer/components/ui'
+import { BrowserImportDialog } from '@renderer/components/settings/BrowserImportDialog'
 
 // The two limits of a Persona's launched browser (#1833, accepted answer 3 of the design input):
 // on this screen under the warning, and in the launch dialog's Persona step.
@@ -64,7 +70,7 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
   const { data: storage } = useQuery(personaStorageStateQueryOptions)
   const { data: launchable } = useQuery(launchedBrowsersQueryOptions)
   const { data: launchStatus } = useQuery(launchedBrowserStatusQueryOptions)
-  const { create, importCookies } = usePersonasMutations()
+  const { create, importCookies, importFromBrowser } = usePersonasMutations()
   const [adding, setAdding] = useState(false)
   const [newLabel, setNewLabel] = useState('')
   const [pendingDelete, setPendingDelete] = useState<Persona | null>(null)
@@ -75,9 +81,13 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
   const [unprotectedAcknowledged, setUnprotectedAcknowledged] = useState(false)
   const [lastImport, setLastImport] = useState<{
     personaId: string
-    result: PersonaImportResult
+    result: ImportResult
   } | null>(null)
   const [importError, setImportError] = useState<ImportError | null>(null)
+  const [browserImport, setBrowserImport] = useState<Persona | null>(null)
+  // By Persona, because a second import can start while the first runs, and a mutation remembers
+  // only its latest call.
+  const [importing, setImporting] = useState<ReadonlySet<string>>(new Set())
 
   // Unknown (still loading, or the read failed) blocks import like a missing
   // key does, so no cookie is written before the answer.
@@ -104,25 +114,53 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
     setAdding(false)
   }
 
+  const clearImportError = (personaId: string) =>
+    setImportError((error) => (error?.personaId === personaId ? null : error))
+
+  // Not `try … finally`: the React Compiler skips a component that holds one.
+  function whileImporting<T>(personaId: string, run: () => Promise<T>): Promise<T> {
+    setImporting((ids) => new Set(ids).add(personaId))
+    return run().finally(() =>
+      setImporting((ids) => new Set([...ids].filter((id) => id !== personaId)))
+    )
+  }
+
   // A refused file carries a message naming the supported exports, and an import refused while
   // the Persona's browser is open says so; both show on the row. Every other failure is left to
   // the mutation toast.
   async function runImport(personaId: string) {
-    setImportError(null)
+    clearImportError(personaId)
     let result: Awaited<ReturnType<typeof importCookies.mutateAsync>>
     try {
-      result = await importCookies.mutateAsync(personaId)
+      result = await whileImporting(personaId, () => importCookies.mutateAsync(personaId))
     } catch (err) {
       if (isUnsupportedFileError(err)) {
-        setImportError({ personaId, message: err.message, browserOpen: false })
+        setImportError({ personaId, message: err.message, refused: false })
       }
       return
     }
     if (!result) return
     if ('refused' in result) {
-      setImportError({ personaId, message: result.refused, browserOpen: true })
+      setImportError({ personaId, message: result.refused, refused: true })
     } else {
       setLastImport({ personaId, result })
+    }
+  }
+
+  // The dialog stays open over a refusal, so the ticked sites are not lost. One closed while the
+  // import runs leaves the outcome to the row.
+  async function runBrowserImport(params: ImportFromBrowserParams) {
+    const { personaId } = params
+    clearImportError(personaId)
+    const result = await whileImporting(personaId, () =>
+      importFromBrowser.mutateAsync(params)
+    ).catch(() => null)
+    if (!result) return
+    if ('refused' in result) {
+      setImportError({ personaId, message: result.refused, refused: true })
+    } else {
+      setLastImport({ personaId, result })
+      setBrowserImport((open) => (open?.id === personaId ? null : open))
     }
   }
 
@@ -204,10 +242,14 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
               importBlocked={importBlocked}
               fixedKey={fixedKey}
               profileLabels={profileLabels}
-              importing={importCookies.isPending && importCookies.variables === persona.id}
+              importing={importing.has(persona.id)}
               lastImport={lastImport?.personaId === persona.id ? lastImport.result : null}
               importError={importError?.personaId === persona.id ? importError : null}
-              onImport={() => void runImport(persona.id)}
+              onImportFile={() => void runImport(persona.id)}
+              onImportBrowser={() => {
+                clearImportError(persona.id)
+                setBrowserImport(persona)
+              }}
               onDelete={() => setPendingDelete(persona)}
             />
           ))}
@@ -254,6 +296,20 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
       )}
 
       <KeptSignIns />
+
+      {browserImport && (
+        <BrowserImportDialog
+          persona={browserImport}
+          importing={importing.has(browserImport.id)}
+          refused={importError?.personaId === browserImport.id ? importError.message : null}
+          onImport={(params) => void runBrowserImport(params)}
+          onImportFile={() => {
+            setBrowserImport(null)
+            void runImport(browserImport.id)
+          }}
+          onClose={() => setBrowserImport(null)}
+        />
+      )}
 
       {pendingDelete && (
         <DeletePersonaDialog
@@ -381,9 +437,12 @@ function ClearKeptSignInDialog({ personaId, onClose }: { personaId: string; onCl
 interface ImportError {
   personaId: string
   message: string
-  // Main refused the import while the Persona's launched browser was open.
-  browserOpen: boolean
+  // Main refused the import and changed nothing. Otherwise the file is not one it can read.
+  refused: boolean
 }
+
+// An import from a browser also counts the cookies it left out.
+type ImportResult = PersonaImportResult | PersonaBrowserImportResult
 
 interface PersonaRowProps {
   persona: Persona
@@ -392,9 +451,10 @@ interface PersonaRowProps {
   fixedKey: boolean
   profileLabels: readonly string[]
   importing: boolean
-  lastImport: PersonaImportResult | null
+  lastImport: ImportResult | null
   importError: ImportError | null
-  onImport: () => void
+  onImportFile: () => void
+  onImportBrowser: () => void
   onDelete: () => void
 }
 
@@ -407,11 +467,13 @@ function PersonaRow({
   importing,
   lastImport,
   importError,
-  onImport,
+  onImportFile,
+  onImportBrowser,
   onDelete
 }: PersonaRowProps) {
   const { update } = usePersonasMutations()
   const [label, setLabel] = useState(persona.label)
+  const [menuOpen, setMenuOpen] = useState(false)
   const cookies = useQuery(personaCookiesQueryOptions(persona.id))
   const recorded = recordedImport(persona, nowMs)
   // A failed read shows as unreadable even while an earlier answer is cached.
@@ -446,25 +508,43 @@ function PersonaRow({
           onBlur={() => void commitRename()}
           className="flex-1 bg-surface"
         />
-        <Button
-          variant="outline"
-          data-testid="persona-import"
-          disabled={importBlocked || importing}
-          aria-describedby={status?.hint ? statusId : undefined}
-          className={cn(
-            status?.hint === 'expiring' && 'ring-2 ring-accent ring-offset-2 ring-offset-surface'
-          )}
-          onClick={onImport}
+        <Menu
+          open={menuOpen && !importing}
+          // A press during an import is dropped, or the menu would open when the import ends.
+          onOpenChange={(open) => setMenuOpen(open && !importing)}
         >
-          {importing ? (
-            <>
-              <LoaderCircle size={12} className="animate-spin" aria-hidden />
-              Importing
-            </>
-          ) : (
-            'Import cookies'
-          )}
-        </Button>
+          <MenuTrigger asChild>
+            <Button
+              variant="outline"
+              data-testid="persona-import"
+              disabled={importBlocked}
+              // Not `disabled`, so that a dialog closed during an import can hand focus back here.
+              aria-disabled={importing || undefined}
+              aria-describedby={status?.hint ? statusId : undefined}
+              className={cn(
+                importing && 'opacity-50',
+                status?.hint === 'expiring' &&
+                  'ring-2 ring-accent ring-offset-2 ring-offset-surface'
+              )}
+            >
+              {importing ? (
+                <>
+                  <LoaderCircle size={12} className="animate-spin" aria-hidden />
+                  Importing
+                </>
+              ) : (
+                <>
+                  Import cookies
+                  <ChevronDown size={12} aria-hidden />
+                </>
+              )}
+            </Button>
+          </MenuTrigger>
+          <MenuContent>
+            <MenuItem onSelect={onImportBrowser}>From a browser…</MenuItem>
+            <MenuItem onSelect={onImportFile}>From a file…</MenuItem>
+          </MenuContent>
+        </Menu>
         <Button
           variant="ghost"
           data-testid="persona-delete"
@@ -554,7 +634,7 @@ function PersonaRow({
           className="mt-1 flex items-start gap-2 text-[11px] text-danger-fg"
           data-testid="persona-import-error"
         >
-          {importError.browserOpen && (
+          {importError.refused && (
             <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden />
           )}
           {importError.message}
@@ -607,7 +687,7 @@ interface ImportSummary {
   // Every store that holds the cookies, the partition first, for the Details panel.
   stores: StoreCounts[]
   failures: string[]
-  // The file's own rejections, which reached no store.
+  // The source's own rejections, which reached no store.
   skipped: string | null
   details: boolean
 }
@@ -635,15 +715,21 @@ function notSeededLine(
 }
 
 // The line after an import in this visit (#1833, frame A): one sentence for how many stores were
-// filled, and one for each store that differs. The per-store counts wait behind Details.
-function summariseImport({ accepted, rejected, profiles }: PersonaImportResult): ImportSummary {
+// filled, one for each store that differs, and one for what a browser import left out (#2948). The
+// per-store counts wait behind Details.
+function summariseImport(result: ImportResult): ImportSummary {
+  const { accepted, rejected, profiles } = result
+  const isolated = 'isolated' in result ? isolatedLine(result.isolated) : []
   // An import that loaded nothing fills no browser profile, and says so with what it skipped.
   if (profiles.state === 'not-seeded' && profiles.reason === 'no-cookies') {
     const skippedAll = rejected.length
       ? `, ${rejected.length} skipped (${summariseRejections(rejected)})`
       : ''
     return {
-      text: `Imported 0 cookies just now${skippedAll}. No browser profile was filled.`,
+      text: [
+        `Imported 0 cookies just now${skippedAll}. No browser profile was filled.`,
+        ...isolated
+      ].join(' '),
       tone: 'attention',
       stores: [],
       failures: [],
@@ -691,13 +777,13 @@ function summariseImport({ accepted, rejected, profiles }: PersonaImportResult):
       `The ${name === partition.name ? 'in-app session' : name} refused ${refused} of ${taken + refused}.`
   )
   const skipped = fileRejections.length
-    ? `${fileRejections.length} line${fileRejections.length === 1 ? '' : 's'} of the file ` +
+    ? `${skippedRows(fileRejections.length, 'isolated' in result)} ` +
       `skipped: ${summariseRejections(fileRejections)}.`
     : null
   const attention =
     refusing.length > 0 || (profiles.state === 'not-seeded' && profiles.reason !== 'no-browser')
   return {
-    text: [lead, ...differences].join(' '),
+    text: [lead, ...differences, ...isolated].join(' '),
     tone: failed.length > 0 ? 'failed' : attention ? 'attention' : 'plain',
     stores,
     failures: failed.map(({ label, message }) => `${label} profile: ${message}`),
@@ -706,7 +792,21 @@ function summariseImport({ accepted, rejected, profiles }: PersonaImportResult):
   }
 }
 
-function ImportSummaryLine({ result }: { result: PersonaImportResult }) {
+// What was skipped before any store saw it: lines of a cookie file, or cookies of a browser.
+function skippedRows(count: number, fromBrowser: boolean): string {
+  const noun = `${fromBrowser ? 'cookie' : 'line'}${count === 1 ? '' : 's'}`
+  return `${count} ${noun}${fromBrowser ? '' : ' of the file'}`
+}
+
+function isolatedLine(count: number): string[] {
+  if (count === 0) return []
+  return [
+    `${count} cookie${count === 1 ? ' was' : 's were'} left out, because Firefox keeps ` +
+      `${count === 1 ? 'it' : 'them'} in a container or for use inside one other site.`
+  ]
+}
+
+function ImportSummaryLine({ result }: { result: ImportResult }) {
   const { text, tone, stores, failures, skipped, details } = summariseImport(result)
   return (
     <p

@@ -12,7 +12,7 @@ const nodes: DataTreeNode[] = [
     hasChildren: true,
     expanded: true,
     count: null,
-    alert: false
+    alert: null
   },
   {
     key: 'kind:capture',
@@ -21,7 +21,7 @@ const nodes: DataTreeNode[] = [
     hasChildren: true,
     expanded: false,
     count: 2,
-    alert: false
+    alert: null
   },
   {
     key: 'staging',
@@ -30,7 +30,7 @@ const nodes: DataTreeNode[] = [
     hasChildren: false,
     expanded: false,
     count: 0,
-    alert: false
+    alert: null
   }
 ]
 

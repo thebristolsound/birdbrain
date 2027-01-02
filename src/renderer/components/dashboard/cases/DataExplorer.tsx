@@ -416,7 +416,7 @@ export function DataExplorer() {
         results: {
           problems: {
             count: counts.problems,
-            danger: counts.danger || manifestLine?.tone === 'danger'
+            alert: counts.danger ? 'danger' : (manifestLine?.tone ?? null)
           },
           manifestLedger: snapshot ? snapshot.entries.length : null,
           unreviewed: unreviewedTotal
@@ -921,6 +921,8 @@ export function DataExplorer() {
     if (query.trim()) return 'No files match this search.'
     if (node === 'staging') return 'No uncommitted files.'
     if (node === 'integrity-exceptions') {
+      // Without the Manifest, no sentence here may read as the whole answer.
+      if (!snapshot) return snapshotFailed ? 'Incomplete without the Manifest.' : ''
       return [
         noProblems ?? 'No Exhibits in this Case.',
         counts.matched > 0 && uncheckedText(counts)

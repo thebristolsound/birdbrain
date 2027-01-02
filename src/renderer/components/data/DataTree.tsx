@@ -156,7 +156,10 @@ export function DataTree({
                   <span
                     role="img"
                     aria-label="Has problems"
-                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-danger-fg"
+                    className={cn(
+                      'h-1.5 w-1.5 shrink-0 rounded-full',
+                      node.alert === 'danger' ? 'bg-danger-fg' : 'bg-warning-fg'
+                    )}
                   />
                 )}
                 {node.count !== null && (

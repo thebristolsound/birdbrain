@@ -61,10 +61,13 @@ describe('useStagingMutations', () => {
       failure: 'names the file, the reason and the files already pooled',
       rejection: {
         message:
-          'big.bin was not added: it is over the 200 MB limit. ' + '2 files before it were added.',
+          'big.bin was not added: it is over the 200 MB limit. ' +
+          '2 files before it are in Uncommitted files.',
         code: 'STAGING_UPLOAD_FAILED'
       },
-      said: 'big.bin was not added: it is over the 200 MB limit. ' + '2 files before it were added.'
+      said:
+        'big.bin was not added: it is over the 200 MB limit. ' +
+        '2 files before it are in Uncommitted files.'
     },
     {
       failure: 'keeps the general sentence for any other refusal',

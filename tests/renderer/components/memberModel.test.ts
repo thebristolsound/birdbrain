@@ -1049,7 +1049,7 @@ describe('copy', () => {
         'rejoin this Case, even with a new invite.'
     )
     expect(COPY.chainNoteTimeline).toBe(
-      'Times are as written by this installation. The Manifest check does not test them.'
+      'Each time is the one recorded in its entry. The Manifest check does not test these times.'
     )
   })
 

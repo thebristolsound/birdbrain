@@ -184,7 +184,7 @@ test.describe('Shared Case members flows', () => {
     await timeline.click()
     await expect(timeline).toHaveAttribute('aria-pressed', 'true')
     await expect(selector).toContainText(
-      'Times are as written by this installation. The Manifest check does not test them.'
+      'Each time is the one recorded in its entry. The Manifest check does not test these times.'
     )
     await expect(row).toContainText(`${OWNER_MEMBER_CODE}·`)
   })

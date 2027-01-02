@@ -19,7 +19,7 @@ import { certRole, commonName, parseHeaders } from '@renderer/components/data/He
 import { splitLine, highlightRegex } from '@renderer/components/data/ExtractedTextTab'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
-import { CAPTURES, HASH_A, INVENTORY } from '../renderer/dataFixtures'
+import { CAPTURE_A, CAPTURES, HASH_A, INVENTORY, LEDGER_PDF } from '../renderer/dataFixtures'
 
 const SNAPSHOT: CaseManifestSnapshot = {
   caseId: 'case1',
@@ -116,6 +116,14 @@ async function select(key: string) {
 async function openFiles() {
   renderExplorer()
   await select('data-sources')
+}
+
+const MATCHED_CAPTURE = { ...CAPTURES[0], lastVerifiedStatus: 'verified' as const }
+
+/** One Capture that matched, so no file has a problem of its own. */
+function onlyMatchedCapture() {
+  window.birdbrain.exhibits.inventory = vi.fn(async () => ({ caseId: 'case1', rows: [CAPTURE_A] }))
+  window.birdbrain.captures.list = vi.fn(async () => [MATCHED_CAPTURE])
 }
 
 const tabNames = () => screen.getAllByRole('tab').map(text)
@@ -368,7 +376,73 @@ describe('DataExplorer results and tabs (#1150)', () => {
     )
   })
 
+  it('marks Problems when this version cannot check the Manifest, with no file to count', async () => {
+    onlyMatchedCapture()
+    snapshotStub = {
+      ...SNAPSHOT,
+      chain: { valid: false, unsupported: { index: 1, supportedSchemaVersion: 3 } },
+      signers: []
+    }
+    renderExplorer()
+    await screen.findByTestId('summary-line-manifest')
+    const node = (await tree()).getByTestId('data-tree-node-integrity-exceptions')
+    expect(within(node).getByRole('img', { name: 'Has problems' }).className).toContain(
+      'bg-warning-fg'
+    )
+    expect(screen.queryByTestId('data-tree-count-integrity-exceptions')).toBeNull()
+  })
+
+  it('says how many Exhibits matched while others have no result', async () => {
+    window.birdbrain.exhibits.inventory = vi.fn(async () => ({
+      caseId: 'case1',
+      rows: [CAPTURE_A, LEDGER_PDF]
+    }))
+    window.birdbrain.captures.list = vi.fn(async () => [MATCHED_CAPTURE])
+    renderExplorer()
+    expect(text(await screen.findByTestId('summary-no-problems'))).toBe(
+      '1 of 2 Exhibits matched its recorded hash when last checked.'
+    )
+  })
+
+  it('shows the message of a check under More details', async () => {
+    verify.mockImplementation(async (_caseId: string, exhibitId: string) => ({
+      exhibitId,
+      caseId: 'case1',
+      kind: 'capture',
+      status: 'tampered',
+      reason: 'sha256 differs',
+      derived: [
+        {
+          derivedFileId: 'thumb-a',
+          derivation: 'thumbnail',
+          status: 'missing',
+          reason: 'thumbnail not found'
+        }
+      ]
+    }))
+    renderExplorer()
+    await select('integrity-exceptions')
+    fireEvent.click(screen.getByTestId('verify-all'))
+    await waitFor(() => expect(verify).toHaveBeenCalledTimes(2))
+    fireEvent.click(await screen.findByTestId('artifact-row-cap-a'))
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }))
+    const more = screen.getByTestId('more-details')
+    fireEvent.click(within(more).getByRole('button'))
+    expect(text(more)).toContain('Check messagesha256 differs')
+
+    // A file made from it shows its own message, not its Exhibit's.
+    fireEvent.click(screen.getByTestId('made-file-thumb-a'))
+    await waitFor(() =>
+      expect(screen.getByTestId('data-node-title').textContent).not.toBe('Problems')
+    )
+    const made = screen.getByTestId('more-details')
+    fireEvent.click(within(made).getByRole('button'))
+    expect(text(made)).toContain('Check messagethumbnail not found')
+    expect(text(made)).not.toContain('sha256 differs')
+  })
+
   it('says the Manifest could not be read, and nothing about problems, when its read fails', async () => {
+    onlyMatchedCapture()
     window.birdbrain.manifest.snapshot = vi.fn(async () => {
       throw new Error('disk offline')
     })
@@ -379,6 +453,9 @@ describe('DataExplorer results and tabs (#1150)', () => {
 
     // Problems would otherwise read as complete without the Manifest.
     await select('integrity-exceptions')
+    // The one Capture matched, and that is not said as if nothing else could be wrong.
+    expect(screen.getByText('Incomplete without the Manifest.')).toBeTruthy()
+    expect(screen.queryByText(/matched its recorded hash/)).toBeNull()
     const notice = screen.getByText(failure).closest<HTMLElement>('[data-testid="read-failed"]')!
     window.birdbrain.manifest.snapshot = vi.fn(async () => snapshotStub)
     fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }))

@@ -36,8 +36,9 @@ export interface DataTreeNode {
   // reported, and for no problems and no uncommitted files. It renders as absent and never as 0,
   // so nobody reads "0 problems" off files that were not checked.
   count: number | null
-  // Problems carries a mark when a file is changed, missing or not confirmed.
-  alert: boolean
+  // Problems carries a mark when a file is changed, missing or not confirmed, and when the
+  // Manifest has a problem, which no count includes.
+  alert: 'danger' | 'warning' | null
   // The failed read behind an open node that has no children to show, under which
   // the tree says so (#683).
   failure?: ReadFailure
@@ -46,7 +47,7 @@ export interface DataTreeNode {
 // Counts the tree cannot derive from the inventory alone. Each is owned by
 // another query; the shell supplies what it has and leaves the rest null.
 export interface ResultCounts {
-  problems: { count: number; danger: boolean } | null
+  problems: { count: number; alert: DataTreeNode['alert'] } | null
   manifestLedger: number | null
   // The unreviewed Captures, once the unreviewed view has read them.
   unreviewed?: number | null
@@ -196,7 +197,7 @@ export function buildDataTree({
   const push = (
     node: Omit<DataTreeNode, 'expanded' | 'alert'> & Partial<Pick<DataTreeNode, 'alert'>>
   ) => {
-    out.push({ alert: false, ...node, expanded: node.hasChildren && isOpen(node.key) })
+    out.push({ alert: null, ...node, expanded: node.hasChildren && isOpen(node.key) })
   }
   const leaf = { depth: 0, hasChildren: false }
 
@@ -275,7 +276,7 @@ export function buildDataTree({
     key: 'integrity-exceptions',
     label: 'Problems',
     count: results.problems?.count || null,
-    alert: results.problems?.danger ?? false
+    alert: results.problems?.alert ?? null
   })
   push({ ...leaf, key: 'staging', label: 'Uncommitted files', count: staged.length || null })
   push({

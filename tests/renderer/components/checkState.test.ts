@@ -208,6 +208,52 @@ describe('derivedFinding', () => {
 })
 
 describe('the words of a check', () => {
+  // The table and the details word each state by themselves, so each is pinned here.
+  it.each<[CheckState, string, string]>([
+    ['missing-now', 'Missing', 'The stored file is not on disk at case1/cap-a.mhtml.'],
+    [
+      'missing',
+      'Missing',
+      'The stored file was missing or could not be read when checked, 2026-12-01 10:00 UTC.'
+    ],
+    [
+      'changed',
+      'Changed',
+      'A stored file of this Capture does not match its recorded hash. Checked 2026-12-01 10:00 UTC.'
+    ],
+    [
+      'manifest-failed',
+      'Manifest check failed',
+      'The Manifest does not confirm this file. Checked 2026-12-01 10:00 UTC.'
+    ],
+    ['unfinished', 'Did not finish', 'The last check did not finish. Verify it again.'],
+    [
+      'no-entry',
+      'No Manifest entry',
+      'No Manifest entry, so the Manifest does not confirm this file.'
+    ],
+    ['cannot-check', 'Cannot check', 'This version of Birdbrain cannot check this file.'],
+    ['matched', 'Matched', 'Matched its recorded hash when last checked, 2026-12-01 10:00 UTC.']
+  ])('words %s in the table and in the details', (state, label, sentence) => {
+    const finding = { state, checkedAt: AT }
+    expect(checkLabel(finding)).toBe(label)
+    expect(checkSentence(finding, CAPTURE_A)).toBe(sentence)
+  })
+
+  it('words a repeated number, and several files made from one Exhibit', () => {
+    const repeated = { state: 'repeated-number', repeated: { number: 3, others: 2 } } as const
+    expect(checkLabel(repeated)).toBe('Repeated number')
+    expect(checkSentence(repeated, CAPTURE_A)).toBe(
+      'Exhibit number 3 is also used by 2 other Exhibits.'
+    )
+    const derived = ['Thumbnail', 'Text']
+    expect(checkLabel({ state: 'derived-problem', derived })).toBe('Problem in made files')
+    expect(checkSentence({ state: 'derived-problem', derived }, CAPTURE_A)).toBe(
+      'Thumbnail and Text, made from this file, are changed or missing.'
+    )
+    expect(checkLabel({ state: 'derived-unconfirmed', derived })).toBe('Made files not confirmed')
+  })
+
   it('never says that a file is verified, and gives the time of the check', () => {
     const context = session()
     const [finding] = checkFindings(CAPTURE_A, [CAPTURE_A], context)

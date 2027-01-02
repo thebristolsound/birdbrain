@@ -77,6 +77,20 @@ describe('problemLines', () => {
     ])
   })
 
+  it('names the made file when one Exhibit has a problem in it', () => {
+    const { rows, context } = captures('verified')
+    const thumb = { ...THUMB_A, exists: false, parentExhibitId: 'cap-0' }
+    expect(problemLines([...rows, thumb], context, { valid: true })).toEqual([
+      {
+        id: 'derived-problem',
+        tone: 'danger',
+        text: 'Page 0',
+        detail: 'Thumbnail: changed or missing',
+        target: { row: 'cap-0' }
+      }
+    ])
+  })
+
   it.each<[Status, string]>([
     ['missing', '2 stored files were missing or could not be read when last checked'],
     ['chain-broken', 'The Manifest does not confirm 2 Exhibits'],

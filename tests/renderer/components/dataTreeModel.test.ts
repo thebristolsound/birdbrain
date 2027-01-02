@@ -10,11 +10,12 @@ import {
   indicatorSelection,
   indicatorSubcategoryKey,
   kindLabel,
-  kindSingular
+  kindSingular,
+  type ResultCounts
 } from '@renderer/components/data/dataTreeModel'
 import { CAPTURE_A, CAPTURE_LEGACY, INVENTORY, STAGED_PDF, THUMB_A } from '../dataFixtures'
 
-const RESULTS = { problems: { count: 1, danger: true }, manifestLedger: 7 }
+const RESULTS: ResultCounts = { problems: { count: 1, alert: 'danger' }, manifestLedger: 7 }
 
 const TOP_LEVEL = [
   'summary',
@@ -170,8 +171,8 @@ describe('buildDataTree', () => {
     expect(nodes.map((n) => n.key)).not.toContain('kind:document')
   })
 
-  it('marks Problems only for a failed check, and never says 0', () => {
-    const problems = (value: { count: number; danger: boolean } | null) => {
+  it('marks Problems with the tone it is given, and never says 0', () => {
+    const problems = (value: ResultCounts['problems']) => {
       const nodes = buildDataTree({
         rows: INVENTORY,
         expanded: DEFAULT_EXPANDED,
@@ -180,11 +181,13 @@ describe('buildDataTree', () => {
       const { count, alert } = nodes.find((n) => n.key === 'integrity-exceptions')!
       return { count, alert }
     }
-    expect(problems({ count: 2, danger: true })).toEqual({ count: 2, alert: true })
-    expect(problems({ count: 2, danger: false })).toEqual({ count: 2, alert: false })
+    expect(problems({ count: 2, alert: 'danger' })).toEqual({ count: 2, alert: 'danger' })
+    expect(problems({ count: 2, alert: null })).toEqual({ count: 2, alert: null })
+    // A Manifest that cannot be checked is a problem of no file.
+    expect(problems({ count: 0, alert: 'warning' })).toEqual({ count: null, alert: 'warning' })
     // No problem found is not the same as every file checked.
-    expect(problems({ count: 0, danger: false })).toEqual({ count: null, alert: false })
-    expect(problems(null)).toEqual({ count: null, alert: false })
+    expect(problems({ count: 0, alert: null })).toEqual({ count: null, alert: null })
+    expect(problems(null)).toEqual({ count: null, alert: null })
   })
 
   it('shows no count on Uncommitted files when there are none', () => {

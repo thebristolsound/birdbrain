@@ -96,7 +96,7 @@ describe('Shared Case ledger', () => {
     fireEvent.click(screen.getByRole('button', { name: 'By time' }))
     expect(
       screen.getByText(
-        'Times are as written by this installation. The Manifest check does not test them.'
+        'Each time is the one recorded in its entry. The Manifest check does not test these times.'
       )
     ).toBeTruthy()
     expect(screen.getAllByTestId(/ledger-row-\d/).map((row) => row.dataset.entryType)).toEqual([

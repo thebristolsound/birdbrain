@@ -243,7 +243,7 @@ export const COPY = {
   byEntry: 'By entry',
   timeline: 'By time',
   chainNoteTimeline:
-    'Times are as written by this installation. The Manifest check does not test them.',
+    'Each time is the one recorded in its entry. The Manifest check does not test these times.',
   ledgerFooter:
     'This list and its check cover this installation’s Manifest only. They do not cover other ' +
     'members’ Manifests or the states that sync entries name, and do not show who used a ' +

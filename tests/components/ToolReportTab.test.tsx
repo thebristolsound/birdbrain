@@ -324,7 +324,7 @@ describe('ToolReportTab list (#2443, frame 1)', () => {
     expect(screen.getByTestId('tool-report-anchored').textContent).toBe('Stored')
     expect(screen.queryByTestId('tool-report-not-anchored')).toBeNull()
     expect(screen.getByTestId('tool-report-adapter').textContent).toBe(
-      'Maigret report, 4 records. List stored 2026-12-01 10:02 UTC.'
+      'Maigret report, 4 records. List stored 2026-12-01 10:02:00 UTC.'
     )
     expect(screen.getByTestId('tool-report-notice').textContent).toBe(
       `This list is stored, and its hash is in the Manifest. ${NO_RECORD}`

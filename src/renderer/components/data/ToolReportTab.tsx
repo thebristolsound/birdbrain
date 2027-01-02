@@ -3,7 +3,7 @@ import { LoaderCircle, TriangleAlert } from 'lucide-react'
 import type { Capture } from '@shared/types'
 import { Badge, Button, Skeleton } from '@renderer/components/ui'
 import { cn } from '@renderer/lib/utils'
-import { formatUtc } from '@renderer/components/data/dataFormat'
+import { formatExactUtc } from '@renderer/components/data/dataFormat'
 import {
   adapterName,
   filterCounts,
@@ -138,7 +138,7 @@ function ReadingHeader({ reading, report }: { reading: ReportReading; report: To
         data-testid="tool-report-adapter"
       >
         {reportName(report)}
-        {recorded && `. List stored ${formatUtc(reading.recordedAt)}.`}
+        {recorded && `. List stored ${formatExactUtc(reading.recordedAt)}.`}
       </span>
       {recorded && reading.earlierVersion !== null && (
         <span className="text-[11px] text-text-muted" data-testid="tool-report-earlier">

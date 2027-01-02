@@ -191,7 +191,7 @@ describe('MhtmlPartsTab, listed', () => {
   it('states the part count, file size and read time, and keeps the file headers behind a click', () => {
     renderTab(listed())
     expect(text(screen.getByTestId('mhtml-parts-summary'))).toBe(
-      '3 parts, 1.7 KB, read from the stored file at 2026-11-10 09:00 UTC.'
+      '3 parts, 1.7 KB, read from the stored file at 2026-11-10 09:00:00 UTC.'
     )
     const card = text(screen.getByTestId('mhtml-parts-archive'))
     expect(card).toContain('Content-Type: multipart/related; type="text/html"')

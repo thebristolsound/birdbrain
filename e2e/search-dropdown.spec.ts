@@ -60,6 +60,7 @@ test.describe('Global search dropdown', () => {
       window.location.hash = `/cases/${id}/data`
     }, caseId)
 
+    await page.getByTestId('data-tree-node-data-sources').locator('button').last().click()
     const header = page.getByTestId('artifact-table').getByRole('row').first()
     await expect(header).toBeVisible({ timeout: 15000 })
 

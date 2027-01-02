@@ -1,5 +1,5 @@
 import type { MhtmlPartRow, MhtmlPartsListing, MhtmlPartsRefusal } from '@shared/types'
-import { formatBytes, formatUtc, overLimitText } from '@renderer/components/data/dataFormat'
+import { formatBytes, formatExactUtc, overLimitText } from '@renderer/components/data/dataFormat'
 
 // The words of the Data screen's MHTML parts tab (#991). A part is a view inside one
 // Exhibit's bytes, not an Exhibit (ADR-0023), so nothing here calls a part's hash anything
@@ -34,7 +34,7 @@ export const UNANCHORED_PARTS_CAPTION = `The Manifest has no entry for this file
 /** What was read: how many parts, from a file of what size, and when. */
 export function partsSummary({ totalParts, fileSize, readAt }: ListedParts): string {
   const parts = `${countText(totalParts)} ${totalParts === 1 ? 'part' : 'parts'}`
-  return `${parts}, ${formatBytes(fileSize)}, read from the stored file at ${formatUtc(readAt)}.`
+  return `${parts}, ${formatBytes(fileSize)}, read from the stored file at ${formatExactUtc(readAt)}.`
 }
 
 export const NO_STORED_MHTML = 'No MHTML file is stored for this Capture.'

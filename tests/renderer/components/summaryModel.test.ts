@@ -1,7 +1,17 @@
 import { describe, it, expect } from 'vitest'
-import type { InventoryExhibitRow, Selector } from '@shared/types'
+import type {
+  ExhibitVerification,
+  HashVerification,
+  InventoryExhibitRow,
+  InventoryRow,
+  Selector
+} from '@shared/types'
 import type { CaseManifestSnapshot } from '@shared/manifestSnapshot'
-import type { CheckCounts, RowContext } from '@renderer/components/data/checkState'
+import {
+  VERIFY_DID_NOT_COMPLETE,
+  type CheckCounts,
+  type RowContext
+} from '@renderer/components/data/checkState'
 import {
   checkCountsText,
   manifestProblem,
@@ -23,7 +33,7 @@ const counts = (overrides: Partial<CheckCounts> = {}): CheckCounts => ({
   ...overrides
 })
 
-type Status = 'verified' | 'tampered' | 'chain-broken'
+type Status = HashVerification['status']
 
 // Captures a, b and so on, each with the result given for it.
 function captures(...statuses: (Status | null)[]) {
@@ -64,6 +74,70 @@ describe('problemLines', () => {
         text: '2 Exhibits do not match their recorded hashes',
         target: { node: 'integrity-exceptions' }
       }
+    ])
+  })
+
+  it.each<[Status, string]>([
+    ['missing', '2 stored files were missing or could not be read when last checked'],
+    ['chain-broken', 'The Manifest does not confirm 2 Exhibits'],
+    ['legacy', '2 Exhibits have no Manifest entry'],
+    ['verifier-too-old', 'This version of Birdbrain cannot check 2 Exhibits']
+  ])('words two Exhibits whose stored result is %s', (status, words) => {
+    const { rows, context } = captures(status, status)
+    expect(problemLines(rows, context, { valid: true }).map(({ text }) => text)).toEqual([words])
+  })
+
+  it('words two Exhibits for a problem that is not a stored result', () => {
+    const { rows, context } = captures('verified', 'verified')
+    const text = (listed: InventoryRow[], known: RowContext) =>
+      problemLines(listed, known, { valid: true }).map((line) => line.text)
+    // The same result of this session for each Exhibit.
+    const session = (result: Partial<ExhibitVerification>): RowContext => ({
+      captures: new Map(),
+      verifications: new Map(
+        rows.map(({ id }) => [
+          id,
+          {
+            checkedAt: '2026-12-01T10:00:00.000Z',
+            result: {
+              exhibitId: id,
+              caseId: 'case1',
+              kind: 'capture',
+              status: 'verified',
+              ...result
+            }
+          }
+        ])
+      )
+    })
+    const gone = { exists: false }
+    expect(
+      text(
+        rows.map((row) => ({ ...row, ...gone })),
+        context
+      )
+    ).toEqual(['2 stored files are not on disk'])
+    const thumbs = rows.map(({ id }) => ({
+      ...THUMB_A,
+      ...gone,
+      id: `thumb-${id}`,
+      parentExhibitId: id
+    }))
+    expect(text([...rows, ...thumbs], context)).toEqual([
+      '2 Exhibits have a changed or missing file that Birdbrain made from them'
+    ])
+    const threw = { status: 'unsupported', reason: VERIFY_DID_NOT_COMPLETE } as const
+    expect(text(rows, session(threw))).toEqual(['2 checks did not finish'])
+    const exceptions: ExhibitVerification['exceptions'] = [
+      {
+        category: 'repeated-exhibit-number',
+        exhibitNumber: 1,
+        exhibitIds: ['cap-0', 'cap-1'],
+        reason: 'r'
+      }
+    ]
+    expect(text(rows, session({ exceptions }))).toEqual([
+      '2 Exhibits share an Exhibit number with another'
     ])
   })
 

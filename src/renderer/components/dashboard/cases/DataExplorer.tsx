@@ -625,7 +625,7 @@ export function DataExplorer() {
   }
 
   // A Manifest row's file, a Summary line's or a made file: land on the row under its own
-  // node so the selection is visible whatever the tree was showing.
+  // node so the selection is visible whatever the tree was showing or the search was for.
   const showRow = useCallback(
     (rowId: string) => {
       const row = rows.find((r) => r.id === rowId)
@@ -637,6 +637,7 @@ export function DataExplorer() {
             ? `derived:${row.id}`
             : `exhibit:${row.id}`
       )
+      setQuery('')
       setSelectedId(row.id)
     },
     [rows, selectNode]
@@ -650,7 +651,6 @@ export function DataExplorer() {
     if (!held && inventoryFetching) return
     takeFileRequest()
     if (!held) return
-    setQuery('')
     setAnnotatingId(null)
     showRow(fileRequest)
   }, [fileRequest, inventory, inventoryFetching, takeFileRequest, showRow])

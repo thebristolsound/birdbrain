@@ -42,7 +42,8 @@ import {
   HASH_THUMB,
   INVENTORY,
   LEDGER_PDF,
-  STAGED_PDF
+  STAGED_PDF,
+  THUMB_A
 } from '../renderer/dataFixtures'
 
 function renderExplorer(
@@ -592,6 +593,15 @@ describe('DataExplorer (#1149)', () => {
     fireEvent.click(screen.getByLabelText('Clear search'))
     expect(input.value).toBe('')
     expect(await screen.findByTestId('artifact-row-cap-a')).toBeTruthy()
+  })
+
+  it('opens a made file from its Exhibit after a search that the made file does not match', async () => {
+    renderExplorer()
+    const input = (await screen.findByTestId('data-search')) as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'Exhibit 1' } })
+    await openThumbnail()
+    expect(input.value).toBe('')
+    expect(factValue('Made from')).toBe('Example page')
   })
 
   it('says the search matches no file when it hides every problem', async () => {
@@ -1351,6 +1361,22 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
     await waitFor(() => expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull())
     expect(text(screen.getByTestId('problem-counts'))).toBe(
       '1 of 2 Exhibits has a problem. 1 matched when last checked. ' +
+        '1 file made by Birdbrain has no check result.'
+    )
+  })
+
+  // What a restart leaves: the stored result of the Capture, and none of the file made from it.
+  it('does not let a match speak for a made file that was not checked', async () => {
+    vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
+      caseId: 'case1',
+      rows: [CAPTURE_A, THUMB_A]
+    })
+    vi.mocked(window.birdbrain.captures.list).mockResolvedValue(
+      CAPTURES.map((capture) => ({ ...capture, lastVerifiedStatus: 'verified' as const }))
+    )
+    renderExplorer()
+    expect(text(await screen.findByTestId('summary-no-problems'))).toBe(
+      'The Exhibit in this Case matched its recorded hash when last checked. ' +
         '1 file made by Birdbrain has no check result.'
     )
   })

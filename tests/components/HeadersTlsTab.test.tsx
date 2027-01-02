@@ -129,7 +129,7 @@ describe('HeadersTlsTab: Bound TLS Details', () => {
     expect(within(block).getByText('Reported by the browser during the Capture.')).toBeTruthy()
     expect(details.textContent).toContain('TLS 1.3')
     expect(details.textContent).toContain('Bound Issuing CA')
-    expect(details.textContent).toContain('2026-10-02 00:00 to 2026-12-31 00:00 UTC')
+    expect(details.textContent).toContain('2026-10-02 00:00:00 UTC to 2026-12-31 00:00:00 UTC')
     expect(
       Array.from(details.querySelectorAll('dt')).map((label) => [
         label.textContent,
@@ -138,7 +138,7 @@ describe('HeadersTlsTab: Bound TLS Details', () => {
     ).toEqual([
       ['Protocol', 'TLS 1.3'],
       ['Issuer', 'Bound Issuing CA'],
-      ['Valid', '2026-10-02 00:00 to 2026-12-31 00:00 UTC'],
+      ['Valid', '2026-10-02 00:00:00 UTC to 2026-12-31 00:00:00 UTC'],
       ['Key exchange', 'not applicable, group X25519'],
       ['Cipher', 'AES_128_GCM'],
       ['Subject', 'bound-subject.example'],
@@ -277,7 +277,7 @@ describe('HeadersTlsTab: what stands out', () => {
     const failed = { url: CHAIN.url, refetchedAt: CHAIN.refetchedAt, error: 'timed out' }
     renderTab(capture({ tlsCertChain: failed }))
     expect(screen.getByTestId('tls-error').textContent).toBe(
-      'Could not fetch the certificate from https://chain.example/ at 2026-12-01 10:41 UTC: timed out'
+      'Could not fetch the certificate from https://chain.example/ at 2026-12-01 10:41:00 UTC: timed out'
     )
   })
 })

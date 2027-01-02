@@ -165,7 +165,9 @@ function LedgerRows({
               <span className="tabular-nums text-text-faint">
                 {timeline ? `${actor?.memberCode ?? '?'}·${row.index}` : row.index}
               </span>
-              <span className="tabular-nums">{row.time ? formatStamp(row.time) : 'No time'}</span>
+              <span className="tabular-nums" title={row.time || undefined}>
+                {row.time ? formatStamp(row.time) : 'No time'}
+              </span>
               <span
                 className={cn(
                   'truncate pr-2 text-text-secondary',

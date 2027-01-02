@@ -9,7 +9,7 @@ import {
   boundTlsRows,
   connectionValue
 } from '@renderer/components/captures/captureMethodModel'
-import { formatUtc } from '@renderer/components/data/dataFormat'
+import { formatExactUtc } from '@renderer/components/data/dataFormat'
 import { Fact, FactList, MoreDetails } from '@renderer/components/data/MoreDetails'
 import { FactValueText } from '@renderer/components/captures/CaptureMethodSection'
 
@@ -76,7 +76,7 @@ export function commonName(name: string): string {
 }
 
 const validity = ({ validFrom, validTo }: TlsCertSummary): string =>
-  `${formatUtc(validFrom)} to ${formatUtc(validTo)}`
+  `${formatExactUtc(validFrom)} to ${formatExactUtc(validTo)}`
 
 const HEADING = 'mb-1 text-[13px] font-semibold text-text-primary'
 
@@ -84,7 +84,8 @@ function SiteCertificate({ tls }: { tls: TlsCertChainResult }) {
   if ('error' in tls) {
     return (
       <p className="text-xs text-text-muted" data-testid="tls-error">
-        Could not fetch the certificate from {tls.url} at {formatUtc(tls.refetchedAt)}: {tls.error}
+        Could not fetch the certificate from {tls.url} at {formatExactUtc(tls.refetchedAt)}:{' '}
+        {tls.error}
       </p>
     )
   }
@@ -93,8 +94,8 @@ function SiteCertificate({ tls }: { tls: TlsCertChainResult }) {
   return (
     <div data-testid="tls-chain">
       <p className="mb-2 max-w-prose text-xs text-text-muted wrap-anywhere">
-        Fetched from {tls.url} at {formatUtc(tls.refetchedAt)}, in a separate connection after the
-        Capture. It does not show which certificate the captured page used.
+        Fetched from {tls.url} at {formatExactUtc(tls.refetchedAt)}, in a separate connection after
+        the Capture. It does not show which certificate the captured page used.
       </p>
       {site && (
         <FactList>

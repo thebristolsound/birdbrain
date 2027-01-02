@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   formatBytes,
+  formatExactUtc,
   formatStamp,
   formatUtc,
   overLimitText,
@@ -19,9 +20,11 @@ describe('dataFormat', () => {
   it('renders a fixed UTC stamp, with its zone where no heading names it', () => {
     expect(formatStamp('2026-09-01T10:00:00.000Z')).toBe('2026-09-01 10:00')
     expect(formatUtc('2026-09-01T10:00:00.000Z')).toBe('2026-09-01 10:00 UTC')
+    expect(formatExactUtc('2026-09-01T10:00:02.900Z')).toBe('2026-09-01 10:00:02 UTC')
     // Text that is no date is given no zone.
     expect(formatStamp('not a date')).toBe('not a date')
     expect(formatUtc('not a date')).toBe('not a date')
+    expect(formatExactUtc('not a date')).toBe('not a date')
   })
 
   it('shortens a hash to 14 characters and an ellipsis, and leaves a short one whole', () => {

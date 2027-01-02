@@ -10,7 +10,7 @@ import type {
   ScrollToLoadOutcome,
   TRANSACTION_RECORD_ABSENCE_REASONS
 } from '@shared/types'
-import { formatBytes, formatStamp } from '@renderer/components/data/dataFormat'
+import { formatBytes, formatExactUtc } from '@renderer/components/data/dataFormat'
 
 // What the "How it was taken" section of Capture details and the Bound TLS Details block of the
 // Headers & TLS tab say about a Capture (#1816). The wording is the accepted drawing's
@@ -387,6 +387,6 @@ export function boundTlsRows(tls: BoundTls): Array<[string, string]> {
     ['Subject', tls.subjectName],
     ['Alternative names', tls.sanList.length > 0 ? tls.sanList.join(', ') : 'None'],
     ['Issuer', tls.issuer],
-    ['Valid', `${formatStamp(tls.validFrom)} to ${formatStamp(tls.validTo)} UTC`]
+    ['Valid', `${formatExactUtc(tls.validFrom)} to ${formatExactUtc(tls.validTo)}`]
   ]
 }

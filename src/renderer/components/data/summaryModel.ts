@@ -71,6 +71,11 @@ const PROBLEM_WORDS: [
     'cannot-check',
     'This version of Birdbrain cannot check this file',
     (n) => `This version of Birdbrain cannot check ${n} Exhibits`
+  ],
+  [
+    'derived-unconfirmed',
+    ({ derived = [] }) => `${derived.join(' and ')}: not confirmed by the Manifest`,
+    (n) => `${n} Exhibits have a file made by Birdbrain that the Manifest does not confirm`
   ]
 ]
 
@@ -98,7 +103,8 @@ export function manifestProblem(chain: CaseManifestSnapshot['chain']): SummaryLi
 }
 
 // One line for each kind of problem, each Exhibit counted once, under the first it has. The
-// details of the Exhibit list them all.
+// details of the Exhibit list them all. The Manifest line speaks only of this installation's own
+// Manifest, and a teammate's file is checked against the teammate's, so neither hides the other.
 export function problemLines(
   rows: InventoryRow[],
   context: RowContext,
@@ -108,8 +114,6 @@ export function problemLines(
   const manifest = chain ? manifestProblem(chain) : null
   const lines = manifest ? [manifest] : []
   for (const [state, one, many] of PROBLEM_WORDS) {
-    // The line above says why no file is confirmed.
-    if (state === 'manifest-failed' && manifest) continue
     const found = checks.filter(({ findings }) => findings[0].state === state)
     if (found.length === 0) continue
     const [{ row, findings }] = found
@@ -195,8 +199,25 @@ export function selectorLines(
   return lines
 }
 
+const has = (n: number): string => (n === 1 ? 'has' : 'have')
+
+const noResult = (n: number, one: string, many: string): string =>
+  `${count(n, one, many)} ${has(n)} no check result.`
+
+/** The files with no result that a sentence about matches would otherwise seem to include. */
+export function uncheckedText({ matched, unchecked, madeUnchecked }: CheckCounts): string {
+  return [
+    unchecked > 0 && noResult(unchecked, 'Exhibit', 'Exhibits'),
+    matched > 0 &&
+      madeUnchecked > 0 &&
+      noResult(madeUnchecked, 'file made by Birdbrain', 'files made by Birdbrain')
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
 // What stands where the problems would, when there are none. It counts only the files that were
-// checked, so it never speaks for the others.
+// checked; `uncheckedText` speaks for the others.
 export function noProblemsText({ total, matched }: CheckCounts, hasStaged: boolean): string | null {
   if (total === 0) return hasStaged ? null : 'No files in this Case. Capture a page or add a file.'
   if (matched === 0) {
@@ -213,12 +234,12 @@ export function noProblemsText({ total, matched }: CheckCounts, hasStaged: boole
 }
 
 // The sentence above the Problems list.
-export function checkCountsText({ total, problems, matched, unchecked }: CheckCounts): string {
-  const has = (n: number) => (n === 1 ? 'has' : 'have')
+export function checkCountsText(counts: CheckCounts): string {
+  const { total, problems, matched } = counts
   return [
     `${problems.toLocaleString()} of ${count(total, 'Exhibit', 'Exhibits')} ${has(problems)} a problem.`,
     matched > 0 && `${matched.toLocaleString()} matched when last checked.`,
-    unchecked > 0 && `${unchecked.toLocaleString()} ${has(unchecked)} no check result.`
+    uncheckedText(counts)
   ]
     .filter(Boolean)
     .join(' ')

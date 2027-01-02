@@ -135,6 +135,45 @@ describe('checkFindings', () => {
     }
     expect(states(CAPTURE_A, thumbIs('verified'), INVENTORY)).toEqual(['matched'])
   })
+
+  it('reports a file made from it that the Manifest does not confirm', () => {
+    const [finding] = checkFindings(CAPTURE_A, INVENTORY, thumbIs('unverified'))
+    expect(finding).toMatchObject({ state: 'derived-unconfirmed', derived: ['Thumbnail'] })
+    expect(checkTone(finding)).toBe('warning')
+    expect(checkLabel(finding)).toBe('Thumbnail not confirmed')
+    expect(checkSentence(finding, CAPTURE_A)).toBe(
+      'The Manifest does not confirm Thumbnail, made from this file.'
+    )
+    const unfiled = [CAPTURE_A, { ...THUMB_A, anchored: false }]
+    expect(states(CAPTURE_A, stored({ lastVerifiedStatus: 'verified' }), unfiled)).toEqual([
+      'derived-unconfirmed'
+    ])
+    // An Exhibit that is itself not confirmed says it once.
+    expect(states(CAPTURE_A, stored({ lastVerifiedStatus: 'chain-broken' }), unfiled)).toEqual([
+      'manifest-failed'
+    ])
+    expect(states(CAPTURE_A, stored({ lastVerifiedStatus: 'tampered' }), unfiled)).toEqual([
+      'changed',
+      'derived-unconfirmed'
+    ])
+  })
+
+  it('counts the other Exhibits of a repeated number when an import renamed this one', () => {
+    const context = session({
+      exceptions: [
+        {
+          category: 'repeated-exhibit-number',
+          exhibitNumber: 3,
+          exhibitIds: ['id-before-import', 'other'],
+          reason: 'r'
+        }
+      ]
+    })
+    expect(checkFindings(CAPTURE_A, [CAPTURE_A], context)[0].repeated).toEqual({
+      number: 3,
+      others: 1
+    })
+  })
 })
 
 describe('derivedFinding', () => {
@@ -190,16 +229,25 @@ describe('the words of a check', () => {
 })
 
 describe('checkCounts', () => {
-  it('counts each Exhibit once, and the files made from them and the uncommitted ones not at all', () => {
+  it('counts each Exhibit once, the files made from them apart, and the uncommitted ones not at all', () => {
     const rows = [...INVENTORY, LEDGER_PDF]
     expect(checkCounts(rows, session())).toEqual({
       total: 3,
       problems: 1,
       danger: true,
       matched: 1,
-      unchecked: 1
+      unchecked: 1,
+      madeUnchecked: 1
     })
     expect(checkCounts([], session())).toMatchObject({ total: 0, matched: 0 })
+  })
+
+  it('counts the files Birdbrain made that have no result, apart from the Exhibits', () => {
+    const rows = [CAPTURE_A, THUMB_A]
+    // What a restart leaves: the stored result of the Capture, and none of the file made from it.
+    const restarted = stored({ lastVerifiedStatus: 'verified' })
+    expect(checkCounts(rows, restarted)).toMatchObject({ total: 1, matched: 1, madeUnchecked: 1 })
+    expect(checkCounts(rows, thumbIs('verified'))).toMatchObject({ matched: 1, madeUnchecked: 0 })
   })
 
   it('counts a warning as a problem that is not danger', () => {

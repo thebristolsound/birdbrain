@@ -629,7 +629,7 @@ describe('DataExplorer (#1149)', () => {
     await screen.findByTestId('properties-tab')
     expect(factValue('Kind')).toBe('PDF')
     expect(factValue('Source')).toBe('Added from a file')
-    expect(factValue('Added')).toBe('2026-09-10 12:00 UTC')
+    expect(factValue('Added')).toBe('2026-09-10 12:00:00 UTC')
   })
 })
 
@@ -1350,7 +1350,8 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
     await press('verify-all')
     await waitFor(() => expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull())
     expect(text(screen.getByTestId('problem-counts'))).toBe(
-      '1 of 2 Exhibits has a problem. 1 matched when last checked.'
+      '1 of 2 Exhibits has a problem. 1 matched when last checked. ' +
+        '1 file made by Birdbrain has no check result.'
     )
   })
 

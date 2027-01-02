@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { InventoryExhibitRow, Selector } from '@shared/types'
+import type { CaseManifestSnapshot } from '@shared/manifestSnapshot'
 import type { CheckCounts, RowContext } from '@renderer/components/data/checkState'
 import {
   checkCountsText,
@@ -7,9 +8,10 @@ import {
   noProblemsText,
   problemLines,
   selectorLines,
-  toDoLines
+  toDoLines,
+  uncheckedText
 } from '@renderer/components/data/summaryModel'
-import { CAPTURE_A, LEDGER_PDF, STAGED_PDF } from '../dataFixtures'
+import { CAPTURE_A, LEDGER_PDF, STAGED_PDF, THUMB_A } from '../dataFixtures'
 
 const counts = (overrides: Partial<CheckCounts> = {}): CheckCounts => ({
   total: 0,
@@ -17,6 +19,7 @@ const counts = (overrides: Partial<CheckCounts> = {}): CheckCounts => ({
   danger: false,
   matched: 0,
   unchecked: 0,
+  madeUnchecked: 0,
   ...overrides
 })
 
@@ -72,15 +75,43 @@ describe('problemLines', () => {
     ])
   })
 
-  it('puts a failed Manifest check first, and does not repeat it for every file', () => {
+  // The file can be a teammate's, which is checked against the teammate's own Manifest.
+  it.each<[string, CaseManifestSnapshot['chain'] | undefined, string[]]>([
+    ['failed', { valid: false, brokenAt: 4, reason: 'hash mismatch' }, ['manifest']],
+    [
+      'is from a newer version',
+      { valid: false, unsupported: { index: 3, supportedSchemaVersion: 3 } },
+      ['manifest']
+    ],
+    ['passed', { valid: true }, []],
+    ['was not read', undefined, []]
+  ])('keeps a file its Manifest does not confirm when this Manifest %s', (_, chain, first) => {
     const { rows, context } = captures('chain-broken', 'tampered')
-    const failed = { valid: false, brokenAt: 4, reason: 'hash mismatch' }
-    expect(problemLines(rows, context, failed).map(({ id }) => id)).toEqual(['manifest', 'changed'])
-    // While the Manifest has not been read, the result of the file stands.
-    expect(problemLines(rows, context, undefined).map(({ id }) => id)).toEqual([
-      'changed',
-      'manifest-failed'
+    const lines = problemLines(rows, context, chain)
+    expect(lines.map(({ id }) => id)).toEqual([...first, 'changed', 'manifest-failed'])
+    expect(lines.at(-1)).toMatchObject({ tone: 'danger', text: 'Page 0', target: { row: 'cap-0' } })
+  })
+
+  it('warns of a file made by Birdbrain that the Manifest does not confirm', () => {
+    const { rows, context } = captures('verified', 'verified')
+    const thumbs = rows.map(({ id }) => ({
+      ...THUMB_A,
+      id: `thumb-${id}`,
+      parentExhibitId: id,
+      anchored: false
+    }))
+    expect(problemLines([...rows, thumbs[0]], context, { valid: true })).toEqual([
+      {
+        id: 'derived-unconfirmed',
+        tone: 'warning',
+        text: 'Page 0',
+        detail: 'Thumbnail: not confirmed by the Manifest',
+        target: { row: 'cap-0' }
+      }
     ])
+    expect(problemLines([...rows, ...thumbs], context, { valid: true })[0].text).toBe(
+      '2 Exhibits have a file made by Birdbrain that the Manifest does not confirm'
+    )
   })
 })
 
@@ -194,10 +225,26 @@ describe('noProblemsText', () => {
   })
 })
 
+describe('uncheckedText', () => {
+  it('names the Exhibits and the made files that have no result', () => {
+    expect(uncheckedText(counts({ matched: 2, unchecked: 1, madeUnchecked: 3 }))).toBe(
+      '1 Exhibit has no check result. 3 files made by Birdbrain have no check result.'
+    )
+    expect(uncheckedText(counts({ matched: 2, madeUnchecked: 1 }))).toBe(
+      '1 file made by Birdbrain has no check result.'
+    )
+    // With no match to qualify, the Exhibits say it.
+    expect(uncheckedText(counts({ unchecked: 2, madeUnchecked: 3 }))).toBe(
+      '2 Exhibits have no check result.'
+    )
+    expect(uncheckedText(counts({ matched: 2 }))).toBe('')
+  })
+})
+
 describe('checkCountsText', () => {
   it('adds up: problems, matches and files with no result', () => {
     expect(checkCountsText(counts({ total: 4, problems: 1, matched: 2, unchecked: 1 }))).toBe(
-      '1 of 4 Exhibits has a problem. 2 matched when last checked. 1 has no check result.'
+      '1 of 4 Exhibits has a problem. 2 matched when last checked. 1 Exhibit has no check result.'
     )
     expect(checkCountsText(counts({ total: 2, problems: 2 }))).toBe(
       '2 of 2 Exhibits have a problem.'

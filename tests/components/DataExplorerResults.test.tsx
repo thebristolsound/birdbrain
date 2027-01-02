@@ -205,7 +205,7 @@ describe('DataExplorer results and tabs (#1150)', () => {
     const headers = within(strip.getByTestId('headers-tls-tab'))
     expect(text(headers.getByText('server').nextSibling)).toBe('nginx')
     expect(text(headers.getByTestId('tls-section'))).toContain(
-      'Fetched from https://example.com/page at 2026-09-01 10:00 UTC, in a separate connection ' +
+      'Fetched from https://example.com/page at 2026-09-01 10:00:02 UTC, in a separate connection ' +
         'after the Capture. It does not show which certificate the captured page used.'
     )
 
@@ -373,8 +373,23 @@ describe('DataExplorer results and tabs (#1150)', () => {
       throw new Error('disk offline')
     })
     renderExplorer()
-    expect(await screen.findByText('Failed to load the Manifest: disk offline')).toBeTruthy()
+    const failure = 'Failed to load the Manifest: disk offline'
+    expect(await screen.findByText(failure)).toBeTruthy()
     expect(screen.queryByTestId('summary-no-problems')).toBeNull()
+
+    // Problems would otherwise read as complete without the Manifest.
+    await select('integrity-exceptions')
+    const notice = screen.getByText(failure).closest<HTMLElement>('[data-testid="read-failed"]')!
+    window.birdbrain.manifest.snapshot = vi.fn(async () => snapshotStub)
+    fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByText(failure)).toBeNull())
+  })
+
+  it('says under Problems that the Manifest is still being read', async () => {
+    window.birdbrain.manifest.snapshot = vi.fn(() => new Promise<CaseManifestSnapshot>(() => {}))
+    renderExplorer()
+    await select('integrity-exceptions')
+    expect(await screen.findByText('Loading the Manifest…')).toBeTruthy()
   })
 
   it('says a check that threw did not finish, and not the result stored before it', async () => {

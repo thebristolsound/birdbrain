@@ -27,6 +27,13 @@ export function formatUtc(iso: string): string {
   return stamp === iso ? iso : `${stamp} UTC`
 }
 
+// The same to the second, where a reader compares it with another record.
+export function formatExactUtc(iso: string): string {
+  const ts = new Date(iso)
+  if (Number.isNaN(ts.getTime())) return iso
+  return `${ts.toISOString().slice(0, 19).replace('T', ' ')} UTC`
+}
+
 // 14 hex characters and an ellipsis, so a shortened hash reads as shortened.
 const SHORT_HASH_LENGTH = 14
 

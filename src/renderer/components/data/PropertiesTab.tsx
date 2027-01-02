@@ -8,7 +8,7 @@ import {
   derivedFinding,
   type RowContext
 } from '@renderer/components/data/checkState'
-import { formatBytes, formatUtc } from '@renderer/components/data/dataFormat'
+import { formatBytes, formatExactUtc } from '@renderer/components/data/dataFormat'
 import { canSaveCopy, parentOf } from '@renderer/components/data/dataTableModel'
 import { derivedFilesOf, derivedName, kindSingular } from '@renderer/components/data/dataTreeModel'
 import { Fact, FactList, MoreDetails } from '@renderer/components/data/MoreDetails'
@@ -39,6 +39,8 @@ interface Prop {
   label: string
   value: string
   mono?: boolean
+  // The value as stored, in the tooltip, when `value` shortens it.
+  stored?: string
   // What a copy of this value is announced as; absent means not copyable.
   copyAs?: string
   digest?: boolean
@@ -70,6 +72,12 @@ const digest = (row: InventoryRow): Prop => ({
   mono: true,
   copyAs: row.entity === 'staged-file' ? 'SHA-256 of an uncommitted file' : 'SHA-256',
   digest: true
+})
+
+const time = (label: string, iso: string): Prop => ({
+  label,
+  value: formatExactUtc(iso),
+  stored: iso
 })
 
 // The recorded size, never a fresh read of the file.
@@ -104,14 +112,11 @@ function capturedWith(capture: Capture): Prop[] {
 
 function factsFor(row: InventoryRow, rows: InventoryRow[], capture?: Capture): FileFacts {
   if (row.entity === 'exhibit') {
-    const committed = { label: 'Committed', value: formatUtc(row.committedAt) }
+    const committed = time('Committed', row.committedAt)
     return {
       key: [
         ...(capture
-          ? [
-              { label: 'Address', value: capture.url },
-              { label: 'Captured', value: formatUtc(capture.timestamp) }
-            ]
+          ? [{ label: 'Address', value: capture.url }, time('Captured', capture.timestamp)]
           : [committed]),
         size(row),
         digest(row)
@@ -129,7 +134,7 @@ function factsFor(row: InventoryRow, rows: InventoryRow[], capture?: Capture): F
     return {
       key: [
         { label: 'Made from', value: parentOf(row, rows)?.name ?? row.parentExhibitId },
-        { label: 'Created', value: formatUtc(row.createdAt) },
+        time('Created', row.createdAt),
         digest(row)
       ],
       more: [
@@ -144,7 +149,7 @@ function factsFor(row: InventoryRow, rows: InventoryRow[], capture?: Capture): F
   return {
     key: [
       { label: 'Kind', value: kindSingular(row.kind) },
-      { label: 'Added', value: formatUtc(row.arrivedAt) },
+      time('Added', row.arrivedAt),
       ...(row.sourceUrl ? [{ label: 'Downloaded from, as stated', value: row.sourceUrl }] : []),
       size(row),
       digest(row)
@@ -184,7 +189,7 @@ export function PropertiesTab({
       const { copyAs } = prop
       return (
         <Fact key={prop.label} label={prop.label} mono={prop.mono}>
-          {prop.value}
+          <span title={prop.stored}>{prop.value}</span>
           {copyAs && copy && (
             <button
               type="button"

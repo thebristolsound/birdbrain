@@ -68,6 +68,7 @@ import {
   problemLines,
   selectorLines,
   toDoLines,
+  uncheckedText,
   type SummaryTarget
 } from '@renderer/components/data/summaryModel'
 import { IndicatorsView } from '@renderer/components/data/IndicatorsView'
@@ -110,6 +111,7 @@ import {
   type SessionCheck
 } from '@renderer/components/data/checkState'
 import { formatUtc } from '@renderer/components/data/dataFormat'
+import { cn } from '@renderer/lib/utils'
 
 // The Data screen (#1149, #1150, #803): the inventory and integrity cross-cut
 // over every Exhibit kind (X8). It opens on a Summary of what needs attention;
@@ -904,6 +906,9 @@ export function DataExplorer() {
   const addsFiles = node === 'summary' || node === 'data-sources' || node === 'staging'
   const hasStaged = rows.some((row) => row.rowType === 'staged')
   const noProblems = noProblemsText(counts, hasStaged)
+  const manifestFailure = snapshotFailed
+    ? { what: 'the Manifest', error: snapshotError, onRetry: () => void refetchSnapshot() }
+    : null
   const addFiles = () =>
     upload.mutate(undefined, {
       onSuccess: (added) => {
@@ -916,10 +921,9 @@ export function DataExplorer() {
     if (query.trim()) return 'No files match this search.'
     if (node === 'staging') return 'No uncommitted files.'
     if (node === 'integrity-exceptions') {
-      const unchecked = counts.matched > 0 && counts.unchecked > 0
       return [
         noProblems ?? 'No Exhibits in this Case.',
-        unchecked && `${counts.unchecked.toLocaleString()} have no check result.`
+        counts.matched > 0 && uncheckedText(counts)
       ]
         .filter(Boolean)
         .join(' ')
@@ -1120,17 +1124,11 @@ export function DataExplorer() {
                       ? 'Loading…'
                       : counts.unchecked > 0 && counts.matched === 0
                         ? null
-                        : noProblems
+                        : [noProblems, uncheckedText({ ...counts, unchecked: 0 })]
+                            .filter(Boolean)
+                            .join(' ') || null
                   }
-                  manifestFailure={
-                    snapshotFailed
-                      ? {
-                          what: 'the Manifest',
-                          error: snapshotError,
-                          onRetry: () => void refetchSnapshot()
-                        }
-                      : null
-                  }
+                  manifestFailure={manifestFailure}
                   toDo={toDoLines(rows, counts, unreviewedTotal)}
                   selectors={selectorLines(selectors, matchCounts)}
                   onOpen={openSummaryTarget}
@@ -1144,12 +1142,8 @@ export function DataExplorer() {
               ) : node === 'manifest-ledger' ? (
                 snapshot ? (
                   <ManifestLedgerView snapshot={snapshot} actions={ledgerActions} nameOf={nameOf} />
-                ) : snapshotFailed ? (
-                  <ReadFailed
-                    what="the Manifest"
-                    error={snapshotError}
-                    onRetry={() => void refetchSnapshot()}
-                  />
+                ) : manifestFailure ? (
+                  <ReadFailed {...manifestFailure} />
                 ) : (
                   <div className="p-9 text-center text-xs text-text-faint">
                     Loading the Manifest…
@@ -1165,10 +1159,25 @@ export function DataExplorer() {
                       as an Exhibit.
                     </ListNote>
                   )}
+                  {node === 'integrity-exceptions' && manifestFailure && (
+                    <ReadFailed
+                      {...manifestFailure}
+                      compact
+                      className="border-b border-border px-3.5 py-2.5"
+                    />
+                  )}
+                  {node === 'integrity-exceptions' && !snapshot && !manifestFailure && (
+                    <ListNote>Loading the Manifest…</ListNote>
+                  )}
                   {node === 'integrity-exceptions' && (manifestLine || counts.problems > 0) && (
                     <ListNote testId="problem-counts">
                       {manifestLine && (
-                        <span className="block text-danger-fg">
+                        <span
+                          className={cn(
+                            'block',
+                            manifestLine.tone === 'danger' ? 'text-danger-fg' : 'text-warning-fg'
+                          )}
+                        >
                           {[manifestLine.text, manifestLine.detail].filter(Boolean).join('. ')}.
                         </span>
                       )}

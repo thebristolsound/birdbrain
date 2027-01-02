@@ -216,11 +216,11 @@ describe('ArtifactTable Date and Last check cells', () => {
     )
     for (const id of ['cap-a', 'thumb-a']) {
       const row = screen.getByTestId(`artifact-row-${id}`)
-      expect(within(row).getByTitle('Captured 2026-09-01 09:58 UTC').textContent).toBe(
+      expect(within(row).getByTitle('Captured 2026-09-01 09:58:12 UTC').textContent).toBe(
         '2026-09-01 09:58'
       )
     }
-    expect(screen.getByTitle('Added 2026-09-10 12:00 UTC').textContent).toBe('2026-09-10 12:00')
+    expect(screen.getByTitle('Added 2026-09-10 12:00:00 UTC').textContent).toBe('2026-09-10 12:00')
   })
 
   it('shows a problem as a badge with its words, and a match or no result as plain text', () => {

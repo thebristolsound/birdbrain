@@ -64,6 +64,19 @@ export function eventName(type: string): string {
 // The name of an Exhibit an entry gives only the id of, when the Case still holds it.
 export type NameOf = (exhibitId: string) => string | undefined
 
+// The same for an Exhibit the Case no longer holds, from the entry that added it. The entry's number
+// tells two Captures of one address apart.
+function namedByEntry(entries: ManifestSnapshotEntry[]): Map<string, string> {
+  const names = new Map<string, string>()
+  for (const line of entries) {
+    if (!line.parsed) continue
+    const { entry, index } = line
+    if (entry.type === 'capture') names.set(entry.captureId, `${entry.url} (entry ${index})`)
+    if (entry.type === 'exhibit') names.set(entry.exhibitId, `${entry.name} (entry ${index})`)
+  }
+  return names
+}
+
 function targetOf(entry: ManifestEntry, rule: ExhibitCitationRule, nameOf: NameOf): string {
   const named = (id: string): string => nameOf(id) ?? id
   const why = (reason: string | undefined): string => (reason ? ` · ${reason}` : '')
@@ -107,8 +120,12 @@ function targetOf(entry: ManifestEntry, rule: ExhibitCitationRule, nameOf: NameO
 export function toLedgerRows(
   entries: ManifestSnapshotEntry[],
   rule: ExhibitCitationRule,
-  nameOf: NameOf = () => undefined
+  nameOf: NameOf = () => undefined,
+  // The whole Manifest, when `entries` is a part of it.
+  all: ManifestSnapshotEntry[] = entries
 ): LedgerRow[] {
+  const byEntry = namedByEntry(all)
+  const named: NameOf = (id) => nameOf(id) ?? byEntry.get(id)
   return entries.map((line) => {
     if (!line.parsed) {
       return {
@@ -128,7 +145,7 @@ export function toLedgerRows(
       index: line.index,
       type: entry.type,
       time: entry.timestamp,
-      target: targetOf(entry, rule, nameOf),
+      target: targetOf(entry, rule, named),
       entryHash: entry.entryHash,
       prevHash: entry.prevHash,
       schemaVersion: entry.schemaVersion,
@@ -202,7 +219,7 @@ export function rowsNaming(
   nameOf?: NameOf
 ): LedgerRow[] {
   const naming = entries.filter((line) => line.parsed && entryNames(line.entry, exhibit))
-  return toLedgerRows(naming, rule, nameOf)
+  return toLedgerRows(naming, rule, nameOf, entries)
 }
 
 export type VerdictTone = 'intact' | 'broken' | 'unsupported' | 'empty'

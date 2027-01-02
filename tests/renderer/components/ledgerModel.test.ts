@@ -176,7 +176,7 @@ describe('toLedgerRows', () => {
       [0, 'capture', 'https://example.com/page'],
       [1, 'timestamp', 'Hash aaaaaaaaaaaa'],
       [2, 'exhibit', 'Exhibit 2 · bundle.zip'],
-      [3, 'derivation', 'Thumbnail from cap-a'],
+      [3, 'derivation', 'Thumbnail from https://example.com/page (entry 0)'],
       [4, 'renumber', '1 Exhibit'],
       [5, 'unreadable', 'Entry does not match the manifest schema'],
       [6, 'deletion', 'cap-gone · pipeline-test'],
@@ -249,6 +249,19 @@ describe('the words of an entry', () => {
       'Thumbnail from Example page',
       'cap-gone · pipeline-test'
     ])
+  })
+
+  it('tells which of two Captures of one address was deleted, from the entry that added it', () => {
+    const second: ManifestEntry = { ...CAPTURE, index: 1, captureId: 'cap-gone' }
+    const entries = [line(CAPTURE), line(second), line(DELETION)]
+    const nameOf = (id: string) => (id === 'cap-a' ? 'Example page' : undefined)
+    const gone = 'https://example.com/page (entry 1) · pipeline-test'
+    expect(toLedgerRows(entries, UNSHARED, nameOf)[2].target).toBe(gone)
+    // A file's own tab lists some of the entries and names from all of them.
+    const thumb = { id: 'thumb-a', contentHash: (DERIVATION as { outputHash: string }).outputHash }
+    expect(rowsNaming([line(CAPTURE), line(DERIVATION)], thumb, UNSHARED)[0].target).toBe(
+      'Thumbnail from https://example.com/page (entry 0)'
+    )
   })
 
   it('names an event in words, and never guesses one for an entry it cannot read', () => {

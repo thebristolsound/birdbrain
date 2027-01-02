@@ -14,7 +14,7 @@ import {
   type CheckFinding,
   type RowContext
 } from '@renderer/components/data/checkState'
-import { formatUtc } from '@renderer/components/data/dataFormat'
+import { formatExactUtc } from '@renderer/components/data/dataFormat'
 
 // The artifact table as a pure function of the inventory and the selected
 // node (#1149). Everything the table shows about a row is derived here, so the
@@ -255,12 +255,12 @@ export function listedRows(
 export function dateTitle({ date, dateClock }: ArtifactRow): string {
   switch (dateClock) {
     case 'captured':
-      return `Captured ${formatUtc(date)}`
+      return `Captured ${formatExactUtc(date)}`
     case 'committed':
-      return `Committed ${formatUtc(date)}`
+      return `Committed ${formatExactUtc(date)}`
     case 'added':
-      return `Added ${formatUtc(date)}`
+      return `Added ${formatExactUtc(date)}`
     case 'created':
-      return `Created ${formatUtc(date)}. Its Exhibit was not found in this Case.`
+      return `Created ${formatExactUtc(date)}. Its Exhibit was not found in this Case.`
   }
 }

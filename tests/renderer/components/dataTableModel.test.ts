@@ -145,16 +145,20 @@ describe('Date known answers', () => {
     expect(cell(CAPTURE_A)).toEqual([
       'captured',
       '2026-09-01 09:58',
-      'Captured 2026-09-01 09:58 UTC'
+      'Captured 2026-09-01 09:58:12 UTC'
     ])
   })
 
   it('shows a Derived File of a Capture its parent’s capture time, not its creation time', () => {
-    expect(cell(THUMB_A)).toEqual(['captured', '2026-09-01 09:58', 'Captured 2026-09-01 09:58 UTC'])
+    expect(cell(THUMB_A)).toEqual([
+      'captured',
+      '2026-09-01 09:58',
+      'Captured 2026-09-01 09:58:12 UTC'
+    ])
   })
 
   it('names the commit time on an Exhibit that has no capture time, and on its Derived Files', () => {
-    const committed = ['committed', '2026-09-12 08:00', 'Committed 2026-09-12 08:00 UTC']
+    const committed = ['committed', '2026-09-12 08:00', 'Committed 2026-09-12 08:00:00 UTC']
     expect(cell(DOC)).toEqual(committed)
     expect(cell(DOC_TEXT)).toEqual(committed)
     // A Capture whose facts have not loaded is never given its commit time as
@@ -162,19 +166,19 @@ describe('Date known answers', () => {
     expect(cell(CAPTURE_A, new Map())).toEqual([
       'committed',
       '2026-09-01 10:00',
-      'Committed 2026-09-01 10:00 UTC'
+      'Committed 2026-09-01 10:00:00 UTC'
     ])
   })
 
   it('names the time an uncommitted file was added', () => {
-    expect(cell(STAGED_PDF)).toEqual(['added', '2026-09-10 12:00', 'Added 2026-09-10 12:00 UTC'])
+    expect(cell(STAGED_PDF)).toEqual(['added', '2026-09-10 12:00', 'Added 2026-09-10 12:00:00 UTC'])
   })
 
   it('names the creation time on a Derived File whose parent is not in the inventory', () => {
     expect(cell(ORPHAN)).toEqual([
       'created',
       '2026-09-01 10:00',
-      'Created 2026-09-01 10:00 UTC. Its Exhibit was not found in this Case.'
+      'Created 2026-09-01 10:00:05 UTC. Its Exhibit was not found in this Case.'
     ])
   })
 })

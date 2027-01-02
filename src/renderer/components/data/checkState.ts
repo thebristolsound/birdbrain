@@ -49,6 +49,7 @@ export type CheckState =
   | 'unfinished'
   | 'no-entry'
   | 'cannot-check'
+  | 'derived-unconfirmed'
   | 'matched'
   | 'none'
 
@@ -59,7 +60,7 @@ export interface CheckFinding {
   reason?: string
   // On `repeated-number`: the number, and how many other Exhibits have it.
   repeated?: { number: number; others: number }
-  // On `derived-problem`: the names of the files that are changed or missing.
+  // On `derived-problem` and `derived-unconfirmed`: the names of the files it is about.
   derived?: string[]
   // On `no-entry`: a Capture from before the Manifest, which has no entry to check against.
   legacy?: boolean
@@ -79,6 +80,7 @@ const TONES: Record<CheckState, 'danger' | 'warning' | null> = {
   unfinished: 'warning',
   'no-entry': 'warning',
   'cannot-check': 'warning',
+  'derived-unconfirmed': 'warning',
   matched: null,
   none: null
 }
@@ -164,25 +166,36 @@ export function checkFindings(
       reason: repeated.reason,
       repeated: {
         number: repeated.exhibitNumber,
-        others: repeated.exhibitIds.filter((id) => id !== row.id).length
+        // The Manifest's ids, which an import can have renamed in the Case: this Exhibit is one of
+        // them, under whichever id.
+        others: repeated.exhibitIds.length - 1
       }
     })
   }
-  const bad = derivedFilesOf(rows, row.id).filter((file) => {
-    const { state } = derivedFinding(file, context)
-    return state === 'missing-now' || state === 'changed' || state === 'missing'
-  })
-  if (bad.length > 0) {
+  const made = derivedFilesOf(rows, row.id)
+  const madeIn = (state: 'derived-problem' | 'derived-unconfirmed', states: CheckState[]) => {
+    const found = made.filter((file) => states.includes(derivedFinding(file, context).state))
+    if (found.length === 0) return
     problems.push({
-      state: 'derived-problem',
+      state,
       checkedAt: session?.checkedAt,
-      derived: [...new Set(bad.map((file) => derivedName(file.derivation)))]
+      derived: [...new Set(found.map((file) => derivedName(file.derivation)))]
     })
   }
+  madeIn('derived-problem', ['missing-now', 'changed', 'missing'])
   inResultOrder(['unfinished'])
   if (result?.state === 'no-entry') problems.push(result)
   else if (!row.anchored) problems.push({ state: 'no-entry' })
   inResultOrder(['cannot-check'])
+  // An Exhibit that the Manifest does not confirm says it for the files made from it too.
+  const own = problems.map(({ state }) => state)
+  if (
+    !['manifest-failed', 'no-entry', 'cannot-check'].some((state) =>
+      own.includes(state as CheckState)
+    )
+  ) {
+    madeIn('derived-unconfirmed', ['manifest-failed', 'no-entry'])
+  }
 
   if (problems.length > 0) return problems
   return [result ?? { state: 'none' }]
@@ -234,6 +247,8 @@ export function checkLabel({ state, derived }: CheckFinding): string {
       return 'No Manifest entry'
     case 'cannot-check':
       return 'Cannot check'
+    case 'derived-unconfirmed':
+      return derived?.length === 1 ? `${derived[0]} not confirmed` : 'Made files not confirmed'
     case 'matched':
       return 'Matched'
     case 'none':
@@ -276,6 +291,8 @@ export function checkSentence(finding: CheckFinding, row: InventoryRow): string 
         : 'No Manifest entry, so the Manifest does not confirm this file.'
     case 'cannot-check':
       return 'This version of Birdbrain cannot check this file.'
+    case 'derived-unconfirmed':
+      return `The Manifest does not confirm ${derived.join(' and ')}, made from this file.`
     case 'matched':
       return checkedAt
         ? `Matched its recorded hash when last checked, ${formatUtc(checkedAt)}.`
@@ -303,10 +320,22 @@ export interface CheckCounts {
   matched: number
   // Exhibits with no result: neither a problem nor a match.
   unchecked: number
+  // Files Birdbrain made that have no result. A restart drops their results and keeps a Capture's.
+  madeUnchecked: number
 }
 
 export function checkCounts(rows: InventoryRow[], context: RowContext): CheckCounts {
-  const counts = { total: 0, problems: 0, danger: false, matched: 0, unchecked: 0 }
+  const madeUnchecked = rows.filter(
+    (row) => row.entity === 'derived-file' && derivedFinding(row, context).state === 'none'
+  ).length
+  const counts = {
+    total: 0,
+    problems: 0,
+    danger: false,
+    matched: 0,
+    unchecked: 0,
+    madeUnchecked
+  }
   for (const { findings } of exhibitChecks(rows, context)) {
     counts.total += 1
     if (checkTone(findings[0]) !== null) counts.problems += 1
